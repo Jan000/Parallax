@@ -65,54 +65,14 @@ import net.jandev.parallax.data.TopicDetail
 import net.jandev.parallax.data.TopicPreview
 import net.jandev.parallax.data.TopicRequest
 
-private val DEPTH_LABEL = mapOf("kompakt" to "Kompakt", "standard" to "Standard", "gruendlich" to "Gründlich", "maximal" to "Maximal")
+val DEPTH_LABEL = mapOf("kompakt" to "Kompakt", "standard" to "Standard", "gruendlich" to "Gründlich", "maximal" to "Maximal")
 
-private fun topicStatus(s: String) = when (s) {
+fun topicStatus(s: String) = when (s) {
     "queued" -> "wartet"
     "running" -> "läuft …"
     "done" -> "fertig"
     "blocked" -> "nicht gestartet"
     else -> "Fehler"
-}
-
-@Composable
-fun TopicsScreen(vm: AppViewModel, onBack: () -> Unit, onNew: () -> Unit, onOpen: (Long) -> Unit) {
-    val state by vm.topics.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.loadTopics() }
-    Scaffold(topBar = { SimpleTopBar("Themen-Analysen", onBack) }) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
-            Text(
-                "Ein Thema über alle Bubbles hinweg durchleuchten – mit wählbarem Umfang und Kostenvorschau vor dem Start.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(12.dp))
-            Button(onClick = onNew, modifier = Modifier.fillMaxWidth()) { Text("Neue Themen-Analyse") }
-            SectionLabel("Bisherige Analysen")
-            when (val s = state) {
-                Load.Loading -> CircularProgressIndicator()
-                is Load.Err -> Text(s.message, color = MaterialTheme.colorScheme.error)
-                is Load.Ok -> if (s.value.isEmpty()) {
-                    Text("Noch keine.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    LazyColumn {
-                        items(s.value, key = { it.id }) { t ->
-                            Column(Modifier.fillMaxWidth().clickable { onOpen(t.id) }.padding(vertical = 10.dp)) {
-                                Text(
-                                    "${relativeTime(t.createdAt)} · ${DEPTH_LABEL[t.depth] ?: t.depth} · ${modelName(t.model)} · ${topicStatus(t.status)}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (t.status in setOf("error", "blocked")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(t.title ?: t.query, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                t.costEur?.let { Text(euro(it, 3), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -121,10 +81,12 @@ fun TopicNewScreen(vm: AppViewModel, onBack: () -> Unit, onStarted: (Long) -> Un
     val depths by vm.depths.collectAsStateWithLifecycle()
     val suggestions by vm.suggestions.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { vm.loadTopics(); vm.loadSuggestions() }
+    LaunchedEffect(Unit) { vm.loadTopics(); vm.loadSuggestions(); vm.loadFavorites() }
 
-    var query by remember { mutableStateOf("") }
-    var days by remember { mutableStateOf(7) }
+    val draft = remember { vm.topicDraft.also { vm.topicDraft = null } }
+    val favorites by vm.favorites.collectAsStateWithLifecycle()
+    var query by remember { mutableStateOf(draft?.first ?: "") }
+    var days by remember { mutableStateOf(draft?.second ?: 7) }
     var depth by remember { mutableStateOf("standard") }
     var model by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<TopicPreview?>(null) }
@@ -141,11 +103,12 @@ fun TopicNewScreen(vm: AppViewModel, onBack: () -> Unit, onStarted: (Long) -> Un
         }
     }
 
+    LaunchedEffect(Unit) { if (draft != null) runPreview() }
     Scaffold(topBar = { SimpleTopBar("Neue Themen-Analyse", onBack) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             if (suggestions.isNotEmpty()) {
                 SectionLabel("Vorschläge")
-                listOf("aktuell" to "Aktuell (7 Tage)", "dauerthema" to "Dauerthemen (30 Tage)").forEach { (kind, title) ->
+                listOf("favorit" to "Meine Themen", "aktuell" to "Aktuell (7 Tage)", "dauerthema" to "Dauerthemen (30 Tage)").forEach { (kind, title) ->
                     val items = suggestions.filter { it.kind == kind }
                     if (items.isEmpty()) return@forEach
                     Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp))
@@ -169,6 +132,12 @@ fun TopicNewScreen(vm: AppViewModel, onBack: () -> Unit, onStarted: (Long) -> Un
                 value = query,
                 onValueChange = { query = it; invalidate() },
                 label = { Text("Eigenes Thema") },
+                trailingIcon = {
+                    FavoriteStar(
+                        active = favorites.any { it.query.equals(query.trim(), ignoreCase = true) },
+                        enabled = query.trim().length >= 2,
+                    ) { vm.toggleFavorite(query, days = days) }
+                },
                 placeholder = { Text("z. B. Wehrdienstreform, Venezuela Machado") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -274,7 +243,13 @@ private fun PreviewCard(p: TopicPreview, vm: AppViewModel) {
 fun TopicDetailScreen(vm: AppViewModel, onBack: () -> Unit) {
     val state by vm.topic.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
-    Scaffold(topBar = { SimpleTopBar("Themen-Analyse", onBack) }) { pad ->
+    val favorites by vm.favorites.collectAsStateWithLifecycle()
+    val t = (state as? Load.Ok)?.value
+    Scaffold(topBar = {
+        SimpleTopBar("Themen-Analyse", onBack) {
+            if (t != null) FavoriteStar(favorites.any { it.query.equals(t.query, ignoreCase = true) }) { vm.toggleFavorite(t.query, days = t.days) }
+        }
+    }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (val s = state) {
                 Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))

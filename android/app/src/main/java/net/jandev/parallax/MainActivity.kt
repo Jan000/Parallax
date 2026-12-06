@@ -18,7 +18,8 @@ import net.jandev.parallax.ui.SourcesScreen
 import net.jandev.parallax.ui.StoryScreen
 import net.jandev.parallax.ui.TopicDetailScreen
 import net.jandev.parallax.ui.TopicNewScreen
-import net.jandev.parallax.ui.TopicsScreen
+import net.jandev.parallax.ui.HistoryScreen
+import net.jandev.parallax.ui.LibraryScreen
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -35,7 +36,7 @@ class MainActivity : ComponentActivity() {
                             vm,
                             onOpen = { id -> vm.openStory(id); nav.navigate("story") },
                             onSettings = { nav.navigate("settings") },
-                            onTopics = { nav.navigate("topics") },
+                            onLibrary = { nav.navigate("library") },
                         )
                     }
                     composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }) }
@@ -48,23 +49,33 @@ class MainActivity : ComponentActivity() {
                             onUsage = { nav.navigate("usage") },
                         )
                     }
-                    composable("topics") {
-                        TopicsScreen(
-                            vm,
-                            onBack = { nav.popBackStack() },
-                            onNew = { nav.navigate("topic_new") },
-                            onOpen = { id -> vm.openTopic(id); nav.navigate("topic") },
-                        )
-                    }
                     composable("topic_new") {
                         TopicNewScreen(vm, onBack = { nav.popBackStack() }, onStarted = { id ->
                             vm.openTopic(id)
-                            nav.navigate("topic") { popUpTo("topics") }
+                            nav.navigate("topic") { popUpTo("topic_new") { inclusive = true } }
                         })
                     }
                     composable("topic") { TopicDetailScreen(vm, onBack = { vm.closeTopic(); nav.popBackStack() }) }
                     composable("llm") { LlmSettingsScreen(vm, onBack = { nav.popBackStack() }) }
-                    composable("usage") { UsageScreen(vm, onBack = { nav.popBackStack() }) }
+                    composable("usage") { UsageScreen(vm, onBack = { nav.popBackStack() }, onHistory = { nav.navigate("history") }) }
+                    composable("library") {
+                        LibraryScreen(
+                            vm,
+                            onBack = { nav.popBackStack() },
+                            onOpenStory = { id -> vm.openStory(id); nav.navigate("story") },
+                            onOpenTopic = { id -> vm.openTopic(id); nav.navigate("topic") },
+                            onNewTopic = { nav.navigate("topic_new") },
+                            onFavoriteFeed = { f -> vm.setFilter(f); nav.popBackStack("feed", inclusive = false) },
+                        )
+                    }
+                    composable("history") {
+                        HistoryScreen(
+                            vm,
+                            onBack = { nav.popBackStack() },
+                            onOpenStory = { id -> vm.openStory(id); nav.navigate("story") },
+                            onOpenTopic = { id -> vm.openTopic(id); nav.navigate("topic") },
+                        )
+                    }
                     composable("sources") { SourcesScreen(vm, onBack = { nav.popBackStack() }) }
                 }
             }

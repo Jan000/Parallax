@@ -254,7 +254,7 @@ private fun Notice(text: String, color: Color = MaterialTheme.colorScheme.error)
 // ---------------- Verbrauch ----------------
 
 @Composable
-fun UsageScreen(vm: AppViewModel, onBack: () -> Unit) {
+fun UsageScreen(vm: AppViewModel, onBack: () -> Unit, onHistory: () -> Unit) {
     val state by vm.usage.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.loadUsage() }
     Scaffold(topBar = { SimpleTopBar("Verbrauch", onBack) }) { pad ->
@@ -262,15 +262,18 @@ fun UsageScreen(vm: AppViewModel, onBack: () -> Unit) {
             when (val s = state) {
                 Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 is Load.Err -> Text(s.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
-                is Load.Ok -> UsageBody(s.value)
+                is Load.Ok -> UsageBody(s.value, onHistory)
             }
         }
     }
 }
 
 @Composable
-private fun UsageBody(u: Usage) {
+private fun UsageBody(u: Usage, onHistory: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        androidx.compose.material3.OutlinedButton(onClick = onHistory, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            Text("Kompletter Kostenverlauf")
+        }
         when (u.level) {
             "blocked" -> Notice("Budget erschöpft – es werden keine LLM-Aufrufe gestartet. Basisfunktionen laufen weiter.")
             "warn" -> Notice("Warnschwelle (${u.warnPct} %) erreicht – Analysen laufen mit dem Fallback-Modell.", Color(0xFFD08A2E))

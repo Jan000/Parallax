@@ -19,8 +19,13 @@ import net.jandev.parallax.data.ModelInfo
 import net.jandev.parallax.data.Prefs
 import net.jandev.parallax.data.ServerConfig
 import net.jandev.parallax.data.Source
+import net.jandev.parallax.data.AnalysisItem
+import net.jandev.parallax.data.Favorite
+import net.jandev.parallax.data.FavoriteIn
 import net.jandev.parallax.data.StoryCard
 import net.jandev.parallax.data.StoryDetail
+import net.jandev.parallax.data.UsageItem
+import net.jandev.parallax.data.UsageTotals
 import net.jandev.parallax.data.StoryPreview
 import net.jandev.parallax.data.Suggestion
 import net.jandev.parallax.data.TopicCreateRequest
@@ -75,6 +80,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     loadBubbles()
                     refresh()
                     refreshCreditBanner()
+                    loadFavorites()
                 }
             }
         }
@@ -238,6 +244,103 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- Themen-Analysen ----------
+    /** Vorbelegung (Thema, Tage) für die nächste neue Themen-Analyse, z. B. aus einem Favoriten. */
+    var topicDraft: Pair<String, Int>? = null
+
+    // ---------- Bibliothek ----------
+    private val _favorites = MutableStateFlow<List<Favorite>>(emptyList())
+    val favorites: StateFlow<List<Favorite>> = _favorites.asStateFlow()
+
+    fun loadFavorites() {
+        val a = api ?: return
+        viewModelScope.launch { runCatching { a.favorites() }.onSuccess { _favorites.value = it } }
+    }
+
+    fun isFavorite(query: String): Favorite? = _favorites.value.firstOrNull { it.query.equals(query.trim(), ignoreCase = true) }
+
+    /** Thema als Favorit an-/abwählen. */
+    fun toggleFavorite(query: String, label: String? = null, days: Int = 7) {
+        val a = api ?: return
+        val q = query.trim()
+        if (q.length < 2) return
+        viewModelScope.launch {
+            runCatching {
+                val existing = isFavorite(q)
+                if (existing != null) a.deleteFavorite(existing.id) else a.addFavorite(FavoriteIn(q, label, days))
+                _favorites.value = a.favorites()
+            }
+        }
+    }
+
+    fun deleteFavorite(id: Long) {
+        val a = api ?: return
+        viewModelScope.launch { runCatching { a.deleteFavorite(id); _favorites.value = a.favorites() } }
+    }
+
+    /** Story merken / vergessen; aktualisiert Detail, Feed und Liste der gespeicherten Storys. */
+    fun toggleSaved(id: Long, saved: Boolean) {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { if (saved) a.unsaveStory(id) else a.saveStory(id) }.onSuccess {
+                (_story.value as? Load.Ok)?.let { if (it.value.id == id) _story.value = Load.Ok(it.value.copy(isSaved = !saved)) }
+                _feed.update { f -> f.copy(items = f.items.map { if (it.id == id) it.copy(isSaved = !saved) else it }) }
+                loadSaved()
+            }
+        }
+    }
+
+    private val _saved = MutableStateFlow<Load<List<StoryCard>>>(Load.Loading)
+    val saved: StateFlow<Load<List<StoryCard>>> = _saved.asStateFlow()
+
+    fun loadSaved() {
+        val a = api ?: return
+        viewModelScope.launch {
+            _saved.value = runCatching { Load.Ok(a.stories("saved").items) }.getOrElse { Load.Err(it.message ?: "Fehler") }
+        }
+    }
+
+    data class ListState<T>(val items: List<T> = emptyList(), val loading: Boolean = false, val end: Boolean = false, val error: String? = null)
+
+    private val _analyses = MutableStateFlow(ListState<AnalysisItem>())
+    val analyses: StateFlow<ListState<AnalysisItem>> = _analyses.asStateFlow()
+    private var analysesKind = "all"
+    private var analysesNext: String? = null
+
+    fun loadAnalyses(kind: String = analysesKind, more: Boolean = false) {
+        val a = api ?: return
+        if (more && (_analyses.value.end || _analyses.value.loading)) return
+        if (!more) { analysesKind = kind; analysesNext = null; _analyses.value = ListState(loading = true) }
+        else _analyses.update { it.copy(loading = true) }
+        viewModelScope.launch {
+            runCatching { a.analyses(analysesKind, if (more) analysesNext else null) }
+                .onSuccess { p -> analysesNext = p.nextBefore; _analyses.update { it.copy(items = it.items + p.items, loading = false, end = p.nextBefore == null) } }
+                .onFailure { e -> _analyses.update { it.copy(loading = false, error = e.message) } }
+        }
+    }
+
+    private val _history = MutableStateFlow(ListState<UsageItem>())
+    val history: StateFlow<ListState<UsageItem>> = _history.asStateFlow()
+    private val _historyTotals = MutableStateFlow<UsageTotals?>(null)
+    val historyTotals: StateFlow<UsageTotals?> = _historyTotals.asStateFlow()
+    private var historyPaidOnly = true
+    private var historyNext: Long? = null
+
+    fun loadHistory(paidOnly: Boolean = historyPaidOnly, more: Boolean = false) {
+        val a = api ?: return
+        if (more && (_history.value.end || _history.value.loading)) return
+        if (!more) { historyPaidOnly = paidOnly; historyNext = null; _history.value = ListState(loading = true) }
+        else _history.update { it.copy(loading = true) }
+        viewModelScope.launch {
+            runCatching { a.usageHistory(historyPaidOnly, if (more) historyNext else null) }
+                .onSuccess { h ->
+                    historyNext = h.nextBeforeId
+                    _historyTotals.value = h.totals
+                    _history.update { it.copy(items = it.items + h.items, loading = false, end = h.nextBeforeId == null) }
+                }
+                .onFailure { e -> _history.update { it.copy(loading = false, error = e.message) } }
+        }
+    }
+
     private val _topics = MutableStateFlow<Load<List<TopicSummary>>>(Load.Loading)
     val topics: StateFlow<Load<List<TopicSummary>>> = _topics.asStateFlow()
 

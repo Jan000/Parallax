@@ -89,6 +89,19 @@ class Api(private val baseUrl: String, private val token: String) {
         return ApiJson.decodeFromString(call(Request.Builder().url(url(path)).post(json).build()))
     }
 
+    private suspend fun send(method: String, path: String) {
+        call(Request.Builder().url(url(path)).method(method, if (method == "DELETE") null else ByteArray(0).toRequestBody()).build())
+    }
+
+    suspend fun favorites(): List<Favorite> = get("/favorites")
+    suspend fun addFavorite(f: FavoriteIn): Favorite = post("/favorites", f)
+    suspend fun deleteFavorite(id: Long) = send("DELETE", "/favorites/$id")
+    suspend fun saveStory(id: Long) = send("PUT", "/saved/$id")
+    suspend fun unsaveStory(id: Long) = send("DELETE", "/saved/$id")
+    suspend fun analyses(kind: String, before: String? = null): AnalysisPage = get("/analyses", mapOf("kind" to kind, "before" to before))
+    suspend fun usageHistory(paidOnly: Boolean, beforeId: Long? = null): UsageHistory =
+        get("/usage/history", mapOf("paid_only" to paidOnly.toString(), "before_id" to beforeId?.toString()))
+
     suspend fun analyze(storyId: Long, model: String, overrideBudget: Boolean): AnalyzeResult {
         val u = url("/stories/$storyId/analyze", mapOf("model" to model, "override_budget" to overrideBudget.toString()))
         return ApiJson.decodeFromString(call(Request.Builder().url(u).post(ByteArray(0).toRequestBody()).build()))

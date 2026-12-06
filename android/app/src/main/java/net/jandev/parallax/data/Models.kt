@@ -27,6 +27,7 @@ data class StoryCard(
     val blindspotSide: String? = null,
     val hasAnalysis: Boolean,
     val topEntities: List<String> = emptyList(),
+    val isSaved: Boolean = false,
 )
 
 @Serializable
@@ -76,6 +77,7 @@ data class StoryDetail(
     val blindspotSide: String? = null,
     val hasAnalysis: Boolean,
     val topEntities: List<String> = emptyList(),
+    val isSaved: Boolean = false,
     val articles: List<ArticleOut>,
     val analysis: Analysis? = null,
 )
@@ -272,3 +274,54 @@ data class TopicDetail(
 
 @Serializable
 data class TopicCreated(val id: Long, val status: String, val estCostEur: Double)
+
+
+// ---------- Bibliothek ----------
+@Serializable
+data class Favorite(val id: Long, val query: String, val label: String? = null, val days: Int, val createdAt: String, @kotlinx.serialization.SerialName("new_stories_24h") val newStories24h: Int = 0)
+
+@Serializable
+data class FavoriteIn(val query: String, val label: String? = null, val days: Int = 7)
+
+@Serializable
+data class AnalysisItem(
+    val kind: String,
+    val id: Long,
+    val refId: Long,
+    val title: String? = null,
+    val subtitle: String? = null,
+    val model: String,
+    val costEur: Double? = null,
+    val durationMs: Int? = null,
+    val createdAt: String,
+    val status: String,
+    val version: Int? = null,
+)
+
+@Serializable
+data class AnalysisPage(val items: List<AnalysisItem>, val nextBefore: String? = null)
+
+@Serializable
+data class UsageItem(
+    val id: Long,
+    val ts: String,
+    val purpose: String,
+    val purposeLabel: String,
+    val refId: Long? = null,
+    val refLabel: String? = null,
+    val model: String,
+    val servedModel: String? = null,
+    val status: String,
+    val tokensIn: Int,
+    val tokensOut: Int,
+    val costEur: Double,
+    val costUsd: Double,
+    val durationMs: Int? = null,
+    val detail: String? = null,
+)
+
+@Serializable
+data class UsageTotals(val calls: Int, val costEur: Double, val costUsd: Double, val tokensIn: Long, val tokensOut: Long)
+
+@Serializable
+data class UsageHistory(val totals: UsageTotals, val items: List<UsageItem>, val nextBeforeId: Long? = null)

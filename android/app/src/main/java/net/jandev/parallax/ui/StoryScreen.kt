@@ -57,6 +57,17 @@ fun StoryScreen(vm: AppViewModel, onBack: () -> Unit) {
             TopAppBar(
                 title = {},
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") } },
+                actions = {
+                    (story as? Load.Ok)?.value?.let { st ->
+                        IconButton(onClick = { vm.toggleSaved(st.id, st.isSaved) }) {
+                            Icon(
+                                if (st.isSaved) BookmarkIcon else BookmarkBorderIcon,
+                                if (st.isSaved) "Gespeichert – entfernen" else "Story speichern",
+                                tint = if (st.isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },

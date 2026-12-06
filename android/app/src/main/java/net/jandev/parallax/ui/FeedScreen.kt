@@ -19,7 +19,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -51,11 +51,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import net.jandev.parallax.data.Bubble
+import net.jandev.parallax.data.Favorite
 import net.jandev.parallax.data.StoryCard
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit, onTopics: () -> Unit) {
+fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit, onLibrary: () -> Unit) {
+    val favorites by vm.favorites.collectAsStateWithLifecycle()
     val feed by vm.feed.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
     val server by vm.server.collectAsStateWithLifecycle()
@@ -73,7 +75,7 @@ fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit,
                         }
                         searchOpen = !searchOpen
                     }) { Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, "Suche") }
-                    IconButton(onClick = onTopics) { Icon(Icons.AutoMirrored.Filled.List, "Themen-Analysen") }
+                    IconButton(onClick = onLibrary) { Icon(BookmarkBorderIcon, "Bibliothek") }
                     IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Einstellungen") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -104,7 +106,7 @@ fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit,
                     modifier = Modifier.fillMaxWidth().clickable(onClick = onSettings).padding(horizontal = 16.dp, vertical = 6.dp),
                 )
             }
-            FilterRow(feed.filter, bubbles, vm::setFilter)
+            FilterRow(feed.filter, bubbles, favorites, vm::setFilter)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             PullToRefreshBox(isRefreshing = feed.loading && feed.items.isEmpty(), onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
                 StoryList(feed, bubbles, onOpen, vm::loadMore, vm::refresh)
@@ -114,10 +116,21 @@ fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit,
 }
 
 @Composable
-private fun FilterRow(current: String, bubbles: List<Bubble>, onSelect: (String) -> Unit) {
-    val fixed = listOf("all" to "Alle", "top" to "Top", "blindspot" to "Blindspots")
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun FilterRow(current: String, bubbles: List<Bubble>, favorites: List<Favorite>, onSelect: (String) -> Unit) {
+    val fixed = listOf("all" to "Alle", "top" to "Top", "blindspot" to "Blindspots", "saved" to "Gespeichert") +
+        (if (favorites.isNotEmpty()) listOf("favorites" to "Meine Themen") else emptyList())
+    val state = rememberLazyListState()
+    LazyRow(state = state, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(fixed) { (key, label) -> FilterChip(selected = current == key, onClick = { onSelect(key) }, label = { Text(label) }) }
+        items(favorites, key = { "fav${it.id}" }) { f ->
+            val key = "favorite:${f.id}"
+            FilterChip(
+                selected = current == key,
+                onClick = { onSelect(key) },
+                label = { Text(f.label ?: f.query) },
+                leadingIcon = { Icon(Icons.Filled.Star, null, tint = FavoriteColor, modifier = Modifier.width(16.dp)) },
+            )
+        }
         items(bubbles) { b ->
             val key = "bubble:${b.slug}"
             FilterChip(selected = current == key, onClick = { onSelect(key) }, label = { Text(b.name) })
@@ -158,7 +171,7 @@ private fun StoryList(feed: FeedState, bubbles: List<Bubble>, onOpen: (Long) -> 
 }
 
 @Composable
-private fun StoryRow(s: StoryCard, bubbles: List<Bubble>, onClick: () -> Unit) {
+fun StoryRow(s: StoryCard, bubbles: List<Bubble>, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (s.isTop) Tag("Top", MaterialTheme.colorScheme.primary)
@@ -167,7 +180,9 @@ private fun StoryRow(s: StoryCard, bubbles: List<Bubble>, onClick: () -> Unit) {
                 "${relativeTime(s.lastUpdated)} · ${s.sourceCount} Quellen",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
             )
+            if (s.isSaved) Icon(BookmarkIcon, "Gespeichert", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.width(16.dp))
         }
         Spacer(Modifier.height(6.dp))
         Text(s.headline, style = MaterialTheme.typography.titleMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
