@@ -48,6 +48,30 @@ def extract_quotes(name: str, text: str) -> list[str]:
     return out
 
 
+QUOTE_CHARS = "„“”\"»«‚‘’"
+REPORTED = re.compile(r"\b(habe|hätte|sei|wäre|werde|würde|wolle|könne|müsse|solle|dürfe)\b", re.I)
+
+
+def _inside_quote(before: str) -> bool:
+    """Steht das Ende von „before“ innerhalb eines offenen Zitats?"""
+    if before.count('"') % 2:
+        return True
+    if before.rfind("„") > before.rfind("“") or before.rfind("»") > before.rfind("«"):
+        return True
+    return before.rfind("‚") > before.rfind("‘")
+
+
+def _kind(kind: str, text: str, passage: str) -> str:
+    """„direkt“ nur, wenn die Stelle wirklich in Anführungszeichen steht – das Modell hält indirekte Rede
+    („habe angekündigt …“) sonst gelegentlich für ein Zitat."""
+    if kind != "direkt" or any(c in text for c in QUOTE_CHARS):
+        return kind
+    pos = passage.lower().find(text.strip().lower()[:40])
+    if pos >= 0:
+        return "direkt" if _inside_quote(passage[:pos]) else "indirekt"
+    return "indirekt" if REPORTED.search(text) else kind
+
+
 class Statement(BaseModel):
     passage: str = Field(description="ID der Textstelle, z. B. P4")
     kind: Literal["direkt", "indirekt"]
@@ -111,7 +135,7 @@ async def _statements(s, name: str, rows: list, limit: int) -> list[dict]:
         if not hit or not (quote_in(st.text, hit[1]) or quote_fuzzy(st.text, hit[1]) >= 0.9):
             continue  # nicht wörtlich in der Textstelle → verwerfen
         r = rows[hit[0]]
-        out.append({"text": st.text.strip()[:300], "kind": st.kind, "topic": st.topic, "source": r[9], "bubble": r[10],
+        out.append({"text": st.text.strip()[:300], "kind": _kind(st.kind, st.text, hit[1]), "topic": st.topic, "source": r[9], "bubble": r[10],
                     "date": (r[3] or r[4]).isoformat(timespec="minutes"), "url": r[2], "article_id": r[0]})
         if len(out) >= limit:
             break

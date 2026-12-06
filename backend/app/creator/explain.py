@@ -24,7 +24,9 @@ LEVELS = {
 
 class Term(BaseModel):
     term: str
-    explanation: str = Field(description="1–2 Sätze, passend zur Stufe")
+    explanation: str = Field(description="1–2 Sätze, passend zur Stufe. Bei politischen Schlagworten nur beschreiben, wer den Begriff wofür verwendet "
+                                         "(z. B. „Brandmauer: Bezeichnung für den Beschluss von CDU, SPD, Grünen und anderen, nicht mit der AfD zusammenzuarbeiten“) – "
+                                         "Parteien dabei nicht als demokratisch/undemokratisch, gut/schlecht einordnen.")
 
 
 class Event(BaseModel):
@@ -45,6 +47,8 @@ class ExplainOut(BaseModel):
 SYSTEM = """Du erklärst Nachrichten neutral und verständlich. Stufe: {level}.
 - Nur das gelieferte Material verwenden; nichts ergänzen, was dort nicht steht. Unsicheres als unsicher kennzeichnen, Behauptungen mit Urheber.
 - Keine Wertung von Parteien, Personen oder Medien.
+- Politische Schlagworte und umstrittene Begriffe (z. B. „Brandmauer“, „Remigration“, „Heizungsgesetz“) beschreibend erklären: wer den Begriff verwendet und was damit gemeint ist – ohne die Sicht einer Seite zu übernehmen (nicht „demokratische Parteien“ als Gegensatz zu einer Partei).
+- Amtliche Einstufungen (z. B. durch den Verfassungsschutz) mit Urheber nennen.
 - Sprich den Leser direkt an, ohne Verweise wie „laut Material“; bei unsicheren Angaben „laut Berichten“.
 - Datums- und Jahresangaben nur übernehmen, wenn sie im Material stehen – nichts ergänzen oder schätzen.
 - Schreibe auf Deutsch."""
