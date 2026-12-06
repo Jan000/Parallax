@@ -28,6 +28,7 @@ data class StoryCard(
     val hasAnalysis: Boolean,
     val topEntities: List<String> = emptyList(),
     val isSaved: Boolean = false,
+    val image: String? = null,
 )
 
 @Serializable
@@ -46,6 +47,11 @@ data class ArticleOut(
     val isTeaserOnly: Boolean,
     val inAnalysis: Boolean = false,
     val afterAnalysis: Boolean = false,
+    val image: String? = null,
+    val mediaType: String = "text",
+    val mediaUrl: String? = null,
+    val durationS: Int? = null,
+    val transcript: String? = null,
 )
 
 /** Datenbasis und Aktualität einer Story-Analyse. */
@@ -128,6 +134,9 @@ data class Source(
     val healthStatus: String? = null,
     val lastError: String? = null,
     @SerialName("article_count_24h") val articleCount24h: Int = 0,
+    val kind: String = "rss",
+    val transcribe: Boolean = false,
+    val suggested: Boolean = false,
 )
 
 @Serializable

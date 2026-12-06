@@ -21,6 +21,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Medien (im Docker-Image installiert): Vorschaubilder, YouTube-Untertitel, lokale Transkription
+media = ["pillow>=10", "yt-dlp>=2025.1", "faster-whisper>=1.1"]
 nlp = [
   "sentence-transformers>=3.3",
   "spacy>=3.8",

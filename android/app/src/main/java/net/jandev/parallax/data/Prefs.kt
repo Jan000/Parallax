@@ -1,6 +1,7 @@
 package net.jandev.parallax.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -20,6 +21,10 @@ class Prefs(private val context: Context) {
     val server: Flow<ServerConfig> = context.dataStore.data.map {
         ServerConfig(it[kUrl] ?: DEFAULT_URL, it[kToken] ?: "")
     }
+
+    private val kImages = booleanPreferencesKey("show_images")
+    val showImages: Flow<Boolean> = context.dataStore.data.map { it[kImages] ?: true }
+    suspend fun setShowImages(v: Boolean) { context.dataStore.edit { it[kImages] = v } }
 
     suspend fun save(cfg: ServerConfig) {
         context.dataStore.edit {

@@ -2,7 +2,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import text, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Article, Bubble, FavoriteTopic, SavedStory, Source, Story, StoryAnalysis, StoryBubbleCoverage
@@ -36,6 +36,7 @@ class StoryCard(BaseModel):
     blindspot_side: str | None = None
     has_analysis: bool
     top_entities: list[str]
+    image: str | None = None
 
 
 class ArticleOut(BaseModel):
@@ -48,6 +49,11 @@ class ArticleOut(BaseModel):
     bubble_id: int
     published_at: datetime | None
     is_teaser_only: bool
+    image: str | None = None  # Pfad zum Vorschaubild (/media/thumb/<id>)
+    media_type: str = "text"  # text | video | audio
+    media_url: str | None = None
+    duration_s: int | None = None
+    transcript: str | None = None  # subtitles | whisper | pending | None
     in_analysis: bool = False  # floss in die aktuelle Analyse ein
     after_analysis: bool = False  # erst nach der Analyse eingegangen
 
@@ -107,6 +113,12 @@ async def _cards(s: AsyncSession, stories: list[Story]) -> list[StoryCard]:
     )
     headlines = dict((await s.execute(latest)).all())
     saved = set((await s.scalars(select(SavedStory.story_id).where(SavedStory.story_id.in_(ids)))).all())
+    # Vorschaubild je Story: Artikel mit Bild, Textartikel (Pressefoto) vor Video-Thumbnails, prominente Feed-Position zuerst
+    images = dict((await s.execute(text(
+        """SELECT DISTINCT ON (story_id) story_id, id FROM articles
+           WHERE story_id = ANY(:ids) AND thumb_path IS NOT NULL AND thumb_path <> ''
+           ORDER BY story_id, (media_type <> 'text'), coalesce(feed_rank, 99), id"""
+    ), {"ids": ids})).all())
     out = []
     for st in stories:
         cv = covs.get(st.id, [])
@@ -130,6 +142,7 @@ async def _cards(s: AsyncSession, stories: list[Story]) -> list[StoryCard]:
                 blindspot_side=st.blindspot_side if st.blindspot_score > 0 else None,
                 has_analysis=st.id in headlines,
                 is_saved=st.id in saved,
+                image=f"/media/thumb/{images[st.id]}" if st.id in images else None,
                 top_entities=st.top_entities[:6],
             )
         )
@@ -209,6 +222,8 @@ async def get_story(story_id: int, s: AsyncSession = Depends(get_session)):
         articles.append(ArticleOut(
             id=a.id, title=a.title, lead=a.lead, url=a.url_canonical, source_id=a.source_id, source_name=name, bubble_id=bid,
             published_at=a.published_at, is_teaser_only=a.is_teaser_only, in_analysis=a.id in used, after_analysis=after,
+            image=f"/media/thumb/{a.id}" if a.thumb_path else None, media_type=a.media_type or "text", media_url=a.media_url,
+            duration_s=a.duration_s, transcript=a.transcript_source if a.transcript_state == "done" else a.transcript_state,
         ))
     if an:
         used_rows = [(a, name) for a, name, _ in rows if a.id in used]

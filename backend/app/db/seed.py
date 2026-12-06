@@ -14,7 +14,7 @@ from app.core.config import get_settings
 from app.db.models import Bubble, LlmSettings, Source
 from app.db.session import SessionLocal
 
-SOURCE_FIELDS = ("name", "url", "country", "language", "type", "lean_lr", "establishment", "paywall")
+SOURCE_FIELDS = ("name", "url", "country", "language", "type", "lean_lr", "establishment", "paywall", "kind", "transcribe", "media_config")
 
 
 async def seed(sync: bool = False) -> None:
@@ -41,7 +41,9 @@ async def seed(sync: bool = False) -> None:
         for src in sources:
             obj = existing.get(src["slug"])
             if obj is None:
-                obj = Source(slug=src["slug"], active=True, health={})
+                # „suggest: true“ = Vorschlag: startet inaktiv und wird in der App zum Aktivieren angeboten
+                suggested = bool(src.get("suggest"))
+                obj = Source(slug=src["slug"], active=not suggested, suggested=suggested, health={})
                 s.add(obj)
                 added += 1
             elif not sync:

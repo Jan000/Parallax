@@ -19,6 +19,12 @@ RUN pip install --index-url https://download.pytorch.org/whl/cpu torch \
 RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/* \
  && pip install "reportlab>=4.2"
 
+# Medien: ffmpeg (Audio aus Video/Podcast), yt-dlp + deno (YouTube-Untertitel), Pillow (Vorschaubilder), faster-whisper
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg unzip && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL -o /tmp/deno.zip https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip \
+ && unzip -q /tmp/deno.zip -d /usr/local/bin && rm /tmp/deno.zip \
+ && pip install "yt-dlp>=2025.1" "pillow>=10" "faster-whisper>=1.1"
+
 COPY . .
 RUN pip install --no-deps -e .
 

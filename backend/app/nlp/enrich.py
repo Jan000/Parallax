@@ -92,7 +92,7 @@ def article_text(a: Article, body_chars: int = 600) -> str:
 async def enrich_pending(batch: int = 128) -> int:
     async with SessionLocal() as s:
         arts = (
-            await s.scalars(select(Article).where(Article.state == "extracted").order_by(Article.id).limit(batch).with_for_update(skip_locked=True, of=Article))
+            await s.scalars(select(Article).where(Article.state.in_(["extracted", "reenrich"])).order_by(Article.id).limit(batch).with_for_update(skip_locked=True, of=Article))
         ).unique().all()
         if not arts:
             return 0
@@ -105,6 +105,10 @@ async def enrich_pending(batch: int = 128) -> int:
 
         for a, v, e in zip(arts, vecs, ents):
             a.embedding, a.entities = v, e
+            if a.state == "reenrich":
+                # Transkript nachgeliefert: nur Embedding/Entitäten erneuern, Story-Zuordnung bleibt
+                a.state = "clustered" if a.story_id else "enriched"
+                continue
             a.simhash = simhash(f"{a.title} {a.lead or ''}")
             # Dublette innerhalb derselben Quelle (gleicher Artikel, andere URL)?
             since = (a.published_at or a.fetched_at) - timedelta(hours=48)

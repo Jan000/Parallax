@@ -67,6 +67,10 @@ class Source(Base):
     last_fetch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # {"status": "ok|error", "last_error": str, "consecutive_errors": int, "last_new": int, "etag": .., "modified": ..}
     health: Mapped[dict] = mapped_column(JSONB, default=dict)
+    kind: Mapped[str] = mapped_column(String(12), default="rss", server_default="rss")  # rss | youtube | mediathek | podcast
+    transcribe: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # Whisper für Beiträge ohne Untertitel
+    media_config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")  # z. B. channel_id, Mediathek-Suche
+    suggested: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # Katalog-Vorschlag (noch nicht aktiviert)
 
     bubble: Mapped[Bubble] = relationship(lazy="joined")
 
@@ -106,6 +110,7 @@ class Story(Base):
     status: Mapped[str] = mapped_column(String(16), default="active")  # active | merged | archived
     merged_into: Mapped[int | None] = mapped_column(ForeignKey("stories.id"))
     group_id: Mapped[int | None] = mapped_column(ForeignKey("story_groups.id", ondelete="SET NULL"), index=True)  # Dachthema
+    image_article_id: Mapped[int | None] = mapped_column(BigInteger)  # Artikel, dessen Bild die Story-Karte zeigt
     category: Mapped[str | None] = mapped_column(String(32), index=True)  # Ressort; gesetzt = eingeordnet (auch als Einzelmeldung)
     analysis_needed: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -136,6 +141,14 @@ class Article(Base):
     duplicate_of: Mapped[int | None] = mapped_column(ForeignKey("articles.id"))
     story_id: Mapped[int | None] = mapped_column(ForeignKey("stories.id", ondelete="SET NULL"))
     tsv: Mapped[str | None] = mapped_column(TSVECTOR)
+    media_type: Mapped[str] = mapped_column(String(8), default="text", server_default="text")  # text | video | audio
+    image_url: Mapped[str | None] = mapped_column(Text)
+    thumb_path: Mapped[str | None] = mapped_column(Text)  # lokal zwischengespeichertes Vorschaubild
+    media_url: Mapped[str | None] = mapped_column(Text)  # Video/Audio-Datei oder Abspielseite
+    duration_s: Mapped[int | None] = mapped_column(Integer)
+    transcript_source: Mapped[str | None] = mapped_column(String(12))  # subtitles | whisper | none
+    transcript_state: Mapped[str | None] = mapped_column(String(12))  # pending | done | failed | skipped
+    transcribed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     source: Mapped[Source] = relationship(lazy="joined")
 
@@ -274,6 +287,12 @@ class LlmSettings(Base):
     grouping_merge_threshold: Mapped[float] = mapped_column(Float, default=0.895, server_default="0.895")
     grouping_last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     grouping_last_status: Mapped[str | None] = mapped_column(Text)
+    # Medien
+    media_thumbs: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    whisper_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    whisper_daily_minutes: Mapped[int] = mapped_column(Integer, default=180, server_default="180")
+    youtube_transcripts: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    youtube_status: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")  # state, checked_at, error
     # Anthropic-Guthaben (manuell, USD wie in der Console); Restguthaben = credit_usd − Kosten seit credit_set_at
     credit_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
     credit_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -33,6 +33,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,6 +94,8 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
     val analyzing by vm.analyzing.collectAsStateWithLifecycle()
     val bubbleById = bubbles.associateBy { it.id }
     val covById = s.coverage.associateBy { it.bubbleId }
+    var transcriptFor by remember { mutableStateOf<Long?>(null) }
+    transcriptFor?.let { id -> TranscriptDialog(vm, id) { transcriptFor = null } }
     val grouped = s.articles.groupBy { it.bubbleId }.toSortedMap(compareBy { id -> bubbles.indexOfFirst { it.id == id } })
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -182,7 +186,11 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
             item(key = "h$bid") {
                 Text(b?.name ?: "Unbekannt", style = MaterialTheme.typography.labelLarge, color = b?.let { bubbleColor(it.color) } ?: MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
             }
-            items(arts, key = { it.id }) { art -> ArticleRow(art, b) { openUrl(ctx, art.url) } }
+            items(arts, key = { it.id }) { art ->
+                ArticleRow(art, b, onShowText = { transcriptFor = art.id }) {
+                    if (art.mediaType != "text" && art.mediaUrl?.contains("youtube.com") == true) openMedia(ctx, art.mediaUrl) else openUrl(ctx, art.url)
+                }
+            }
         }
         item { Spacer(Modifier.height(40.dp)) }
     }
@@ -190,16 +198,19 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
 
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun ArticleRow(a: ArticleOut, b: Bubble?, onClick: () -> Unit) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
+private fun ArticleRow(a: ArticleOut, b: Bubble?, onShowText: () -> Unit, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth()
-            // langes Drücken: einzelnen Artikel teilen (Titel + Link)
-            .combinedClickable(onClick = onClick, onLongClick = { shareText(ctx, a.title, "*${a.title}*\n${a.sourceName}: ${a.url}") })
+            // langes Drücken: Volltext/Transkript anzeigen (dort auch Teilen)
+            .combinedClickable(onClick = onClick, onLongClick = onShowText)
             .padding(vertical = 8.dp),
     ) {
         Box(Modifier.width(3.dp).height(44.dp).background(b?.let { bubbleColor(it.color) } ?: MaterialTheme.colorScheme.outline))
         Spacer(Modifier.width(10.dp))
+        if (a.image != null && ImagePrefs.show) {
+            Thumb(a.image, 72.dp, 48.dp, overlay = mediaOverlay(a.mediaType, a.durationS))
+            Spacer(Modifier.width(10.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 buildString {
@@ -209,6 +220,8 @@ private fun ArticleRow(a: ArticleOut, b: Bubble?, onClick: () -> Unit) {
                     if (a.isTeaserOnly) append(" · nur Teaser")
                     if (a.inAnalysis) append(" · ✓ in Analyse")
                     if (a.afterAnalysis) append(" · NEU seit Analyse")
+                    if (a.image == null || !ImagePrefs.show) mediaOverlay(a.mediaType, a.durationS)?.let { append(" · $it") }
+                    transcriptLabel(a.transcript)?.let { append(" · $it") }
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -79,6 +79,20 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun story(id: Long): StoryDetail = get("/stories/$id")
     suspend fun sources(): List<Source> = get("/sources")
     suspend fun setSourceActive(id: Int, active: Boolean): Source = patch("/sources/$id", mapOf("active" to active))
+    suspend fun patchSource(id: Int, p: SourcePatch): Source = patch("/sources/$id", p)
+    suspend fun discoverSource(url: String): SourceDiscovery = get("/sources/discover", mapOf("url" to url))
+    suspend fun addSource(r: AddSourceRequest): Source = post("/sources/add", r)
+    suspend fun deleteSource(id: Int) = send("DELETE", "/sources/$id")
+    suspend fun mediaSettings(): MediaSettings = get("/settings/media")
+    suspend fun saveMediaSettings(u: MediaSettingsUpdate): MediaSettings {
+        val json = ApiJson.encodeToString(u).toRequestBody("application/json".toMediaType())
+        return ApiJson.decodeFromString(call(Request.Builder().url(url("/settings/media")).put(json).build()))
+    }
+    /** Netscape-cookies.txt des Google-Kontos hochladen; Server prüft sofort. */
+    suspend fun uploadYoutubeCookies(txt: String): CookieResult =
+        ApiJson.decodeFromString(call(Request.Builder().url(url("/settings/youtube/cookies")).put(txt.toRequestBody("text/plain".toMediaType())).build()))
+    suspend fun deleteYoutubeCookies() = send("DELETE", "/settings/youtube/cookies")
+    suspend fun articleText(id: Long): ArticleText = get("/articles/$id/text")
 
     suspend fun llmSettings(): LlmSettings = get("/settings/llm")
     suspend fun saveLlmSettings(s: LlmSettings): LlmSettings {

@@ -52,7 +52,7 @@ import net.jandev.parallax.data.ServerConfig
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onSources: () -> Unit, onLlm: () -> Unit, onUsage: () -> Unit, onGrouping: () -> Unit) {
+fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onSources: () -> Unit, onLlm: () -> Unit, onUsage: () -> Unit, onGrouping: () -> Unit, onMedia: () -> Unit) {
     val server by vm.server.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var url by remember(server) { mutableStateOf(server?.url ?: "") }
@@ -75,7 +75,8 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onSources: () -> Unit, 
             status?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
 
             SectionLabel("Inhalte")
-            NavRow("Quellen", "Aktivieren, deaktivieren, Status prüfen", onSources)
+            NavRow("Quellen", "Aktivieren, Vorschläge, per URL hinzufügen (Web, YouTube, Podcast)", onSources)
+            NavRow("Bilder, Videos & Transkripte", "Vorschaubilder, YouTube-Anmeldung, Whisper-Tageslimit", onMedia)
             SectionLabel("LLM & Budget")
             NavRow("Modelle & Budget", "Haupt-/Fallback-Modell, Effort, Tages- und Monatsbudget", onLlm)
             NavRow("Themen-Gruppierung (Startseite)", "An/aus, Modell, Zeitplan, eigenes Tagesbudget, Dubletten", onGrouping)
@@ -104,43 +105,3 @@ fun SimpleTopBar(title: String, onBack: () -> Unit, actions: @Composable android
     )
 }
 
-@Composable
-fun SourcesScreen(vm: AppViewModel, onBack: () -> Unit) {
-    val sources by vm.sources.collectAsStateWithLifecycle()
-    val bubbles by vm.bubbles.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { vm.loadSources() }
-    Scaffold(topBar = { SimpleTopBar("Quellen", onBack) }) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
-            when (val s = sources) {
-                Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                is Load.Err -> Text(s.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
-                is Load.Ok -> LazyColumn(Modifier.padding(horizontal = 16.dp)) {
-                    bubbles.forEach { b ->
-                        val list = s.value.filter { it.bubbleId == b.id }
-                        if (list.isEmpty()) return@forEach
-                        item(key = "b${b.id}") { SectionLabel(b.name) }
-                        items(list, key = { it.id }) { src ->
-                            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                val ok = src.healthStatus != "error"
-                                Box(Modifier.size(8.dp).clip(CircleShape).background(if (!src.active) MaterialTheme.colorScheme.outline else if (ok) Color(0xFF59A14F) else MaterialTheme.colorScheme.error))
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text(src.name, style = MaterialTheme.typography.bodyLarge)
-                                    Text(
-                                        buildString {
-                                            append("${src.articleCount24h} Artikel/24 h")
-                                            if (src.paywall != "none") append(" · Paywall ${src.paywall}")
-                                            if (!ok) append(" · Fehler")
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                                Switch(checked = src.active, onCheckedChange = { vm.toggleSource(src) })
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}

@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -34,6 +36,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
+            coil3.compose.setSingletonImageLoaderFactory { ctx -> net.jandev.parallax.ui.parallaxImageLoader(ctx) }
+            val showImages by vm.showImages.collectAsState()
+            androidx.compose.runtime.LaunchedEffect(showImages) { net.jandev.parallax.ui.ImagePrefs.show = showImages }
             ParallaxTheme {
                 val nav = rememberNavController()
                 NavHost(nav, startDestination = "feed") {
@@ -89,6 +94,7 @@ class MainActivity : ComponentActivity() {
                             onLlm = { nav.navigate("llm") },
                             onUsage = { nav.navigate("usage") },
                             onGrouping = { nav.navigate("grouping") },
+                            onMedia = { nav.navigate("media") },
                         )
                     }
                     composable("topic_new") {
@@ -134,7 +140,9 @@ class MainActivity : ComponentActivity() {
                             onOpenTopic = { id -> vm.openTopic(id); nav.navigate("topic") },
                         )
                     }
-                    composable("sources") { SourcesScreen(vm, onBack = { nav.popBackStack() }) }
+                    composable("sources") { SourcesScreen(vm, onBack = { nav.popBackStack() }, onYoutube = { nav.navigate("youtube_login") }) }
+                    composable("media") { net.jandev.parallax.ui.MediaSettingsScreen(vm, onBack = { nav.popBackStack() }, onYoutube = { nav.navigate("youtube_login") }) }
+                    composable("youtube_login") { net.jandev.parallax.ui.YoutubeLoginScreen(vm, onBack = { nav.popBackStack() }) }
                 }
             }
         }

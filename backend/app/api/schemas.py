@@ -28,6 +28,9 @@ class SourceOut(BaseModel):
     paywall: str
     subscription_enabled: bool
     active: bool
+    kind: str = "rss"
+    transcribe: bool = False
+    suggested: bool = False
     fetch_interval_min: int
     last_fetch_at: datetime | None
     health_status: str | None = None
@@ -46,6 +49,8 @@ class SourceUpdate(BaseModel):
     credentials_ref: str | None = None
     active: bool | None = None
     fetch_interval_min: int | None = None
+    type: str | None = None
+    transcribe: bool | None = None
 
 
 class SourceCreate(BaseModel):

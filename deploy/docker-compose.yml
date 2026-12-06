@@ -10,6 +10,7 @@ x-backend: &backend
   volumes:
     - ../config:/config:ro
     - models:/models
+    - media:/data/media
   depends_on:
     db:
       condition: service_healthy
@@ -56,6 +57,23 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # Transkripte (yt-dlp, ffmpeg, Whisper): eigener Container mit festen Grenzen, damit der geteilte VPS nicht leidet
+  media:
+    <<: *backend
+    command: ["python", "-m", "app.jobs.worker"]
+    environment:
+      PARALLAX_DATABASE_URL: postgresql+psycopg://parallax:${POSTGRES_PASSWORD}@db:5432/parallax
+      PARALLAX_CONFIG_DIR: /config
+      WORKER_QUEUES: media
+      WORKER_CONCURRENCY: "1"
+      OMP_NUM_THREADS: "3"
+    mem_limit: 2500m
+    cpus: 3
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
   pgdata:
+  media:
   models:

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Job
@@ -77,6 +78,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             prefs.server.distinctUntilChanged().collect { cfg ->
                 _server.value = cfg
                 api = if (cfg.isComplete) Api(cfg.url, cfg.token) else null
+                net.jandev.parallax.data.ServerAuth.base = cfg.url
+                net.jandev.parallax.data.ServerAuth.token = cfg.token
                 if (api != null) {
                     loadBubbles()
                     loadOverview()
@@ -163,6 +166,59 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _sources.value = Load.Ok(cur.map { if (it.id == upd.id) upd else it })
             }
         }
+    }
+
+    fun updateSource(src: Source, p: net.jandev.parallax.data.SourcePatch) {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.patchSource(src.id, p) }.onSuccess { upd ->
+                val cur = (_sources.value as? Load.Ok)?.value ?: return@onSuccess
+                _sources.value = Load.Ok(cur.map { if (it.id == upd.id) upd else it })
+            }
+        }
+    }
+
+    fun deleteSource(src: Source) {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.deleteSource(src.id) }.onSuccess {
+                val cur = (_sources.value as? Load.Ok)?.value ?: return@onSuccess
+                _sources.value = Load.Ok(cur.filter { it.id != src.id })
+            }
+        }
+    }
+
+    suspend fun discoverSource(url: String): Result<net.jandev.parallax.data.SourceDiscovery> =
+        runCatching { api!!.discoverSource(url) }
+
+    suspend fun addSource(r: net.jandev.parallax.data.AddSourceRequest): Result<Source> =
+        runCatching { api!!.addSource(r) }.onSuccess { loadSources() }
+
+    // ---------- Medien & YouTube ----------
+    private val _media = MutableStateFlow<Load<net.jandev.parallax.data.MediaSettings>>(Load.Loading)
+    val media: StateFlow<Load<net.jandev.parallax.data.MediaSettings>> = _media.asStateFlow()
+
+    fun loadMedia() {
+        val a = api ?: return
+        viewModelScope.launch { _media.value = runCatching { Load.Ok(a.mediaSettings()) }.getOrElse { Load.Err(it.message ?: "Fehler") } }
+    }
+
+    fun saveMedia(u: net.jandev.parallax.data.MediaSettingsUpdate) {
+        val a = api ?: return
+        viewModelScope.launch { runCatching { a.saveMediaSettings(u) }.onSuccess { _media.value = Load.Ok(it) } }
+    }
+
+    val showImages: StateFlow<Boolean> = prefs.showImages.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, true)
+    fun setShowImages(v: Boolean) = viewModelScope.launch { prefs.setShowImages(v) }
+
+    suspend fun articleText(id: Long): Result<net.jandev.parallax.data.ArticleText> = runCatching { api!!.articleText(id) }
+
+    suspend fun uploadYoutubeCookies(txt: String): Result<net.jandev.parallax.data.CookieResult> =
+        runCatching { api!!.uploadYoutubeCookies(txt) }.also { loadMedia() }
+
+    fun deleteYoutubeCookies() {
+        val a = api ?: return
+        viewModelScope.launch { runCatching { a.deleteYoutubeCookies() }; loadMedia() }
     }
 
     // ---------- LLM & Budget ----------

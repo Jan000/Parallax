@@ -140,3 +140,32 @@ async def run_grouping_job(force: bool = True) -> None:
         log.info("grouping (manuell): %s", await run_grouping(force=force))
     except Exception:
         log.exception("grouping failed")
+
+
+@app.periodic(cron="*/2 * * * *")
+@app.task(queueing_lock="media_thumbs", pass_context=False)
+async def media_thumbs(timestamp: int) -> None:
+    from app.media.thumbs import make_pending
+
+    n = await make_pending()
+    if n:
+        log.info("thumbs: %d", n)
+
+
+@app.periodic(cron="23 4 * * *")
+@app.task(queueing_lock="media_cleanup", pass_context=False)
+async def media_cleanup(timestamp: int) -> None:
+    from app.media.thumbs import cleanup
+
+    log.info("thumbs removed: %d", await cleanup())
+
+
+@app.periodic(cron="*/10 * * * *")
+@app.task(queue="media", queueing_lock="transcribe", pass_context=False)
+async def transcribe(timestamp: int) -> None:
+    """Läuft im Container „media“ (eigene Queue, Speicherlimit)."""
+    from app.media.transcripts import transcribe_pending
+
+    res = await transcribe_pending()
+    if any(res.values()):
+        log.info("transcripts: %s", res)

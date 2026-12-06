@@ -42,6 +42,17 @@ def extract_text(html: str, url: str) -> str | None:
     return txt[:MAX_BODY] if txt else None
 
 
+def page_image(html: str) -> str | None:
+    """Aufmacherbild der Seite (og:image / twitter:image)."""
+    import re
+
+    m = re.search(r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]*content=["\']([^"\']+)', html, re.I) or re.search(
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name)=["\'](?:og:image|twitter:image)["\']', html, re.I
+    )
+    url = m.group(1).strip() if m else None
+    return url if url and url.startswith("http") else None
+
+
 async def _extract_one(client: httpx.AsyncClient, art: Article, host_sem: asyncio.Semaphore) -> None:
     src = art.source
     if not should_fetch_fulltext(src):
@@ -52,6 +63,8 @@ async def _extract_one(client: httpx.AsyncClient, art: Article, host_sem: asynci
             r = await client.get(art.url_canonical, headers=_credentials_headers(src))
         r.raise_for_status()
         body = await asyncio.to_thread(extract_text, r.text, art.url_canonical)
+        if not art.image_url:
+            art.image_url = await asyncio.to_thread(page_image, r.text)
     except Exception as exc:  # noqa: BLE001
         log.debug("extract failed %s: %s", art.url_canonical, exc)
         body = None

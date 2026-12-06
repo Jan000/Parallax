@@ -223,7 +223,13 @@ fun StoryRow(s: StoryCard, bubbles: List<Bubble>, onClick: () -> Unit) {
             if (s.isSaved) Icon(BookmarkIcon, "Gespeichert", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.width(16.dp))
         }
         Spacer(Modifier.height(6.dp))
-        Text(s.headline, style = MaterialTheme.typography.titleMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        Row {
+            Text(s.headline, style = MaterialTheme.typography.titleMedium, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (s.image != null && ImagePrefs.show) {
+                Spacer(Modifier.width(12.dp))
+                Thumb(s.image, 96.dp, 64.dp)
+            }
+        }
         Spacer(Modifier.height(10.dp))
         BubbleBar(bubbles, s.coverage, s.blindBubbleIds)
         if (s.topEntities.isNotEmpty()) {
