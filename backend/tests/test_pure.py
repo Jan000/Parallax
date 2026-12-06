@@ -89,3 +89,22 @@ def test_schedule_due_and_spread():
     assert schedule.per_run_limit(10, 3, 3) == 3
     assert schedule.per_run_limit(0, 5, 3) == 0
     assert schedule.next_run(at(23, 30), 6, 23, 60, at(22, 0)) == datetime(2026, 12, 7, 6, 0, tzinfo=tz)
+
+
+def test_report_schedule():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from app.llm import schedule
+
+    tz = ZoneInfo("Europe/Berlin")
+    at = lambda d, h, m=0: datetime(2026, 12, d, h, m, tzinfo=tz)  # noqa: E731
+    assert schedule.report_due(at(6, 7, 2), 7, 24, None)
+    assert not schedule.report_due(at(6, 8), 7, 24, None)
+    assert not schedule.report_due(at(6, 7, 15), 7, 24, None)  # außerhalb des Tick-Fensters
+    assert not schedule.report_due(at(7, 7), 7, 24, at(7, 7, 1))  # schon gelaufen
+    assert schedule.report_due(at(7, 7), 7, 24, at(6, 7, 1))
+    assert schedule.report_due(at(6, 19), 7, 12, at(6, 7))  # 12-h-Takt: 7 und 19 Uhr
+    assert not schedule.report_due(at(7, 7), 7, 168, at(6, 7))  # wöchentlich
+    assert schedule.next_report(at(6, 8), 7, 24, at(6, 7)) == at(7, 7)
+    assert schedule.next_report(at(6, 8), 7, 168, at(6, 7)) == at(13, 7)

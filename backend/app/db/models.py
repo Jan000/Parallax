@@ -152,7 +152,8 @@ class StoryAnalysis(Base):
     missing_context: Mapped[str | None] = mapped_column(Text)
     input_article_ids: Mapped[list[int]] = mapped_column(ARRAY(BigInteger), default=list)
     usage_id: Mapped[int | None] = mapped_column(BigInteger)  # Verweis auf llm_usage (Kosten)
-    trigger: Mapped[str] = mapped_column(String(8), default="manual", server_default="manual")  # auto | manual
+    trigger: Mapped[str] = mapped_column(String(8), default="manual", server_default="manual")  # auto | topic | manual
+    favorite_id: Mapped[int | None] = mapped_column(Integer)  # bei trigger=topic: auslösendes Thema
     created_at: Mapped[datetime] = _now()
 
 
@@ -273,6 +274,7 @@ class TopicAnalysis(Base):
     result: Mapped[dict | None] = mapped_column(JSONB)
     error: Mapped[str | None] = mapped_column(Text)
     usage_id: Mapped[int | None] = mapped_column(BigInteger)
+    favorite_id: Mapped[int | None] = mapped_column(Integer)  # gesetzt bei automatischem Lagebericht
     created_at: Mapped[datetime] = _now()
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -286,6 +288,19 @@ class FavoriteTopic(Base):
     label: Mapped[str | None] = mapped_column(Text)
     days: Mapped[int] = mapped_column(SmallInteger, default=7)
     created_at: Mapped[datetime] = _now()
+    # Automatik je Thema: Story-Analysen zu passenden Storys (eigenes Modell/Effort/Kontingent)
+    auto_stories: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    story_model: Mapped[str | None] = mapped_column(String(128))  # None = Standardmodell mit Budget-Guard
+    story_effort: Mapped[str | None] = mapped_column(String(8))  # None = globaler Effort
+    story_min_sources: Mapped[int] = mapped_column(SmallInteger, default=3, server_default="3")
+    story_per_day: Mapped[int] = mapped_column(SmallInteger, default=5, server_default="5")
+    # … und regelmäßiger Lagebericht (Themen-Analyse über `days` Tage)
+    auto_report: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    report_every_h: Mapped[int] = mapped_column(SmallInteger, default=24, server_default="24")
+    report_hour: Mapped[int] = mapped_column(SmallInteger, default=7, server_default="7")
+    report_depth: Mapped[str] = mapped_column(String(16), default="standard", server_default="standard")
+    report_model: Mapped[str | None] = mapped_column(String(128))
+    report_last_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SavedStory(Base):

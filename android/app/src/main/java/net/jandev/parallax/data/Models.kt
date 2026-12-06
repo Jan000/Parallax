@@ -295,7 +295,46 @@ data class TopicCreated(val id: Long, val status: String, val estCostEur: Double
 
 // ---------- Bibliothek ----------
 @Serializable
-data class Favorite(val id: Long, val query: String, val label: String? = null, val days: Int, val createdAt: String, @kotlinx.serialization.SerialName("new_stories_24h") val newStories24h: Int = 0)
+data class Favorite(
+    val id: Long,
+    val query: String,
+    val label: String? = null,
+    val days: Int,
+    val createdAt: String,
+    @kotlinx.serialization.SerialName("new_stories_24h") val newStories24h: Int = 0,
+    val autoStories: Boolean = false,
+    val storyModel: String? = null,
+    val storyEffort: String? = null,
+    val storyMinSources: Int = 3,
+    val storyPerDay: Int = 5,
+    val autoReport: Boolean = false,
+    val reportEveryH: Int = 24,
+    val reportHour: Int = 7,
+    val reportDepth: String = "standard",
+    val reportModel: String? = null,
+    val storiesToday: Int = 0,
+    val nextReportAt: String? = null,
+    val lastReportId: Long? = null,
+    val lastReportStatus: String? = null,
+)
+
+/** Vollständige Themen-Einstellungen (alle Felder werden gesendet; "" = Standard aus den Einstellungen). */
+@Serializable
+data class FavoriteUpdate(
+    val query: String,
+    val label: String,
+    val days: Int,
+    val autoStories: Boolean,
+    val storyModel: String,
+    val storyEffort: String,
+    val storyMinSources: Int,
+    val storyPerDay: Int,
+    val autoReport: Boolean,
+    val reportEveryH: Int,
+    val reportHour: Int,
+    val reportDepth: String,
+    val reportModel: String,
+)
 
 @Serializable
 data class FavoriteIn(val query: String, val label: String? = null, val days: Int = 7)
@@ -313,6 +352,7 @@ data class AnalysisItem(
     val createdAt: String,
     val status: String,
     val version: Int? = null,
+    val trigger: String = "manual",
 )
 
 @Serializable

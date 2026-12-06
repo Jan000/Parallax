@@ -283,6 +283,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    suspend fun updateFavorite(id: Long, u: net.jandev.parallax.data.FavoriteUpdate): Result<Favorite> {
+        val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
+        return runCatching { a.updateFavorite(id, u) }.onSuccess { runCatching { _favorites.value = a.favorites() } }
+    }
+
     fun deleteFavorite(id: Long) {
         val a = api ?: return
         viewModelScope.launch { runCatching { a.deleteFavorite(id); _favorites.value = a.favorites() } }

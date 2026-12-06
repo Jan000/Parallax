@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -99,6 +98,7 @@ fun LibraryScreen(
     onOpenTopic: (Long) -> Unit,
     onNewTopic: () -> Unit,
     onFavoriteFeed: (String) -> Unit,
+    onTopicSettings: (Long) -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(0) }
     Scaffold(topBar = { SimpleTopBar("Bibliothek", onBack) }) { pad ->
@@ -111,7 +111,7 @@ fun LibraryScreen(
             when (tab) {
                 0 -> AnalysesTab(vm, onOpenStory, onOpenTopic, onNewTopic)
                 1 -> SavedTab(vm, onOpenStory)
-                else -> FavoritesTab(vm, onFavoriteFeed, onNewTopic)
+                else -> FavoritesTab(vm, onFavoriteFeed, onTopicSettings)
             }
         }
     }
@@ -145,6 +145,7 @@ private fun AnalysesTab(vm: AppViewModel, onOpenStory: (Long) -> Unit, onOpenTop
                 Text(
                     listOfNotNull(
                         if (a.kind == "story") "Story" + (a.version?.takeIf { it > 1 }?.let { " v$it" } ?: "") else "Thema",
+                        when (a.trigger) { "auto" -> "automatisch"; "topic" -> "Themen-Automatik"; else -> null },
                         relativeTime(a.createdAt),
                         modelName(a.model),
                         a.costEur?.let { euro(it, 3) },
@@ -190,14 +191,15 @@ private fun SavedTab(vm: AppViewModel, onOpenStory: (Long) -> Unit) {
 }
 
 @Composable
-private fun FavoritesTab(vm: AppViewModel, onFavoriteFeed: (String) -> Unit, onNewTopic: () -> Unit) {
+private fun FavoritesTab(vm: AppViewModel, onFavoriteFeed: (String) -> Unit, onTopicSettings: (Long) -> Unit) {
     val favs by vm.favorites.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.loadFavorites() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         item {
             Text(
                 "Favorisierte Themen erscheinen im Feed unter „Meine Themen“ und als erste Vorschläge bei neuen Analysen. " +
-                    "Favorisieren über den Stern bei einer Themen-Analyse.",
+                    "Favorisieren über den Stern bei einer Themen-Analyse. Antippen öffnet die Einstellungen – dort lässt sich " +
+                    "für jedes Thema eine eigene Automatik einrichten (Story-Analysen, regelmäßiger Lagebericht).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp),
@@ -211,7 +213,7 @@ private fun FavoritesTab(vm: AppViewModel, onFavoriteFeed: (String) -> Unit, onN
         }
         items(favs, key = { it.id }) { f ->
             Row(
-                Modifier.fillMaxWidth().clickable { onFavoriteFeed("favorite:${f.id}") }.padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
+                Modifier.fillMaxWidth().clickable { onTopicSettings(f.id) }.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Filled.Star, null, tint = FavoriteColor, modifier = Modifier.size(20.dp))
@@ -223,9 +225,13 @@ private fun FavoritesTab(vm: AppViewModel, onFavoriteFeed: (String) -> Unit, onN
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Text(
+                        favoriteAutoSummary(f) ?: "keine Automatik",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (f.autoStories || f.autoReport) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                TextButton(onClick = { vm.topicDraft = f.query to f.days; onNewTopic() }) { Text("Analysieren") }
-                IconButton(onClick = { vm.deleteFavorite(f.id) }) { Icon(Icons.Filled.Delete, "Entfernen", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                TextButton(onClick = { onFavoriteFeed("favorite:${f.id}") }) { Text("Feed") }
             }
             HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
         }

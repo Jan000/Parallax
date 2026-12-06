@@ -69,7 +69,12 @@ async def merge_stories(timestamp: int) -> None:
 async def analyze_stories(timestamp: int) -> None:
     from app.llm.analysis import run_analysis_batch
 
+    from app.llm.analysis import run_topic_reports
+
     log.info("analysis: %s", await run_analysis_batch())
+    for tid in await run_topic_reports():
+        await run_topic_analysis.defer_async(topic_id=tid)
+        log.info("topic report %s queued", tid)
 
 
 @app.task(queue="llm", pass_context=False)

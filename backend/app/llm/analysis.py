@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Article, Bubble, LlmSettings, Source, Story, StoryAnalysis
+from app.db.models import Article, Bubble, FavoriteTopic, LlmSettings, Source, Story, StoryAnalysis
 from app.db.session import SessionLocal
 from app.llm.budget import period_starts
 from app.llm.client import CallResult, api_key_configured, structured_call
@@ -170,7 +170,14 @@ async def preview_story(story_id: int) -> dict:
 
 
 async def analyze_story(
-    story_id: int, *, model: str | None = None, dry_run: bool = False, override_budget: bool = False, trigger: str = "manual"
+    story_id: int,
+    *,
+    model: str | None = None,
+    dry_run: bool = False,
+    override_budget: bool = False,
+    trigger: str = "manual",
+    effort: str | None = None,
+    favorite_id: int | None = None,
 ) -> CallResult:
     from app.llm.quote import expected_output
 
@@ -180,7 +187,7 @@ async def analyze_story(
         exp_out, _ = await expected_output(s, "story_analysis", model or cfg.primary_model, None, STORY_DEFAULT_OUTPUT)
         res = await structured_call(
             s, cfg, system=SYSTEM_PROMPT, user=user, schema=StoryAnalysisOut, purpose="story_analysis", ref_id=story_id,
-            model=model, dry_run=dry_run, max_tokens=STORY_MAX_TOKENS, expected_output_tokens=exp_out,
+            model=model, dry_run=dry_run, max_tokens=STORY_MAX_TOKENS, expected_output_tokens=exp_out, effort=effort,
             budget_mode="ignore" if (override_budget and model) else "auto",
         )
         if res.status == "ok" and res.parsed:
@@ -202,6 +209,7 @@ async def analyze_story(
                     input_article_ids=list(ref_map.values()),
                     usage_id=res.usage_id,
                     trigger=trigger,
+                    favorite_id=favorite_id,
                 )
             )
             story.analysis_needed = False
@@ -209,25 +217,16 @@ async def analyze_story(
         return res
 
 
-async def stories_needing_analysis(s: AsyncSession, cfg: LlmSettings, limit: int) -> list[int]:
-    """Top-Storys mit genug Quellen aus ≥ 2 Bubbles, die noch keine (oder eine veraltete) Analyse haben."""
-    since = datetime.now(UTC) - timedelta(hours=36)
-    cands = (
-        await s.execute(
-            select(Story.id, Story.source_count, Story.bubble_count)
-            .where(
-                Story.status == "active", Story.is_top, Story.source_count >= cfg.min_sources,
-                Story.bubble_count >= cfg.auto_min_bubbles, Story.last_updated >= since,
-            )
-            .order_by(Story.relevance_score.desc())
-        )
-    ).all()
+async def _needs_analysis(s: AsyncSession, cands, limit: int, reanalyze: bool) -> list[int]:
+    """Aus (id, Quellen, Bubbles)-Kandidaten diejenigen ohne Analyse bzw. mit deutlicher Änderung seit der letzten."""
     out = []
     for sid, src_count, bub_count in cands:
+        if limit <= 0:
+            break
         last = await s.scalar(select(StoryAnalysis).where(StoryAnalysis.story_id == sid).order_by(StoryAnalysis.version.desc()).limit(1))
         if last is None:
             out.append(sid)
-        elif cfg.auto_reanalyze:
+        elif reanalyze:
             # Re-Analyse nur bei deutlicher Änderung seit der letzten Analyse: neue Bubble oder +50 % Quellen
             then = (
                 await s.execute(
@@ -243,6 +242,41 @@ async def stories_needing_analysis(s: AsyncSession, cfg: LlmSettings, limit: int
     return out
 
 
+async def stories_needing_analysis(s: AsyncSession, cfg: LlmSettings, limit: int) -> list[int]:
+    """Allgemeine Automatik: Top-Storys mit genug Quellen aus genug Bubbles, ohne (aktuelle) Analyse."""
+    since = datetime.now(UTC) - timedelta(hours=36)
+    cands = (
+        await s.execute(
+            select(Story.id, Story.source_count, Story.bubble_count)
+            .where(
+                Story.status == "active", Story.is_top, Story.source_count >= cfg.min_sources,
+                Story.bubble_count >= cfg.auto_min_bubbles, Story.last_updated >= since,
+            )
+            .order_by(Story.relevance_score.desc())
+        )
+    ).all()
+    return await _needs_analysis(s, cands, limit, cfg.auto_reanalyze)
+
+
+async def topic_stories_needing_analysis(s: AsyncSession, cfg: LlmSettings, fav: FavoriteTopic, limit: int) -> list[int]:
+    """Themen-Automatik: alle aktuellen Storys zum Thema (nicht nur Top-Storys) mit genug Quellen."""
+    from app.llm.topics import prefix_tsquery
+
+    tsq = prefix_tsquery(fav.query)
+    if not tsq:
+        return []
+    since = datetime.now(UTC) - timedelta(hours=36)
+    matching = select(Article.story_id).where(Article.tsv.op("@@")(func.to_tsquery("simple", tsq)), Article.fetched_at >= since - timedelta(hours=36))
+    cands = (
+        await s.execute(
+            select(Story.id, Story.source_count, Story.bubble_count)
+            .where(Story.status == "active", Story.source_count >= fav.story_min_sources, Story.last_updated >= since, Story.id.in_(matching))
+            .order_by(Story.relevance_score.desc())
+        )
+    ).all()
+    return await _needs_analysis(s, cands, limit, cfg.auto_reanalyze)
+
+
 async def auto_status(s: AsyncSession, cfg: LlmSettings) -> dict:
     """Stand der automatischen Analysen heute: erledigt, Kontingent, nächster Lauf, aktuelle Kandidaten."""
     from app.llm.budget import TZ
@@ -254,7 +288,9 @@ async def auto_status(s: AsyncSession, cfg: LlmSettings) -> dict:
     ) or 0
     now = datetime.now(UTC).astimezone(TZ)
     last = cfg.auto_last_run_at.astimezone(TZ) if cfg.auto_last_run_at else None
-    nxt = schedule.next_run(now, cfg.auto_from_hour, cfg.auto_to_hour, cfg.auto_interval_min, last) if cfg.auto_enabled and cfg.enabled else None
+    topic_auto = await s.scalar(select(func.count()).select_from(FavoriteTopic).where(FavoriteTopic.auto_stories)) or 0
+    active = cfg.enabled and (cfg.auto_enabled or topic_auto > 0)
+    nxt = schedule.next_run(now, cfg.auto_from_hour, cfg.auto_to_hour, cfg.auto_interval_min, last) if active else None
     cands = await stories_needing_analysis(s, cfg, 100)
     return {
         "done_today": done,
@@ -263,11 +299,13 @@ async def auto_status(s: AsyncSession, cfg: LlmSettings) -> dict:
         "next_run_at": nxt,
         "last_run_at": cfg.auto_last_run_at,
         "candidates": len(cands),
+        "topics_with_auto": topic_auto,
     }
 
 
 async def run_analysis_batch(force: bool = False) -> dict:
-    """Wird vom Worker alle 10 Min. aufgerufen; analysiert nur, wenn laut Zeitplan ein Takt fällig ist."""
+    """Wird vom Worker alle 10 Min. aufgerufen; analysiert nur, wenn laut Zeitplan ein Takt fällig ist.
+    Erst Storys zu Themen mit eigener Automatik (eigenes Modell/Effort/Kontingent), dann allgemeine Top-Storys."""
     from app.llm.budget import TZ
     from app.llm import schedule
 
@@ -275,28 +313,69 @@ async def run_analysis_batch(force: bool = False) -> dict:
         cfg = await s.get(LlmSettings, 1)
         if not cfg or not cfg.enabled:
             return {"skipped": "LLM deaktiviert"}
-        if not cfg.auto_enabled:
-            return {"skipped": "automatische Analysen aus"}
         if not api_key_configured():
             return {"skipped": "kein API-Key"}
+        favs = (await s.scalars(select(FavoriteTopic).where(FavoriteTopic.auto_stories))).all()
+        if not cfg.auto_enabled and not favs:
+            return {"skipped": "keine Automatik aktiv"}
         now = datetime.now(UTC).astimezone(TZ)
         last = cfg.auto_last_run_at.astimezone(TZ) if cfg.auto_last_run_at else None
         if not force and schedule.due_slot(now, cfg.auto_from_hour, cfg.auto_to_hour, cfg.auto_interval_min, last) is None:
             return {"skipped": "kein Takt fällig"}
         cfg.auto_last_run_at = datetime.now(UTC)
         day0, _ = period_starts()
-        done_today = await s.scalar(
-            select(func.count()).select_from(StoryAnalysis).where(StoryAnalysis.created_at >= day0, StoryAnalysis.trigger == "auto")
-        ) or 0
-        room = max(0, cfg.top_n_per_day - done_today)
         left = max(1, schedule.runs_left(now, cfg.auto_from_hour, cfg.auto_to_hour, cfg.auto_interval_min))
-        limit = schedule.per_run_limit(room, left, cfg.auto_per_run)
-        ids = await stories_needing_analysis(s, cfg, limit) if limit else []
+        plan: list[tuple[int, dict]] = []  # (story_id, analyze_story-Argumente)
+        planned: set[int] = set()
+        for f in favs:
+            done = await s.scalar(
+                select(func.count()).select_from(StoryAnalysis).where(StoryAnalysis.created_at >= day0, StoryAnalysis.favorite_id == f.id)
+            ) or 0
+            limit = schedule.per_run_limit(max(0, f.story_per_day - done), left, cfg.auto_per_run)
+            for sid in await topic_stories_needing_analysis(s, cfg, f, limit + len(planned)):
+                if sid not in planned and limit > 0:
+                    plan.append((sid, {"model": f.story_model, "effort": f.story_effort, "trigger": "topic", "favorite_id": f.id}))
+                    planned.add(sid)
+                    limit -= 1
+        room = 0
+        if cfg.auto_enabled:
+            done_today = await s.scalar(
+                select(func.count()).select_from(StoryAnalysis).where(StoryAnalysis.created_at >= day0, StoryAnalysis.trigger == "auto")
+            ) or 0
+            room = max(0, cfg.top_n_per_day - done_today)
+            limit = schedule.per_run_limit(room, left, cfg.auto_per_run)
+            for sid in await stories_needing_analysis(s, cfg, limit + len(planned)):
+                if sid not in planned and limit > 0:
+                    plan.append((sid, {"trigger": "auto"}))
+                    planned.add(sid)
+                    limit -= 1
         await s.commit()
     results = {}
-    for sid in ids:
-        res = await analyze_story(sid, trigger="auto")
-        results[sid] = res.status
-        if res.status in ("blocked", "dry_run"):
+    for sid, kw in plan:
+        res = await analyze_story(sid, **kw)
+        results[sid] = f"{kw['trigger']}:{res.status}"
+        if res.status in ("blocked", "dry_run") and not kw.get("model"):
             break  # Budget/Guthaben erschöpft bzw. kein Key → nicht weiter versuchen
-    return {"analyzed": results, "limit": limit, "room_before": room}
+    return {"analyzed": results, "room_general": room}
+
+
+async def run_topic_reports() -> list[int]:
+    """Fällige Lageberichte je Thema anlegen und als Job einreihen (Budget-Cap gilt, Guthaben wird geprüft)."""
+    from app.llm import schedule, topics
+    from app.llm.budget import TZ
+
+    created = []
+    async with SessionLocal() as s:
+        cfg = await s.get(LlmSettings, 1)
+        if not cfg or not cfg.enabled or not api_key_configured():
+            return []
+        now = datetime.now(UTC).astimezone(TZ)
+        for f in (await s.scalars(select(FavoriteTopic).where(FavoriteTopic.auto_report))).all():
+            last = f.report_last_at.astimezone(TZ) if f.report_last_at else None
+            if not schedule.report_due(now, f.report_hour, f.report_every_h, last):
+                continue
+            f.report_last_at = datetime.now(UTC)
+            ta = await topics.create(f.query, f.days, f.report_depth, f.report_model or cfg.primary_model, False, favorite_id=f.id)
+            created.append(ta.id)
+        await s.commit()
+    return created

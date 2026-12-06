@@ -53,7 +53,7 @@ import net.jandev.parallax.data.Usage
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val MODEL_NAMES = mapOf(
+val MODEL_NAMES = mapOf(
     "claude-opus-5-5" to "Claude Opus 5.5",
     "claude-sonnet-5-5" to "Claude Sonnet 5.5",
     "claude-haiku-5-5" to "Claude Haiku 5.5",
@@ -118,9 +118,9 @@ private fun LlmForm(vm: AppViewModel, initial: LlmSettings, models: List<ModelIn
         SectionLabel("Automatische Analysen")
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Automatisch analysieren", style = MaterialTheme.typography.bodyLarge)
+                Text("Allgemeine Top-Storys", style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    "Aus: nur noch manuelle Analysen (Story-Knopf, Themen-Analysen)",
+                    "Die relevantesten Storys, egal welches Thema. Aus: nur noch Themen-Automatik (Bibliothek → Themen) und manuelle Analysen",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -131,13 +131,13 @@ private fun LlmForm(vm: AppViewModel, initial: LlmSettings, models: List<ModelIn
             val next = a.nextRunAt?.let { absoluteTime(it) }
             Text(
                 "Heute ${a.doneToday} von ${a.perDay} automatisch analysiert · " +
-                    (if (next != null && initial.autoEnabled && initial.enabled) "nächster Lauf $next" else "kein Lauf geplant") +
+                    (if (next != null) "nächster Lauf $next" else "kein Lauf geplant") +
                     " · ${a.candidates} Storys erfüllen gerade die Kriterien",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
-        if (cfg.autoEnabled && cfg.enabled) {
+        if (cfg.enabled) {
             Text("Zeitfenster (Uhr) und Takt", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NumField("von", fromH, Modifier.weight(1f), decimal = false) { fromH = it }
@@ -315,7 +315,7 @@ private fun ModelRow(m: ModelInfo, selected: Boolean, onClick: () -> Unit) {
 private fun fmt(v: Double) = if (v < 1) String.format(Locale.US, "%.2f", v) else String.format(Locale.US, "%.0f", v)
 
 @Composable
-private fun NumField(label: String, value: String, modifier: Modifier, decimal: Boolean = true, onChange: (String) -> Unit) {
+fun NumField(label: String, value: String, modifier: Modifier, decimal: Boolean = true, onChange: (String) -> Unit) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,

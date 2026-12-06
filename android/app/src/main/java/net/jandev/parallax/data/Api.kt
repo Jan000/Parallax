@@ -96,6 +96,10 @@ class Api(private val baseUrl: String, private val token: String) {
 
     suspend fun favorites(): List<Favorite> = get("/favorites")
     suspend fun addFavorite(f: FavoriteIn): Favorite = post("/favorites", f)
+    suspend fun updateFavorite(id: Long, u: FavoriteUpdate): Favorite {
+        val json = ApiJson.encodeToString(u).toRequestBody("application/json".toMediaType())
+        return ApiJson.decodeFromString(call(Request.Builder().url(url("/favorites/$id")).patch(json).build()))
+    }
     suspend fun deleteFavorite(id: Long) = send("DELETE", "/favorites/$id")
     suspend fun saveStory(id: Long) = send("PUT", "/saved/$id")
     suspend fun unsaveStory(id: Long) = send("DELETE", "/saved/$id")

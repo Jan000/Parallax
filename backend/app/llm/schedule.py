@@ -47,3 +47,27 @@ def per_run_limit(room: int, left: int, max_per_run: int) -> int:
     if room <= 0 or left <= 0:
         return 0
     return min(max_per_run, math.ceil(room / left))
+
+
+# ---------- Lageberichte je Thema ----------
+REPORT_EVERY_H = (6, 12, 24, 48, 168)
+
+
+def report_due(now: datetime, hour: int, every_h: int, last: datetime | None) -> bool:
+    """Bericht fällig: zur vollen Ankerstunde (`hour`, bei < 24 h Takt auch +n·every_h) und seit dem letzten
+    Bericht mindestens every_h Stunden (30 Min. Toleranz) vergangen."""
+    step = min(every_h, 24)
+    if (now.hour - hour) % step != 0 or now.minute >= TICK_MIN:
+        return False
+    return last is None or now - last >= timedelta(hours=every_h) - timedelta(minutes=30)
+
+
+def next_report(now: datetime, hour: int, every_h: int, last: datetime | None) -> datetime | None:
+    t = now.replace(minute=0, second=0, microsecond=0)
+    if now.minute >= TICK_MIN:
+        t += timedelta(hours=1)
+    for _ in range(24 * 8 + 1):
+        if report_due(t, hour, every_h, last):
+            return t
+        t += timedelta(hours=1)
+    return None

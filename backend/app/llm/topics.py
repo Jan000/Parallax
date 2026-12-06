@@ -305,9 +305,11 @@ async def preview(query: str, days: int, depth_key: str) -> dict:
         }
 
 
-async def create(query: str, days: int, depth_key: str, model: str, override_budget: bool) -> TopicAnalysis:
+async def create(query: str, days: int, depth_key: str, model: str, override_budget: bool, favorite_id: int | None = None) -> TopicAnalysis:
     async with SessionLocal() as s:
-        ta = TopicAnalysis(query=query, days=days, depth=depth_key, model=model, status="queued", stats={"override_budget": override_budget})
+        ta = TopicAnalysis(
+            query=query, days=days, depth=depth_key, model=model, status="queued", stats={"override_budget": override_budget}, favorite_id=favorite_id
+        )
         s.add(ta)
         await s.commit()
         await s.refresh(ta)

@@ -1,6 +1,7 @@
 """Bibliothek: favorisierte Themen, gespeicherte Storys, alle Analysen, kompletter Verlauf kostenpflichtiger Aufrufe."""
 
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -21,13 +22,69 @@ class FavoriteIn(BaseModel):
     days: int = Field(7, ge=1, le=365)
 
 
-class FavoriteOut(BaseModel):
+class FavoriteSettings(BaseModel):
+    auto_stories: bool = False
+    story_model: str | None = None
+    story_effort: str | None = None
+    story_min_sources: int = 3
+    story_per_day: int = 5
+    auto_report: bool = False
+    report_every_h: int = 24
+    report_hour: int = 7
+    report_depth: str = "standard"
+    report_model: str | None = None
+
+
+class FavoriteOut(FavoriteSettings):
     id: int
     query: str
     label: str | None
     days: int
     created_at: datetime
     new_stories_24h: int = 0
+    stories_today: int = 0
+    next_report_at: datetime | None = None
+    last_report_id: int | None = None
+    last_report_status: str | None = None
+
+
+class FavoriteUpdate(BaseModel):
+    query: str | None = Field(None, min_length=2, max_length=300)
+    label: str | None = None
+    days: int | None = Field(None, ge=1, le=365)
+    auto_stories: bool | None = None
+    story_model: str | None = None
+    story_effort: Literal["", "low", "medium", "high"] | None = None  # "" = global
+    story_min_sources: int | None = Field(None, ge=2, le=50)
+    story_per_day: int | None = Field(None, ge=1, le=100)
+    auto_report: bool | None = None
+    report_every_h: int | None = None
+    report_hour: int | None = Field(None, ge=0, le=23)
+    report_depth: Literal["kompakt", "standard", "gruendlich", "maximal"] | None = None
+    report_model: str | None = None
+
+
+async def _fav_out(s: AsyncSession, f: FavoriteTopic, new_24h: int = 0) -> FavoriteOut:
+    from app.llm import schedule
+    from app.llm.budget import TZ, period_starts
+
+    day0, _ = period_starts()
+    today = await s.scalar(
+        select(func.count()).select_from(StoryAnalysis).where(StoryAnalysis.favorite_id == f.id, StoryAnalysis.created_at >= day0)
+    )
+    last = (await s.execute(
+        select(TopicAnalysis.id, TopicAnalysis.status).where(TopicAnalysis.favorite_id == f.id).order_by(TopicAnalysis.created_at.desc()).limit(1)
+    )).first()
+    nxt = None
+    if f.auto_report:
+        now = datetime.now(UTC).astimezone(TZ)
+        nxt = schedule.next_report(now, f.report_hour, f.report_every_h, f.report_last_at.astimezone(TZ) if f.report_last_at else None)
+    return FavoriteOut(
+        **{k: getattr(f, k) for k in FavoriteSettings.model_fields},
+        id=f.id, query=f.query, label=f.label, days=f.days, created_at=f.created_at, new_stories_24h=new_24h,
+        stories_today=today or 0, next_report_at=nxt,
+        last_report_id=last[0] if last else None, last_report_status=last[1] if last else None,
+    )
 
 
 @router.get("/favorites", response_model=list[FavoriteOut])
@@ -48,20 +105,46 @@ async def list_favorites(s: AsyncSession = Depends(get_session)):
                 ),
                 {"q": tsq},
             )
-        out.append(FavoriteOut(id=f.id, query=f.query, label=f.label, days=f.days, created_at=f.created_at, new_stories_24h=n or 0))
+        out.append(await _fav_out(s, f, n or 0))
     return out
+
+
+@router.patch("/favorites/{fav_id}", response_model=FavoriteOut)
+async def update_favorite(fav_id: int, body: FavoriteUpdate, s: AsyncSession = Depends(get_session)):
+    """Thema bearbeiten inkl. Automatik (Story-Analysen zum Thema, regelmäßiger Lagebericht)."""
+    from app.llm.pricing import DEFAULT_PRICES
+    from app.llm.schedule import REPORT_EVERY_H
+
+    f = await s.get(FavoriteTopic, fav_id)
+    if f is None:
+        raise HTTPException(404)
+    data = body.model_dump(exclude_unset=True)
+    for k in ("story_model", "report_model", "story_effort"):  # "" = Standard (Einstellungen) → NULL
+        if data.get(k) == "":
+            data[k] = None
+    for k in ("story_model", "report_model"):
+        if data.get(k) and data[k] not in DEFAULT_PRICES:
+            raise HTTPException(400, f"Unbekanntes Modell: {data[k]}")
+    if "report_every_h" in data and data["report_every_h"] not in REPORT_EVERY_H:
+        raise HTTPException(422, f"Berichtsintervall muss einer von {REPORT_EVERY_H} Stunden sein")
+    if "query" in data:
+        data["query"] = data["query"].strip()
+    for k, v in data.items():
+        setattr(f, k, v)
+    await s.commit()
+    return await _fav_out(s, f)
 
 
 @router.post("/favorites", response_model=FavoriteOut, status_code=201)
 async def add_favorite(body: FavoriteIn, s: AsyncSession = Depends(get_session)):
     existing = await s.scalar(select(FavoriteTopic).where(func.lower(FavoriteTopic.query) == body.query.strip().lower()))
     if existing:
-        return FavoriteOut(id=existing.id, query=existing.query, label=existing.label, days=existing.days, created_at=existing.created_at)
+        return await _fav_out(s, existing)
     f = FavoriteTopic(query=body.query.strip(), label=body.label, days=body.days)
     s.add(f)
     await s.commit()
     await s.refresh(f)
-    return FavoriteOut(id=f.id, query=f.query, label=f.label, days=f.days, created_at=f.created_at)
+    return await _fav_out(s, f)
 
 
 @router.delete("/favorites/{fav_id}", status_code=204)
@@ -116,7 +199,7 @@ async def list_analyses(
                 {
                     "kind": "story", "id": a.id, "ref_id": a.story_id, "title": a.neutral_headline, "subtitle": title,
                     "model": a.model, "cost_eur": float(cost) if cost is not None else None, "duration_ms": dur,
-                    "created_at": a.created_at, "status": "done", "version": a.version,
+                    "created_at": a.created_at, "status": "done", "version": a.version, "trigger": a.trigger,
                 }
             )
     if kind in ("all", "topic"):
@@ -130,6 +213,7 @@ async def list_analyses(
                     "subtitle": f"Thema „{t.query}“ · {t.days} Tage · {t.depth}", "model": t.model,
                     "cost_eur": float(t.cost_eur) if t.cost_eur is not None else None, "duration_ms": None,
                     "created_at": t.created_at, "status": t.status, "version": None,
+                    "trigger": "topic" if t.favorite_id else "manual",
                 }
             )
     items.sort(key=lambda x: x["created_at"], reverse=True)

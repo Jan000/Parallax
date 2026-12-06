@@ -20,6 +20,7 @@ import net.jandev.parallax.ui.TopicDetailScreen
 import net.jandev.parallax.ui.TopicNewScreen
 import net.jandev.parallax.ui.HistoryScreen
 import net.jandev.parallax.ui.LibraryScreen
+import net.jandev.parallax.ui.TopicSettingsScreen
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
@@ -66,6 +67,17 @@ class MainActivity : ComponentActivity() {
                             onOpenTopic = { id -> vm.openTopic(id); nav.navigate("topic") },
                             onNewTopic = { nav.navigate("topic_new") },
                             onFavoriteFeed = { f -> vm.setFilter(f); nav.popBackStack("feed", inclusive = false) },
+                            onTopicSettings = { id -> nav.navigate("topic_settings/$id") },
+                        )
+                    }
+                    composable("topic_settings/{id}") { e ->
+                        TopicSettingsScreen(
+                            vm,
+                            favId = e.arguments?.getString("id")?.toLongOrNull() ?: -1,
+                            onBack = { nav.popBackStack() },
+                            onFeed = { f -> vm.setFilter(f); nav.popBackStack("feed", inclusive = false) },
+                            onAnalyzeNow = { nav.navigate("topic_new") },
+                            onOpenTopic = { id -> vm.openTopic(id); nav.navigate("topic") },
                         )
                     }
                     composable("history") {
