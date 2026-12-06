@@ -179,32 +179,59 @@ data class AnalyzeResult(val status: String, val model: String? = null, val cost
 data class TopicDepth(val key: String, val label: String, val description: String, val maxArticles: Int, val effort: String)
 
 @Serializable
-data class TopicRequest(val query: String, val days: Int, val depth: String, val model: String, val overrideBudget: Boolean = false)
+data class TopicRequest(val query: String, val days: Int, val depth: String)
+
+@Serializable
+data class TopicCreateRequest(val query: String, val days: Int, val depth: String, val model: String, val overrideBudget: Boolean = false)
+
+/** Kostenangebot je Modell: Eingabe exakt gezählt, Ausgabe aus bisherigen Aufrufen, Obergrenze per max_tokens. */
+@Serializable
+data class Quote(
+    val model: String,
+    val inputTokens: Int,
+    val inputExact: Boolean,
+    val expectedOutputTokens: Int,
+    val outputFromHistory: Boolean,
+    val maxOutputTokens: Int,
+    val expectedEur: Double,
+    val expectedUsd: Double,
+    val maxEur: Double,
+    val maxUsd: Double,
+    val creditOk: Boolean = true,
+    val withinBudget: Boolean = true,
+)
 
 @Serializable
 data class TopicPreview(
     val query: String,
     val days: Int,
     val depth: String,
-    val model: String,
+    val defaultModel: String,
     val foundArticles: Int,
     val selectedArticles: Int,
     val sources: Int,
     val bubbles: Map<String, Int>,
     val teaserOnly: Int,
-    val inputTokens: Int,
-    val inputTokensExact: Boolean,
-    val expectedOutputTokens: Int,
-    val estCostEur: Double,
-    val estCostUsd: Double,
-    val costPerModelEur: Map<String, Double>,
-    val creditOk: Boolean,
+    val quotes: List<Quote>,
     val creditRemainingUsd: Double? = null,
     val creditConfigured: Boolean,
-    val withinBudget: Boolean,
     val budgetRemainingEur: Double,
     val apiKeyConfigured: Boolean = true,
 )
+
+@Serializable
+data class StoryPreview(
+    val articles: Int,
+    val defaultModel: String,
+    val quotes: List<Quote>,
+    val creditConfigured: Boolean,
+    val creditRemainingUsd: Double? = null,
+    val budgetRemainingEur: Double,
+    val apiKeyConfigured: Boolean = true,
+)
+
+@Serializable
+data class Suggestion(val kind: String, val label: String, val query: String, val days: Int, val sources: Int)
 
 @Serializable
 data class TopicSummary(

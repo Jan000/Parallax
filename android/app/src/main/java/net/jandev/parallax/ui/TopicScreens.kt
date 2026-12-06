@@ -60,6 +60,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import net.jandev.parallax.data.Bubble
 import net.jandev.parallax.data.TopicArticle
+import net.jandev.parallax.data.TopicCreateRequest
 import net.jandev.parallax.data.TopicDetail
 import net.jandev.parallax.data.TopicPreview
 import net.jandev.parallax.data.TopicRequest
@@ -114,35 +115,64 @@ fun TopicsScreen(vm: AppViewModel, onBack: () -> Unit, onNew: () -> Unit, onOpen
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun TopicNewScreen(vm: AppViewModel, onBack: () -> Unit, onStarted: (Long) -> Unit) {
     val depths by vm.depths.collectAsStateWithLifecycle()
-    val llm by vm.llm.collectAsStateWithLifecycle()
-    val models = (llm as? Load.Ok)?.value?.second.orEmpty()
-    val primary = (llm as? Load.Ok)?.value?.first?.primaryModel
+    val suggestions by vm.suggestions.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { vm.loadTopics() }
+    LaunchedEffect(Unit) { vm.loadTopics(); vm.loadSuggestions() }
 
     var query by remember { mutableStateOf("") }
     var days by remember { mutableStateOf(7) }
     var depth by remember { mutableStateOf("standard") }
-    var model by remember(primary) { mutableStateOf(primary ?: "claude-sonnet-5-5") }
+    var model by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<TopicPreview?>(null) }
     var busy by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
-    fun req(override: Boolean = false) = TopicRequest(query.trim(), days, depth, model, override)
     fun invalidate() { preview = null; msg = null }
+    fun runPreview() {
+        busy = true; msg = null
+        scope.launch {
+            vm.previewTopic(TopicRequest(query.trim(), days, depth))
+                .onSuccess { preview = it; if (model == null) model = it.defaultModel }
+                .onFailure { msg = it.message }
+            busy = false
+        }
+    }
 
     Scaffold(topBar = { SimpleTopBar("Neue Themen-Analyse", onBack) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            if (suggestions.isNotEmpty()) {
+                SectionLabel("Vorschläge")
+                listOf("aktuell" to "Aktuell (7 Tage)", "dauerthema" to "Dauerthemen (30 Tage)").forEach { (kind, title) ->
+                    val items = suggestions.filter { it.kind == kind }
+                    if (items.isEmpty()) return@forEach
+                    Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp))
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items.forEach { sg ->
+                            FilterChip(
+                                selected = query == sg.query && days == sg.days,
+                                onClick = { query = sg.query; days = sg.days; invalidate(); runPreview() },
+                                label = { Text(if (kind == "aktuell") sg.query else sg.label, maxLines = 1) },
+                            )
+                        }
+                    }
+                }
+                suggestions.firstOrNull { it.query == query && it.kind == "aktuell" }?.let {
+                    Text("„${it.label}“", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+
+            SectionLabel("Thema")
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it; invalidate() },
-                label = { Text("Thema") },
+                label = { Text("Eigenes Thema") },
                 placeholder = { Text("z. B. Wehrdienstreform, Venezuela Machado") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { if (query.trim().length >= 2) runPreview() }),
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
@@ -172,53 +202,36 @@ fun TopicNewScreen(vm: AppViewModel, onBack: () -> Unit, onStarted: (Long) -> Un
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             }
 
-            SectionLabel("Modell")
-            models.forEach { m ->
-                Row(Modifier.fillMaxWidth().clickable { model = m.id; invalidate() }, verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = model == m.id, onClick = { model = m.id; invalidate() })
-                    Text(modelName(m.id), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    preview?.costPerModelEur?.get(m.id)?.let { Text("≈ ${euro(it, 3)}", style = MaterialTheme.typography.bodyMedium) }
-                }
+            Spacer(Modifier.height(16.dp))
+            OutlinedButton(onClick = { runPreview() }, enabled = query.trim().length >= 2 && !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(if (busy) "Suche Artikel, zähle Tokens …" else "Artikel suchen & Kosten berechnen")
             }
 
-            Spacer(Modifier.height(16.dp))
-            OutlinedButton(
-                onClick = {
-                    busy = true; msg = null
-                    scope.launch {
-                        vm.previewTopic(req()).onSuccess { preview = it }.onFailure { msg = it.message }
-                        busy = false
-                    }
-                },
-                enabled = query.trim().length >= 2 && !busy,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (busy && preview == null) "Suche Artikel …" else "Artikel suchen & Kosten berechnen") }
-
-            preview?.let { p -> PreviewCard(p, vm) }
-
             preview?.let { p ->
-                val canStart = p.selectedArticles > 0 && p.creditOk && p.apiKeyConfigured
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = {
+                PreviewCard(p, vm)
+                if (p.selectedArticles > 0) {
+                    SectionLabel("Modell")
+                    val sel = model ?: p.defaultModel
+                    ModelQuotePicker(p.quotes, sel, p.defaultModel) { model = it }
+                    p.creditRemainingUsd?.let {
+                        Text("Restguthaben: ${usd(it)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (p.quotes.any { !it.withinBudget }) {
+                        Text(
+                            "Restbudget: ${euro(p.budgetRemainingEur)}. Über dem Budget kannst du bewusst trotzdem starten – das Guthaben wird weiterhin geprüft.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    StartAnalysisButton(p.quotes.firstOrNull { it.model == sel }, p.apiKeyConfigured, busy = busy) { override ->
                         busy = true; msg = null
                         scope.launch {
-                            vm.startTopic(req(override = !p.withinBudget)).onSuccess { onStarted(it) }.onFailure { msg = it.message }
+                            vm.startTopic(TopicCreateRequest(p.query, p.days, p.depth, sel, override))
+                                .onSuccess { onStarted(it) }
+                                .onFailure { msg = it.message }
                             busy = false
                         }
-                    },
-                    enabled = canStart && !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        when {
-                            p.selectedArticles == 0 -> "Keine Artikel gefunden"
-                            !p.apiKeyConfigured -> "Kein API-Key auf dem Server"
-                            !p.creditOk -> "Guthaben reicht nicht"
-                            !p.withinBudget -> "Trotz Budget starten (≈ ${euro(p.estCostEur, 3)})"
-                            else -> "Analyse starten (≈ ${euro(p.estCostEur, 3)})"
-                        },
-                    )
+                    }
                 }
             }
             msg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
@@ -233,6 +246,10 @@ private fun PreviewCard(p: TopicPreview, vm: AppViewModel) {
     Column(
         Modifier.fillMaxWidth().padding(top = 16.dp).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp)).padding(14.dp),
     ) {
+        if (p.selectedArticles == 0) {
+            Text("Keine passenden Artikel im Zeitraum gefunden.", style = MaterialTheme.typography.titleMedium)
+            return@Column
+        }
         Text("${p.selectedArticles} Artikel aus ${p.sources} Quellen", style = MaterialTheme.typography.titleMedium)
         Text(
             "${p.foundArticles} passende Artikel gefunden" + (if (p.teaserOnly > 0) " · ${p.teaserOnly} nur als Teaser" else ""),
@@ -247,27 +264,6 @@ private fun PreviewCard(p: TopicPreview, vm: AppViewModel) {
                 Text(" ${b.name}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 Text(if (n > 0) "$n" else "–", style = MaterialTheme.typography.bodySmall)
             }
-        }
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        Text("Geschätzte Kosten: ${euro(p.estCostEur, 3)} (${usd(p.estCostUsd, 3)})", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "~${p.inputTokens / 1000}k Input-Tokens${if (p.inputTokensExact) " (exakt gezählt)" else " (geschätzt)"} · ~${p.expectedOutputTokens / 1000}k Output inkl. Denkprozess",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(6.dp))
-        val creditText = when {
-            !p.creditConfigured -> "Guthaben nicht eingetragen – keine Guthabenprüfung möglich."
-            p.creditOk -> "Guthaben reicht: noch ${usd(p.creditRemainingUsd ?: 0.0)}."
-            else -> "Guthaben reicht nicht: nur noch ${usd(p.creditRemainingUsd ?: 0.0)}."
-        }
-        Text(creditText, style = MaterialTheme.typography.bodySmall, color = if (p.creditOk) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
-        if (!p.withinBudget) {
-            Text(
-                "Übersteigt das Restbudget (${euro(p.budgetRemainingEur)}). Du kannst trotzdem starten – das Guthaben wird weiterhin geprüft.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFFD08A2E),
-            )
         }
     }
 }

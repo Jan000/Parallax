@@ -36,7 +36,7 @@ private fun errorMessage(code: Int, body: String): String {
 class Api(private val baseUrl: String, private val token: String) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
     private fun url(path: String, query: Map<String, String?> = emptyMap()): HttpUrl {
@@ -80,13 +80,17 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun topics(): List<TopicSummary> = get("/topics")
     suspend fun topic(id: Long): TopicDetail = get("/topics/$id")
     suspend fun topicPreview(r: TopicRequest): TopicPreview = post("/topics/preview", r)
-    suspend fun createTopic(r: TopicRequest): TopicCreated = post("/topics", r)
+    suspend fun createTopic(r: TopicCreateRequest): TopicCreated = post("/topics", r)
+    suspend fun suggestions(): List<Suggestion> = get("/topics/suggestions")
+    suspend fun storyPreview(id: Long): StoryPreview = get("/stories/$id/analyze/preview")
 
     private suspend inline fun <reified B, reified T> post(path: String, body: B): T {
         val json = ApiJson.encodeToString(body).toRequestBody("application/json".toMediaType())
         return ApiJson.decodeFromString(call(Request.Builder().url(url(path)).post(json).build()))
     }
 
-    suspend fun analyze(storyId: Long): AnalyzeResult =
-        ApiJson.decodeFromString(call(Request.Builder().url(url("/stories/$storyId/analyze")).post(ByteArray(0).toRequestBody()).build()))
+    suspend fun analyze(storyId: Long, model: String, overrideBudget: Boolean): AnalyzeResult {
+        val u = url("/stories/$storyId/analyze", mapOf("model" to model, "override_budget" to overrideBudget.toString()))
+        return ApiJson.decodeFromString(call(Request.Builder().url(u).post(ByteArray(0).toRequestBody()).build()))
+    }
 }

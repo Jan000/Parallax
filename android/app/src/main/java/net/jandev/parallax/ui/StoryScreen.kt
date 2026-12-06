@@ -32,6 +32,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -123,6 +124,7 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
                 }
                 Spacer(Modifier.height(4.dp))
                 Text("Analyse: ${modelName(a.model)} · ${relativeTime(a.createdAt)} · KI-generiert, Quellen prüfen", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                AnalyzePanel(s.id, vm, openLabel = "Neu analysieren …")
             }
         } else {
             item {
@@ -132,24 +134,7 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(10.dp))
-                val running = analyzing?.status == "running"
-                OutlinedButton(onClick = { vm.analyzeStory(s.id) }, enabled = !running) {
-                    Text(if (running) "Analysiere … (bis ~1 Min.)" else "Jetzt analysieren")
-                }
-                analyzing?.takeIf { it.status != "running" && it.status != "ok" }?.let { r ->
-                    Text(
-                        when (r.status) {
-                            "blocked" -> "Nicht gestartet: ${r.detail}"
-                            "dry_run" -> "Nur Schätzung: ${r.detail}"
-                            "refused" -> "Vom Modell abgelehnt: ${r.detail}"
-                            else -> "Fehler: ${r.detail}"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
+                AnalyzePanel(s.id, vm, openLabel = "Analyse erstellen …")
             }
         }
 
@@ -252,4 +237,44 @@ private fun FramingItem(el: JsonElement, bubbles: List<Bubble>, articles: Map<Lo
 
 fun openUrl(ctx: Context, url: String) {
     CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(ctx, Uri.parse(url))
+}
+
+
+/** Aufklappbares Panel: Kostenangebot je Modell laden, Modell wählen (Standard vorausgewählt), Analyse starten. */
+@Composable
+private fun AnalyzePanel(storyId: Long, vm: AppViewModel, openLabel: String) {
+    val preview by vm.storyPreview.collectAsStateWithLifecycle()
+    val analyzing by vm.analyzing.collectAsStateWithLifecycle()
+    var selected by androidx.compose.runtime.saveable.rememberSaveable(storyId) { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    Spacer(Modifier.height(10.dp))
+    when (val p = preview) {
+        null -> OutlinedButton(onClick = { vm.loadStoryPreview(storyId) }) { Text(openLabel) }
+        Load.Loading -> Text("Zähle Tokens und berechne Kosten …", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        is Load.Err -> Text(p.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        is Load.Ok -> {
+            val pv = p.value
+            val sel = selected ?: pv.defaultModel
+            Text("${pv.articles} Artikel werden ausgewertet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ModelQuotePicker(pv.quotes, sel, pv.defaultModel) { selected = it }
+            pv.creditRemainingUsd?.let {
+                Text("Restguthaben: ${usd(it)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            StartAnalysisButton(pv.quotes.firstOrNull { it.model == sel }, pv.apiKeyConfigured, busy = analyzing?.status == "running") { override ->
+                vm.analyzeStory(storyId, sel, override)
+            }
+        }
+    }
+    analyzing?.takeIf { it.status != "running" && it.status != "ok" }?.let { r ->
+        Text(
+            when (r.status) {
+                "blocked" -> "Nicht gestartet: ${r.detail}"
+                "dry_run" -> "Nur Schätzung: ${r.detail}"
+                "refused" -> "Vom Modell abgelehnt: ${r.detail}"
+                else -> "Fehler: ${r.detail}"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
 }

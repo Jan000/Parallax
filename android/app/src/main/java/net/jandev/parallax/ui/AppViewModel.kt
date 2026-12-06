@@ -21,6 +21,9 @@ import net.jandev.parallax.data.ServerConfig
 import net.jandev.parallax.data.Source
 import net.jandev.parallax.data.StoryCard
 import net.jandev.parallax.data.StoryDetail
+import net.jandev.parallax.data.StoryPreview
+import net.jandev.parallax.data.Suggestion
+import net.jandev.parallax.data.TopicCreateRequest
 import net.jandev.parallax.data.TopicDepth
 import net.jandev.parallax.data.TopicDetail
 import net.jandev.parallax.data.TopicPreview
@@ -185,21 +188,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun analyzeStory(id: Long) {
+    private val _storyPreview = MutableStateFlow<Load<StoryPreview>?>(null)
+    val storyPreview: StateFlow<Load<StoryPreview>?> = _storyPreview.asStateFlow()
+
+    /** Kostenangebot je Modell für die Analyse der aktuellen Story laden (kostenlos). */
+    fun loadStoryPreview(id: Long) {
         val a = api ?: return
-        _analyzing.value = AnalyzeResult(status = "running")
+        _storyPreview.value = Load.Loading
         viewModelScope.launch {
-            val res = runCatching { a.analyze(id) }.getOrElse { AnalyzeResult(status = "error", detail = it.message) }
+            _storyPreview.value = runCatching { Load.Ok(a.storyPreview(id)) }.getOrElse { Load.Err(it.message ?: "Fehler") }
+        }
+    }
+
+    fun analyzeStory(id: Long, model: String, overrideBudget: Boolean) {
+        val a = api ?: return
+        _analyzing.value = AnalyzeResult(status = "running", model = model)
+        viewModelScope.launch {
+            val res = runCatching { a.analyze(id, model, overrideBudget) }.getOrElse { AnalyzeResult(status = "error", detail = it.message) }
             _analyzing.value = res
             if (res.status == "ok") {
+                _storyPreview.value = null
                 _story.value = runCatching { Load.Ok(a.story(id)) }.getOrElse { _story.value }
                 refresh()
+                refreshCreditBanner()
             }
         }
     }
 
     fun clearAnalyzeState() {
         _analyzing.value = null
+        _storyPreview.value = null
     }
 
     // ---------- Guthaben-Warnung ----------
@@ -242,7 +260,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun previewTopic(r: TopicRequest): Result<TopicPreview> =
         api?.let { a -> runCatching { a.topicPreview(r) } } ?: Result.failure(IllegalStateException("Kein Server"))
 
-    suspend fun startTopic(r: TopicRequest): Result<Long> =
+    private val _suggestions = MutableStateFlow<List<Suggestion>>(emptyList())
+    val suggestions: StateFlow<List<Suggestion>> = _suggestions.asStateFlow()
+
+    fun loadSuggestions() {
+        val a = api ?: return
+        viewModelScope.launch { runCatching { a.suggestions() }.onSuccess { _suggestions.value = it } }
+    }
+
+    suspend fun startTopic(r: TopicCreateRequest): Result<Long> =
         api?.let { a -> runCatching { a.createTopic(r).id } } ?: Result.failure(IllegalStateException("Kein Server"))
 
     /** Lädt eine Themen-Analyse und fragt alle 5 s nach, solange sie läuft. */
