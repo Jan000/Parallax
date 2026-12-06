@@ -109,11 +109,14 @@ def build_prompt(story: Story, picked: list[tuple[Article, str, str, str]], bubb
     return "\n".join(parts), ref_map
 
 
-def _map_refs(items: list[BaseModel], ref_map: dict[str, int]) -> list[dict]:
+def _map_refs(items: list, ref_map: dict[str, int]) -> list[dict]:
+    """Kurz-IDs (A1 …) → Artikel-IDs; akzeptiert Pydantic-Objekte und (gerettete) dicts."""
     out = []
     for it in items:
-        d = it.model_dump()
-        d["article_ids"] = [ref_map[r] for r in d.pop("refs") if r in ref_map]
+        d = it.model_dump() if isinstance(it, BaseModel) else dict(it) if isinstance(it, dict) else None
+        if d is None:
+            continue
+        d["article_ids"] = [ref_map[r] for r in (d.pop("refs", None) or []) if r in ref_map]
         out.append(d)
     return out
 

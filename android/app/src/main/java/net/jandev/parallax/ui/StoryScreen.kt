@@ -275,6 +275,10 @@ private fun AnalyzePanel(storyId: Long, vm: AppViewModel, openLabel: String) {
             }
         }
     }
+    if (analyzing?.status == "running") {
+        val progress by vm.progress.collectAsStateWithLifecycle()
+        AnalysisProgress(progress)
+    }
     analyzing?.takeIf { it.status != "running" && it.status != "ok" }?.let { r ->
         Text(
             when (r.status) {

@@ -382,3 +382,25 @@ data class UsageTotals(val calls: Int, val costEur: Double, val costUsd: Double,
 
 @Serializable
 data class UsageHistory(val totals: UsageTotals, val items: List<UsageItem>, val nextBeforeId: Long? = null)
+
+
+// ---------- Live-Fortschritt ----------
+@Serializable
+data class ProgressCount(val label: String, val count: Int)
+
+@Serializable
+data class LlmProgress(
+    val model: String,
+    val phase: String,
+    val status: String? = null,
+    val section: String? = null,
+    val sectionLabel: String? = null,
+    val counts: List<ProgressCount> = emptyList(),
+    val headline: String? = null,
+    val thinking: String = "",
+    val outputChars: Int = 0,
+    val elapsedMs: Long = 0,
+    val expectedMs: Long? = null,
+    val startedAt: String,
+    val finishedAt: String? = null,
+)

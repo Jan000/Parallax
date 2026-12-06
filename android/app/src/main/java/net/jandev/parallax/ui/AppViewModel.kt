@@ -111,6 +111,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
+        refreshCreditBanner()
         _feed.update { it.copy(items = emptyList(), cursor = null, endReached = false, error = null) }
         loadMore()
     }
@@ -217,9 +218,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- Live-Fortschritt ----------
+    private val _progress = MutableStateFlow<net.jandev.parallax.data.LlmProgress?>(null)
+    val progress: StateFlow<net.jandev.parallax.data.LlmProgress?> = _progress.asStateFlow()
+    private var progressJob: kotlinx.coroutines.Job? = null
+
+    /** Fortschritt eines Aufrufs abfragen, solange [active] true liefert; nur Einträge ab [since] (ältere Läufe ausblenden). */
+    private fun pollProgress(purpose: String, refId: Long, since: java.time.Instant?, intervalMs: Long = 1000, active: () -> Boolean) {
+        val a = api ?: return
+        progressJob?.cancel()
+        _progress.value = null
+        progressJob = viewModelScope.launch {
+            while (true) {
+                runCatching { a.progress(purpose, refId) }.getOrNull()?.let { p ->
+                    val started = runCatching { java.time.OffsetDateTime.parse(p.startedAt).toInstant() }.getOrNull()
+                    if (since == null || (started != null && started >= since.minusSeconds(5))) _progress.value = p
+                }
+                if (!active()) break
+                delay(intervalMs)
+            }
+        }
+    }
+
     fun analyzeStory(id: Long, model: String, overrideBudget: Boolean) {
         val a = api ?: return
         _analyzing.value = AnalyzeResult(status = "running", model = model)
+        pollProgress("story_analysis", id, java.time.Instant.now()) { _analyzing.value?.status == "running" }
         viewModelScope.launch {
             val res = runCatching { a.analyze(id, model, overrideBudget) }.getOrElse { AnalyzeResult(status = "error", detail = it.message) }
             _analyzing.value = res
@@ -235,16 +259,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearAnalyzeState() {
         _analyzing.value = null
         _storyPreview.value = null
+        progressJob?.cancel()
+        _progress.value = null
     }
 
     // ---------- Guthaben-Warnung ----------
     private val _creditWarning = MutableStateFlow<String?>(null)
     val creditWarning: StateFlow<String?> = _creditWarning.asStateFlow()
 
+    /** Restguthaben für die Kopfzeile (null = nicht eingetragen), dazu ob es unter der Warnschwelle liegt. */
+    private val _credit = MutableStateFlow<Pair<Double, Boolean>?>(null)
+    val credit: StateFlow<Pair<Double, Boolean>?> = _credit.asStateFlow()
+
     fun refreshCreditBanner() {
         val a = api ?: return
         viewModelScope.launch {
             val cfg = runCatching { a.llmSettings() }.getOrNull() ?: return@launch
+            _credit.value = cfg.creditRemainingUsd?.let { it to (cfg.creditLow || cfg.creditExhausted) }
             _creditWarning.value = when {
                 cfg.creditExhausted -> "Anthropic-Guthaben aufgebraucht – LLM-Analysen pausieren."
                 cfg.creditLow && cfg.creditRemainingUsd != null ->
@@ -400,6 +431,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val res = runCatching { a.topic(id) }
                 _topic.value = res.fold({ Load.Ok(it) }, { Load.Err(it.message ?: "Fehler") })
                 val st = res.getOrNull()?.status
+                if (st in setOf("queued", "running") && progressJob?.isActive != true) {
+                    val created = res.getOrNull()?.createdAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant() }.getOrNull() }
+                    pollProgress("topic_analysis", id, created, 1500) {
+                        ((_topic.value as? Load.Ok)?.value?.status ?: "running") in setOf("queued", "running")
+                    }
+                }
                 if (st == null || st !in setOf("queued", "running")) break
                 delay(5000)
             }
@@ -409,6 +446,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeTopic() {
         topicPoll?.cancel()
+        progressJob?.cancel()
+        _progress.value = null
         loadTopics()
     }
 }

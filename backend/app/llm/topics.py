@@ -41,8 +41,11 @@ class Depth:
 DEPTHS: dict[str, Depth] = {
     "kompakt": Depth("Kompakt", 12, 1, 800, "low", 16000, 3000, "Überblick: 12 Artikel, kurze Auszüge"),
     "standard": Depth("Standard", 25, 2, 1500, "medium", 32000, 7000, "25 Artikel, mittlere Auszüge"),
-    "gruendlich": Depth("Gründlich", 50, 3, 3000, "high", 48000, 14000, "50 Artikel, lange Auszüge, hohe Gründlichkeit"),
-    "maximal": Depth("Maximal", 100, 6, 8000, "max", 64000, 28000, "bis 100 Artikel, nahezu Volltexte, maximale Gründlichkeit"),
+    # Gründlichkeit höchstens "high": bei "max" kann der Denkprozess bei ~130k Input das gesamte
+    # Ausgabekontingent aufbrauchen (12/2026: Sonnet, 64k Tokens nur Denken, kein Ergebnis).
+    # Ausgabegrenze großzügig (alle 5.5-Modelle: 128k) – sie ist zugleich die garantierte Kostenobergrenze.
+    "gruendlich": Depth("Gründlich", 50, 3, 3000, "high", 64000, 16000, "50 Artikel, lange Auszüge, hohe Gründlichkeit"),
+    "maximal": Depth("Maximal", 100, 6, 8000, "high", 96000, 30000, "bis 100 Artikel, nahezu Volltexte, hohe Gründlichkeit"),
 }
 
 STORY_SHARE = 0.3  # Story wird übernommen, wenn ≥ 2 Treffer oder ≥ 30 % ihrer Artikel das Thema nennen
@@ -353,24 +356,29 @@ async def run(topic_id: int) -> None:
             budget_mode="ignore" if ta.stats.get("override_budget") else "enforce",
         )
         ta.usage_id, ta.cost_eur, ta.finished_at = res.usage_id, res.cost_eur, datetime.now(UTC)
-        if res.status == "ok":
-            out: TopicAnalysisOut = res.parsed
+        data = res.parsed.model_dump() if res.status == "ok" and res.parsed else res.partial
+        if data and (res.status == "ok" or any(data.get(k) for k in ("overview", "facts", "timeline"))):
             slugs = {b.slug for b in bubbles}
             ta.model = res.model or ta.model
             ta.result = {
-                "title": out.title.strip(),
-                "overview": out.overview.strip(),
-                "current_state": out.current_state.strip(),
-                "timeline": _map_refs(out.timeline, ref_map),
-                "facts": _map_refs(out.facts, ref_map),
-                "claims": _map_refs(out.claims, ref_map),
-                "opinions": _map_refs(out.opinions, ref_map),
-                "bubble_views": [v for v in _map_refs(out.bubble_views, ref_map) if v["bubble"] in slugs],
-                "blindspots": [{**b, "missing_in": [x for x in b["missing_in"] if x in slugs]} for b in _map_refs(out.blindspots, ref_map)],
-                "open_questions": out.open_questions,
-                "missing_context": out.missing_context.strip() or None,
+                "title": (data.get("title") or ta.query).strip(),
+                "overview": (data.get("overview") or "").strip(),
+                "current_state": (data.get("current_state") or "").strip(),
+                "timeline": _map_refs(data.get("timeline") or [], ref_map),
+                "facts": _map_refs(data.get("facts") or [], ref_map),
+                "claims": _map_refs(data.get("claims") or [], ref_map),
+                "opinions": _map_refs(data.get("opinions") or [], ref_map),
+                "bubble_views": [v for v in _map_refs(data.get("bubble_views") or [], ref_map) if v.get("bubble") in slugs],
+                "blindspots": [
+                    {**b, "missing_in": [x for x in b.get("missing_in", []) if x in slugs]} for b in _map_refs(data.get("blindspots") or [], ref_map)
+                ],
+                "open_questions": [q for q in data.get("open_questions") or [] if isinstance(q, str)],
+                "missing_context": (data.get("missing_context") or "").strip() or None,
             }
             ta.status = "done"
+            if res.status != "ok":  # abgebrochen, aber Teilergebnis gerettet
+                ta.result["incomplete"] = True
+                ta.error = f"Unvollständig: {res.detail}. Gezeigt wird der fertig geschriebene Teil."
         else:
             ta.status = "blocked" if res.status == "blocked" else "error"
             ta.error = res.detail

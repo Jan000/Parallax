@@ -21,6 +21,7 @@ from app.db.models import LlmSettings, LlmUsage
 from app.llm.budget import budget_state, choose_model
 from app.llm.credit import CREDIT_ERROR_MARKER, credit_state
 from app.llm.pricing import SERVER_FALLBACK_MODELS, cost_usd, price_for, to_eur
+from app.llm.progress import Tracker, salvage_json
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -52,6 +53,7 @@ class CallResult[R]:
     cost_eur: Decimal = Decimal(0)
     detail: str | None = None
     usage_id: int | None = None
+    partial: dict | None = None  # bei truncated: geretteter, vollständiger Teil der JSON-Ausgabe
 
 
 def estimate_usd(cfg: LlmSettings, model: str, input_tokens: int, output_tokens: int) -> Decimal:
@@ -151,6 +153,9 @@ async def structured_call(
         messages=[{"role": "user", "content": user}],
         output_format=schema,
         output_config={"effort": effort or cfg.effort},
+        # Zusammenfassung des Denkprozesses mitstreamen (Fortschrittsanzeige); kostet nichts extra –
+        # Thinking-Tokens werden unabhängig von display abgerechnet
+        thinking={"type": "adaptive", "display": "summarized"},
         # kein cache_control: jeder Prompt ist einmalig (andere Artikel), ein Cache-Schreibvorgang
         # kostet 1,25 × Input und würde nie wieder gelesen
     )
@@ -159,13 +164,25 @@ async def structured_call(
 
     t0 = time.monotonic()
     row = LlmUsage(model=model, purpose=purpose, ref_id=ref_id, status="error")
+    tracker = Tracker(purpose, ref_id, model)
+    await tracker.start()
+    resp = None
+    seen_in = seen_out = 0  # vom Stream gemeldete Tokens – für die Abrechnung, falls der Aufruf mittendrin scheitert
     try:
-        if max_tokens > 16000:
-            # große Ausgaben streamen, damit keine HTTP-Timeouts entstehen
-            async with get_client().beta.messages.stream(**kwargs) as stream:
-                resp = await stream.get_final_message()
-        else:
-            resp = await get_client().beta.messages.parse(**kwargs)
+        # immer streamen: Live-Fortschritt (Denk-Zusammenfassung, bereits geschriebene Abschnitte), keine HTTP-Timeouts
+        async with get_client().beta.messages.stream(**kwargs) as stream:
+            async for event in stream:
+                if event.type == "message_start":
+                    seen_in = event.message.usage.input_tokens or 0
+                elif event.type == "message_delta" and getattr(event, "usage", None):
+                    seen_out = event.usage.output_tokens or seen_out
+                elif event.type == "content_block_delta":
+                    d = event.delta
+                    if d.type == "thinking_delta":
+                        await tracker.on_thinking(d.thinking)
+                    elif d.type == "text_delta":
+                        await tracker.on_text(d.text)
+            resp = await stream.get_final_message()
     except anthropic.APIStatusError as e:
         row.detail = f"HTTP {e.status_code}: {e.message}"[:500]
         if CREDIT_ERROR_MARKER in str(e.message).lower():
@@ -173,6 +190,20 @@ async def structured_call(
             row.detail = "Anthropic-Guthaben aufgebraucht (laut API)"
     except anthropic.APIConnectionError as e:
         row.detail = f"Verbindungsfehler: {e}"[:500]
+    except Exception as e:  # z. B. Fehler beim Auswerten der Antwort – trotzdem protokollieren und abrechnen
+        log.exception("LLM-Aufruf %s fehlgeschlagen", purpose)
+        row.detail = f"Fehler: {type(e).__name__}: {e}"[:500]
+    if resp is None:
+        if seen_in:
+            # Abbruch nach Beginn der Generierung: Anthropic berechnet die bereits erzeugten Tokens.
+            # Ausgabe: zuletzt gemeldeter Stand, sonst grob aus den gestreamten Zeichen geschätzt.
+            out_est = seen_out or int((len(tracker.text) + len(tracker.thinking)) / 3)
+            price = price_for(model, cfg.price_overrides)
+            usd = cost_usd(price, seen_in, out_est) if price else 0.0
+            row.tokens_in, row.tokens_out = seen_in, out_est
+            row.cost_usd = Decimal(str(usd)).quantize(Decimal("0.000001"))
+            row.cost_eur = to_eur(usd, cfg.usd_eur_rate)
+            row.detail = (row.detail or "Abbruch") + " · bereits erzeugte Tokens berechnet" + ("" if seen_out else " (Ausgabe geschätzt)")
     else:
         u = resp.usage
         served = resp.model or model
@@ -188,7 +219,12 @@ async def structured_call(
             cat = getattr(resp.stop_details, "category", None) if resp.stop_details else None
             row.status, row.detail = "refused", f"Abgelehnt (Kategorie: {cat})"
         elif resp.stop_reason == "max_tokens":
-            row.status, row.detail = "truncated", "max_tokens erreicht"
+            thinking_only = not tracker.text
+            row.status = "truncated"
+            row.detail = (
+                f"Ausgabegrenze ({max_tokens} Tokens) erreicht"
+                + (" – vollständig im Denkprozess verbraucht" if thinking_only else f" nach {len(tracker.text)} Zeichen Antwort")
+            )
         elif parsed is None:
             row.status, row.detail = "error", "Antwort nicht parsebar"
         else:
@@ -199,7 +235,9 @@ async def structured_call(
     row.duration_ms = int((time.monotonic() - t0) * 1000)
     s.add(row)
     await s.flush()
+    await tracker.finish(row.status)
     if row.status != "ok":
         log.warning("LLM %s %s: %s", purpose, row.status, row.detail)
-        return CallResult(row.status, model, cost_eur=row.cost_eur, detail=row.detail, usage_id=row.id)
+        partial = salvage_json(tracker.text) if row.status == "truncated" else None
+        return CallResult(row.status, model, cost_eur=row.cost_eur, detail=row.detail, usage_id=row.id, partial=partial)
     return CallResult("ok", row.served_model, parsed=parsed, cost_eur=row.cost_eur, detail=row.detail, usage_id=row.id)

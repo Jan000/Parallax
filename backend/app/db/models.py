@@ -310,3 +310,24 @@ class SavedStory(Base):
     story_id: Mapped[int] = mapped_column(ForeignKey("stories.id", ondelete="CASCADE"), primary_key=True)
     saved_at: Mapped[datetime] = _now()
     note: Mapped[str | None] = mapped_column(Text)
+
+
+class LlmProgress(Base):
+    """Live-Fortschritt eines laufenden LLM-Aufrufs (Phase, Abschnitt, Zusammenfassung des Denkprozesses)."""
+
+    __tablename__ = "llm_progress"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    purpose: Mapped[str] = mapped_column(String(32))
+    ref_id: Mapped[int | None] = mapped_column(BigInteger)
+    model: Mapped[str] = mapped_column(String(128))
+    phase: Mapped[str] = mapped_column(String(16), default="start")  # start | thinking | writing | done
+    section: Mapped[str | None] = mapped_column(String(32))
+    counts: Mapped[dict] = mapped_column(JSONB, default=dict)
+    headline: Mapped[str | None] = mapped_column(Text)
+    thinking: Mapped[str] = mapped_column(Text, default="")
+    output_chars: Mapped[int] = mapped_column(Integer, default=0)
+    expected_ms: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str | None] = mapped_column(String(16))
+    started_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

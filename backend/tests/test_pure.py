@@ -108,3 +108,18 @@ def test_report_schedule():
     assert not schedule.report_due(at(7, 7), 7, 168, at(6, 7))  # wöchentlich
     assert schedule.next_report(at(6, 8), 7, 24, at(6, 7)) == at(7, 7)
     assert schedule.next_report(at(6, 8), 7, 168, at(6, 7)) == at(13, 7)
+
+
+def test_partial_json_scan_and_salvage():
+    from app.llm.progress import salvage_json, scan_partial
+
+    txt = '{"title": "Lage in der Ukraine", "overview": "Kurz.", "facts": [{"text": "A", "refs": ["A1"]}, {"text": "B", "re'
+    key, counts, headline = scan_partial(txt)
+    assert key == "facts" and counts == {"facts": 2} and headline == "Lage in der Ukraine"
+    d = salvage_json(txt)
+    assert d == {"title": "Lage in der Ukraine", "overview": "Kurz.", "facts": [{"text": "A", "refs": ["A1"]}]}
+    # Strings mit Klammern/Kommas/Escapes stören nicht
+    txt2 = '{"title": "a, [b] {c} \\"d\\"", "open_questions": ["x?", "y'
+    assert scan_partial(txt2)[1] == {"open_questions": 1}
+    assert salvage_json(txt2) == {"title": 'a, [b] {c} "d"', "open_questions": ["x?"]}
+    assert salvage_json("") is None and salvage_json('{"ti') is None

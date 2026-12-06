@@ -116,6 +116,40 @@ async def update_llm_settings(body: LlmSettingsUpdate, s: AsyncSession = Depends
     return await _out(s, cfg)
 
 
+SECTION_LABEL = {
+    "neutral_headline": "Überschrift", "summary": "Zusammenfassung", "facts": "Fakten", "claims": "Behauptungen",
+    "opinions": "Meinungen", "framing": "Framing je Bubble", "missing_context": "Fehlender Kontext", "title": "Überschrift",
+    "overview": "Überblick", "current_state": "Aktueller Stand", "timeline": "Zeitachse", "bubble_views": "Sicht der Bubbles",
+    "blindspots": "Blindspots", "open_questions": "Offene Fragen",
+}
+
+
+@router.get("/llm/progress")
+async def progress(purpose: Literal["story_analysis", "topic_analysis"], ref_id: int):
+    """Live-Stand des letzten Aufrufs zu einer Story/Themen-Analyse (für die Fortschrittsanzeige, ~1 s aktuell)."""
+    from app.llm.progress import latest
+
+    p = await latest(purpose, ref_id)
+    if p is None:
+        return None
+    end = p.finished_at or datetime.now(UTC)
+    return {
+        "model": p.model,
+        "phase": p.phase,
+        "status": p.status,
+        "section": p.section,
+        "section_label": SECTION_LABEL.get(p.section or "", p.section),
+        "counts": [{"label": SECTION_LABEL.get(k, k), "count": v} for k, v in p.counts.items()],
+        "headline": p.headline,
+        "thinking": p.thinking,
+        "output_chars": p.output_chars,
+        "elapsed_ms": int((end - p.started_at).total_seconds() * 1000),
+        "expected_ms": p.expected_ms,
+        "started_at": p.started_at,
+        "finished_at": p.finished_at,
+    }
+
+
 @router.get("/llm/auto")
 async def auto_status(s: AsyncSession = Depends(get_session)):
     """Stand der automatischen Analysen: heute erledigt, Kontingent, nächster Lauf, aktuelle Kandidaten."""

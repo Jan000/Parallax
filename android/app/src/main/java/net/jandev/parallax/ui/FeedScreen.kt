@@ -56,7 +56,8 @@ import net.jandev.parallax.data.StoryCard
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit, onLibrary: () -> Unit) {
+fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit, onLibrary: () -> Unit, onUsage: () -> Unit) {
+    val credit by vm.credit.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
     val feed by vm.feed.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
@@ -67,7 +68,19 @@ fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit,
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Parallax", style = MaterialTheme.typography.headlineSmall) },
+                title = {
+                    Column {
+                        Text("Parallax", style = MaterialTheme.typography.headlineSmall)
+                        credit?.let { (rest, low) ->
+                            Text(
+                                "Guthaben ${usd(rest)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.clickable(onClick = onUsage),
+                            )
+                        }
+                    }
+                },
                 actions = {
                     IconButton(onClick = {
                         if (searchOpen && feed.query.isNotEmpty()) {

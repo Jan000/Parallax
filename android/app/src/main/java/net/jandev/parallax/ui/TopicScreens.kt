@@ -254,7 +254,10 @@ fun TopicDetailScreen(vm: AppViewModel, onBack: () -> Unit) {
             when (val s = state) {
                 Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 is Load.Err -> Text(s.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
-                is Load.Ok -> TopicBody(s.value, bubbles)
+                is Load.Ok -> {
+                    val progress by vm.progress.collectAsStateWithLifecycle()
+                    TopicBody(s.value, bubbles, progress)
+                }
             }
         }
     }
@@ -265,7 +268,7 @@ private fun JsonElement.list(k: String): List<JsonElement> = ((this as? JsonObje
 private fun JsonElement.ids(): List<Long> = list("article_ids").mapNotNull { it.jsonPrimitive.content.toLongOrNull() }
 
 @Composable
-private fun TopicBody(t: TopicDetail, bubbles: List<Bubble>) {
+private fun TopicBody(t: TopicDetail, bubbles: List<Bubble>, progress: net.jandev.parallax.data.LlmProgress? = null) {
     val ctx = LocalContext.current
     val arts = t.articles.associateBy { it.id }
     val bySlug = bubbles.associateBy { it.slug }
@@ -280,10 +283,10 @@ private fun TopicBody(t: TopicDetail, bubbles: List<Bubble>) {
         Text(r?.str("title") ?: t.query, style = MaterialTheme.typography.headlineSmall)
 
         if (t.status in setOf("queued", "running")) {
-            Spacer(Modifier.height(16.dp))
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            if (t.status == "running") AnalysisProgress(progress) else LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
             Text(
-                if (t.status == "queued") "Wartet auf den Start …" else "Analyse läuft – bei großem Umfang einige Minuten. Du kannst die Seite verlassen.",
+                if (t.status == "queued") "Wartet auf den Start …" else "Bei großem Umfang einige Minuten. Du kannst die Seite verlassen.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp),
@@ -295,6 +298,14 @@ private fun TopicBody(t: TopicDetail, bubbles: List<Bubble>) {
             return@Column
         }
 
+        if (r["incomplete"]?.let { (it as? JsonPrimitive)?.content } == "true") {
+            Text(
+                t.error ?: "Unvollständig: Die Ausgabegrenze wurde erreicht.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
         r.str("overview")?.let { SectionLabel("Überblick"); Text(it, style = MaterialTheme.typography.bodyLarge) }
         r.str("current_state")?.let { SectionLabel("Aktueller Stand"); Text(it, style = MaterialTheme.typography.bodyLarge) }
 

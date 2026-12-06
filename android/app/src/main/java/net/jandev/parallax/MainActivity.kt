@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
                             onOpen = { id -> vm.openStory(id); nav.navigate("story") },
                             onSettings = { nav.navigate("settings") },
                             onLibrary = { nav.navigate("library") },
+                            onUsage = { nav.navigate("usage") },
                         )
                     }
                     composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }) }

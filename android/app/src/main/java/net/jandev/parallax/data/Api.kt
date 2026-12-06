@@ -76,6 +76,8 @@ class Api(private val baseUrl: String, private val token: String) {
     }
     suspend fun models(): List<ModelInfo> = get("/llm/models")
     suspend fun autoStatus(): AutoStatus = get("/llm/auto")
+    suspend fun progress(purpose: String, refId: Long): LlmProgress? =
+        get("/llm/progress", mapOf("purpose" to purpose, "ref_id" to refId.toString()))
     suspend fun usage(): Usage = get("/usage")
     suspend fun topicDepths(): List<TopicDepth> = get("/topics/depths")
     suspend fun topics(): List<TopicSummary> = get("/topics")
