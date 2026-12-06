@@ -268,6 +268,7 @@ class LlmSettings(Base):
     top_n_per_day: Mapped[int] = mapped_column(SmallInteger, default=20)
     effort: Mapped[str] = mapped_column(String(8), default="medium", server_default="medium")  # low | medium | high
     min_sources: Mapped[int] = mapped_column(SmallInteger, default=4, server_default="4")  # Mindestquellen für Analyse
+    story_max_articles: Mapped[int] = mapped_column(SmallInteger, default=24, server_default="24")  # Höchstzahl Artikel je Story-Analyse
     # Automatische Story-Analysen (Zeitplan in Europe/Berlin, siehe app/llm/schedule.py)
     auto_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     auto_from_hour: Mapped[int] = mapped_column(SmallInteger, default=6, server_default="6")

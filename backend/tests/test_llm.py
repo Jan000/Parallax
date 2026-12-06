@@ -45,18 +45,26 @@ def test_ref_mapping_drops_unknown_ids():
 
 
 def test_select_articles_balanced():
+    from datetime import UTC, datetime, timedelta
+
     class A:
         def __init__(self, i, src, teaser=False):
-            from datetime import UTC, datetime
-
             self.id, self.source_id, self.is_teaser_only = i, src, teaser
-            self.published_at = self.fetched_at = datetime(2026, 12, 6, tzinfo=UTC)
+            self.published_at = self.fetched_at = datetime(2026, 12, 1, tzinfo=UTC) + timedelta(hours=i)
 
-    rows = [(A(i, i), "s", "B", "left" if i < 8 else "right") for i in range(12)]
-    picked = select_articles(rows)
-    assert len(picked) <= 10
-    assert {r[3] for r in picked} == {"left", "right"}
-    assert len({r[0].source_id for r in picked}) == len(picked)
+    # 30 Artikel: 20 links (10 Quellen, je 2 Artikel), 10 rechts (5 Quellen)
+    rows = [(A(i, i % 10), "s", "B", "left") for i in range(20)] + [(A(20 + i, 100 + i % 5), "s", "B", "right") for i in range(10)]
+    picked = select_articles(rows, 10)
+    assert len(picked) == 10
+    assert picked[0][0].id == 0  # frühester Artikel ist dabei, Ergebnis chronologisch
+    assert [r[0].id for r in picked] == sorted(r[0].id for r in picked)
+    assert sum(r[3] == "right" for r in picked) >= 4  # Bubbles reihum, nicht nach Menge
+    assert len({r[0].source_id for r in picked}) == 10  # erst verschiedene Quellen
+    assert 29 in {r[0].id for r in picked} and 19 in {r[0].id for r in picked}  # neueste je Bubble
+    # bei großem Limit werden auch weitere Artikel derselben Quelle genommen
+    assert len(select_articles(rows, 25)) == 25
+    assert len(select_articles(rows, 60)) == 30
+    assert select_articles([], 10) == []
 
 
 def test_credit_state_allows():

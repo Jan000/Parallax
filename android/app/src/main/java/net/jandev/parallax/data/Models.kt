@@ -152,6 +152,7 @@ data class LlmSettings(
     val warnPct: Int,
     val topNPerDay: Int,
     val minSources: Int,
+    val storyMaxArticles: Int = 0,
     val autoEnabled: Boolean = true,
     val autoFromHour: Int = 6,
     val autoToHour: Int = 23,
@@ -282,6 +283,7 @@ data class TopicPreview(
 @Serializable
 data class StoryPreview(
     val articles: Int,
+    val articlesTotal: Int? = null,
     val defaultModel: String,
     val quotes: List<Quote>,
     val creditConfigured: Boolean,

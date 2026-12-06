@@ -316,7 +316,11 @@ private fun AnalyzePanel(storyId: Long, vm: AppViewModel, openLabel: String) {
         is Load.Ok -> {
             val pv = p.value
             val sel = selected ?: pv.defaultModel
-            Text("${pv.articles} Artikel werden ausgewertet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val total = pv.articlesTotal
+            Text(
+                if (total != null && total > pv.articles) "${pv.articles} von $total Artikeln werden ausgewertet (je Bubble ausgewogen, neueste zuerst; Höchstzahl in den KI-Einstellungen)."
+                else "${pv.articles} Artikel werden ausgewertet.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             ModelQuotePicker(pv.quotes, sel, pv.defaultModel) { selected = it }
             pv.creditRemainingUsd?.let {
                 Text("Restguthaben: ${usd(it)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

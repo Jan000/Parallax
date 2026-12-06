@@ -28,6 +28,7 @@ class LlmSettingsOut(BaseModel):
     warn_pct: int
     top_n_per_day: int
     min_sources: int
+    story_max_articles: int = 24
     auto_enabled: bool
     auto_from_hour: int
     auto_to_hour: int
@@ -55,6 +56,7 @@ class LlmSettingsUpdate(BaseModel):
     warn_pct: int | None = Field(None, ge=1, le=100)
     top_n_per_day: int | None = Field(None, ge=0, le=500)
     min_sources: int | None = Field(None, ge=2, le=50)
+    story_max_articles: int | None = Field(None, ge=4, le=60)
     auto_enabled: bool | None = None
     auto_from_hour: int | None = Field(None, ge=0, le=23)
     auto_to_hour: int | None = Field(None, ge=1, le=24)

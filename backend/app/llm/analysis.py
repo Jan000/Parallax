@@ -20,8 +20,7 @@ from app.llm.client import CallResult, api_key_configured, structured_call
 
 log = logging.getLogger(__name__)
 
-MAX_ARTICLES = 10
-PER_BUBBLE = 2
+MAX_ARTICLES = 24  # Standard; einstellbar über llm_settings.story_max_articles
 BODY_CHARS = 1500
 
 
@@ -76,20 +75,37 @@ Deine Aufgabe ist es, Fakten von Behauptungen, Meinungen und Framing zu trennen,
 - Schreibe auf Deutsch, auch wenn Artikel in anderen Sprachen vorliegen. Sei knapp: höchstens 8 Fakten, 6 Behauptungen, 5 Meinungen."""
 
 
-def select_articles(rows: list[tuple[Article, str, str, str]]) -> list[tuple[Article, str, str, str]]:
-    """Ausgewogene Auswahl: je Bubble bis zu PER_BUBBLE Artikel (Volltext bevorzugt, verschiedene Quellen), max. MAX_ARTICLES."""
+def select_articles(rows: list[tuple[Article, str, str, str]], max_articles: int = MAX_ARTICLES) -> list[tuple[Article, str, str, str]]:
+    """Ausgewogene Auswahl bis max_articles Artikel, chronologisch sortiert zurückgegeben.
+
+    - Der früheste Artikel ist immer dabei (Ausgangslage der Story).
+    - Danach reihum je Bubble der jeweils neueste Artikel, Volltext vor Teaser:
+      erst jede Quelle einmal, dann weitere Artikel bereits vertretener Quellen.
+    So kommen alle Bubbles gleichmäßig zu Wort und auch die jüngsten Entwicklungen fließen ein.
+    """
+    if not rows:
+        return []
+    when = lambda r: r[0].published_at or r[0].fetched_at  # noqa: E731
+    first = min(rows, key=lambda r: (r[0].is_teaser_only, when(r)))
     by_bubble: dict[str, list] = defaultdict(list)
-    for r in sorted(rows, key=lambda r: (r[0].is_teaser_only, r[0].published_at or r[0].fetched_at)):
-        by_bubble[r[3]].append(r)
-    picked, seen_sources = [], set()
-    for round_ in range(PER_BUBBLE):
-        for bubble, lst in by_bubble.items():
-            for r in lst:
-                if r[0].source_id not in seen_sources and len(picked) < MAX_ARTICLES:
-                    picked.append(r)
-                    seen_sources.add(r[0].source_id)
+    for r in sorted(rows, key=lambda r: (r[0].is_teaser_only, -when(r).timestamp())):
+        if r is not first:
+            by_bubble[r[3]].append(r)
+    picked, seen_sources = [first], {first[0].source_id}
+    for distinct in (True, False):
+        progress = True
+        while progress and len(picked) < max_articles:
+            progress = False
+            for lst in by_bubble.values():
+                for i, r in enumerate(lst):
+                    if not distinct or r[0].source_id not in seen_sources:
+                        picked.append(lst.pop(i))
+                        seen_sources.add(r[0].source_id)
+                        progress = True
+                        break
+                if len(picked) >= max_articles:
                     break
-    return picked
+    return sorted(picked, key=when)
 
 
 def build_prompt(story: Story, picked: list[tuple[Article, str, str, str]], bubbles: list[Bubble]) -> tuple[str, dict[str, int]]:
@@ -126,7 +142,9 @@ STORY_DEFAULT_OUTPUT = 3000
 
 
 async def _story_prompt(s, story_id: int):
+    """Prompt bauen; liefert zusätzlich die Gesamtzahl der Artikel der Story."""
     story = await s.get(Story, story_id)
+    cfg = await s.get(LlmSettings, 1)
     bubbles = (await s.scalars(select(Bubble).order_by(Bubble.sort))).all()
     rows = (
         await s.execute(
@@ -136,9 +154,9 @@ async def _story_prompt(s, story_id: int):
             .where(Article.story_id == story_id)
         )
     ).all()
-    picked = select_articles([tuple(r) for r in rows])
+    picked = select_articles([tuple(r) for r in rows], cfg.story_max_articles if cfg else MAX_ARTICLES)
     user, ref_map = build_prompt(story, picked, list(bubbles))
-    return story, list(bubbles), user, ref_map
+    return story, list(bubbles), user, ref_map, len(rows)
 
 
 async def preview_story(story_id: int) -> dict:
@@ -150,7 +168,7 @@ async def preview_story(story_id: int) -> dict:
 
     async with SessionLocal() as s:
         cfg = await s.get(LlmSettings, 1)
-        _story, _bubbles, user, ref_map = await _story_prompt(s, story_id)
+        _story, _bubbles, user, ref_map, total = await _story_prompt(s, story_id)
         quotes = await quote_models(
             s, cfg, list(DEFAULT_PRICES), system=SYSTEM_PROMPT, user=user, schema=StoryAnalysisOut,
             purpose="story_analysis", default_output=STORY_DEFAULT_OUTPUT, max_tokens=STORY_MAX_TOKENS,
@@ -160,6 +178,7 @@ async def preview_story(story_id: int) -> dict:
         rest = float(max(min(budget.daily_budget - budget.spent_day, budget.monthly_budget - budget.spent_month), Decimal(0)))
         return {
             "articles": len(ref_map),
+            "articles_total": total,
             "default_model": cfg.primary_model,
             "quotes": [
                 {**q.dict(), "credit_ok": credit.allows(Decimal(str(q.max_usd))), "within_budget": budget.level != "blocked" and q.expected_eur <= rest}
@@ -186,7 +205,7 @@ async def analyze_story(
 
     async with SessionLocal() as s:
         cfg = await s.get(LlmSettings, 1)
-        story, bubbles, user, ref_map = await _story_prompt(s, story_id)
+        story, bubbles, user, ref_map, _total = await _story_prompt(s, story_id)
         exp_out, _ = await expected_output(s, "story_analysis", model or cfg.primary_model, None, STORY_DEFAULT_OUTPUT)
         res = await structured_call(
             s, cfg, system=SYSTEM_PROMPT, user=user, schema=StoryAnalysisOut, purpose="story_analysis", ref_id=story_id,
