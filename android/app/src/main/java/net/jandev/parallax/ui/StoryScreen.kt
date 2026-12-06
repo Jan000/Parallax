@@ -155,6 +155,7 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, o
                     SectionLabel("Zusammenfassung")
                     Text(it, style = MaterialTheme.typography.bodyLarge)
                 }
+                ExplainSection(vm, "story", s.id)
                 val byId = s.articles.associateBy { it.id }
                 val checks = a.verification?.items.orEmpty()
                 JsonSection("Gesicherte Fakten", a.facts, byId, checks["facts"])

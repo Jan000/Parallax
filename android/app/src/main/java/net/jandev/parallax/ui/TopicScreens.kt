@@ -261,7 +261,7 @@ fun TopicDetailScreen(vm: AppViewModel, onBack: () -> Unit, onReanalyze: (String
                 is Load.Ok -> {
                     val progress by vm.progress.collectAsStateWithLifecycle()
                     val verifying by vm.verifying.collectAsStateWithLifecycle()
-                    TopicBody(s.value, bubbles, progress, verifying = verifying == "topic:${s.value.id}", onVerify = { vm.verify("topic", s.value.id, s.value.id) }, onFreshAction = { t ->
+                    TopicBody(s.value, bubbles, progress, vm = vm, verifying = verifying == "topic:${s.value.id}", onVerify = { vm.verify("topic", s.value.id, s.value.id) }, onFreshAction = { t ->
                         val newer = t.freshness?.newerAnalysisId
                         if (newer != null) vm.openTopic(newer) else onReanalyze(t.query, t.days)
                     }) { vm.translateThinking("topic", s.value.id) }
@@ -282,6 +282,7 @@ private fun TopicBody(
     progress: net.jandev.parallax.data.LlmProgress? = null,
     verifying: Boolean = false,
     onVerify: () -> Unit = {},
+    vm: AppViewModel? = null,
     onFreshAction: (TopicDetail) -> Unit = {},
     onTranslate: suspend () -> Result<String> = { Result.failure(IllegalStateException()) },
 ) {
@@ -341,6 +342,7 @@ private fun TopicBody(
         val srcOf: (Long) -> Pair<String, String>? = { id -> arts[id]?.let { it.sourceName to it.url } }
         r.str("overview")?.let { SectionLabel("Überblick"); Text(it, style = MaterialTheme.typography.bodyLarge) }
         r.str("current_state")?.let { SectionLabel("Aktueller Stand"); Text(it, style = MaterialTheme.typography.bodyLarge) }
+        if (t.status == "done" && vm != null) ExplainSection(vm, "topic", t.id)
 
         r.list("timeline").takeIf { it.isNotEmpty() }?.let { tl ->
             SectionLabel("Zeitleiste")

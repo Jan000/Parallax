@@ -913,6 +913,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun chatPdf(path: String): Pair<String, ByteArray> = (api ?: error("Kein Server")).downloadPdf(path)
 
+    // ---------- Erklärstufen ----------
+    suspend fun explain(kind: String, refId: Long, level: String) =
+        runCatching { req().explain(net.jandev.parallax.data.ExplainIn(kind, refId, level, false)) }
+
     // ---------- Creator-Modus ----------
     suspend fun creatorPreview(b: net.jandev.parallax.data.CreatorIn) = runCatching { req().creatorPreview(b) }
     suspend fun creatorCreate(b: net.jandev.parallax.data.CreatorIn) = runCatching { req().creatorCreate(b) }.also { refreshCreditBanner() }

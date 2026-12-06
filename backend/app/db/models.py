@@ -567,3 +567,18 @@ class CreatorOutput(Base):
     model: Mapped[str | None] = mapped_column(String(64))
     cost_eur: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
     created_at: Mapped[datetime] = _now()
+
+
+class Explanation(Base):
+    """Erklärstufe zu einer Story-/Themen-Analyse (app/creator/explain.py), je Analyse und Stufe einmal erzeugt."""
+
+    __tablename__ = "explanations"
+    __table_args__ = (UniqueConstraint("kind", "ref_id", "level"),)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8))
+    ref_id: Mapped[int] = mapped_column(BigInteger)
+    level: Mapped[str] = mapped_column(String(10))
+    result: Mapped[dict] = mapped_column(JSONB)
+    model: Mapped[str | None] = mapped_column(String(64))
+    cost_eur: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    created_at: Mapped[datetime] = _now()

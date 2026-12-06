@@ -76,6 +76,10 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 - Werkzeuge dafür (`app/research/primary.py`): Eurostat (Suche, Daten, Ranglisten), abgeordnetenwatch (Abstimmungen je Fraktion, Abgeordnetenprofile mit Nebentätigkeiten), Faktenchecks, Wikipedia, Webseiten/PDFs lesen (`read_url`), Destatis und Bundestag-DIP mit Zugangsdaten.
 - Kosten mit Sonnet etwa 5–10 Cent je Prüfung.
 
+### Verstehen: Erklärstufen
+- In Story und Themen-Analyse: **Einfach erklärt** (ohne Vorwissen), **Standard**, **Für Fortgeschrittene** – jeweils mit „Warum wichtig“, „Was bisher geschah“ (aus den früheren Storys des Dachthemas), Begriffen, einer neutralen Erklärung, warum die Bubbles unterschiedlich berichten, Fragen zum Weiterdenken und einer Gliederung für Referat oder Hausarbeit.
+- Nur aus dem Material der Analyse; Haiku auf Abruf (≈ 0,15 Cent), je Analyse und Stufe gespeichert (`app/creator/explain.py`, `POST /explain`).
+
 ### Creator-Modus (Video aufbereiten)
 - Teilen-Menü in Story, Themen-Analyse und Recherche-Chat (auch Behauptungsprüfungen) sowie „Video“ im Projekt → **Für Video aufbereiten**.
 - Ergebnis: Sprechskript für 30/60/90 Sekunden (Ton sachlich, locker oder jung; optional mit Quellen im Text), 3–6 **Faktenkarten** als Bilder (1080 × 1350, Status belegt/umstritten/unklar/Meinung, Quelle) zum direkten Teilen, Hinweise, was nicht als Tatsache dargestellt werden darf, und eine **Videobeschreibung** mit Quellenliste (Links ohne Tracking-Parameter) und Hashtags.
@@ -517,9 +521,9 @@ Zielgruppen: Studierende, Privatnutzer, Creator, die über Politik aufklären. R
 
 **Stufe 2: Themenaufarbeitung und Ausgaben**
 - [x] B8 **Recherche-Projekte:** Chats, Storys, Studien, Zahlen und Notizen je Thema bündeln.
-- [x] B9 **Für Studierende:** Quellenverzeichnis (APA, Harvard, DIN), Export für Zotero (BibTeX/RIS). Offen: Gliederungshilfe, Medienkompetenz-Erklärungen.
+- [x] B9 **Für Studierende:** Quellenverzeichnis (APA, Harvard, DIN), Export für Zotero (BibTeX/RIS), Gliederungshilfe und Medienkompetenz-Erklärung (in „Verstehen“).
 - [x] B10 **Creator-Modus:** Sprechskript 30/60/90 s aus belegten Fakten, teilbare Karten (belegt/umstritten) mit Quellen, Quellenblatt für die Videobeschreibung, Neutralitätscheck des eigenen Skripts.
-- [ ] B11 **Erklärstufen** (einfach / Standard / Experte), Begriffsglossar, „Was bisher geschah“.
+- [x] B11 **Erklärstufen** (einfach / Standard / Experte), Begriffsglossar, „Was bisher geschah“.
 - [ ] B12 **Grafiken:** Bubble-Abdeckung, Zeitachsen, Statistik-Diagramme als Bild exportierbar.
 
 **Stufe 3: Öffnung für alle (erst nach eigener Entscheidung und Plan)**

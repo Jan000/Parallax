@@ -100,3 +100,23 @@ async def card(cid: int, n: int, s: AsyncSession = Depends(get_session)):
             names.append(v["name"] + (f", {v['date'][8:10]}.{v['date'][5:7]}.{v['date'][:4]}" if v.get("date") else ""))
     png = cards.render(c["text"], c["status"], c.get("by", ""), list(dict.fromkeys(names)), x.result.get("title") or "", n, len(cs))
     return Response(png, media_type="image/png", headers={"Content-Disposition": f'inline; filename="parallax-karte-{cid}-{n}.png"'})
+
+
+class ExplainIn(BaseModel):
+    kind: Literal["story", "topic"]
+    ref_id: int = Field(description="Story-ID bzw. ID der Themen-Analyse")
+    level: Literal["einfach", "standard", "experte"] = "einfach"
+    force: bool = False
+
+
+@router.post("/explain")
+async def explain(body: ExplainIn, s: AsyncSession = Depends(get_session)):
+    """Erklärstufe mit Glossar, Vorgeschichte, Medienkompetenz-Hinweis und Gliederung (Haiku, < 1 Cent, gespeichert)."""
+    from app.creator.explain import explain as run
+
+    try:
+        return await run(s, body.kind, body.ref_id, body.level, body.force)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    except RuntimeError as e:
+        raise HTTPException(502, str(e)) from e
