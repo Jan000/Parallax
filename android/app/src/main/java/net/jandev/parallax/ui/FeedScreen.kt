@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -54,10 +55,11 @@ import net.jandev.parallax.data.StoryCard
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit) {
+fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit, onTopics: () -> Unit) {
     val feed by vm.feed.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
     val server by vm.server.collectAsStateWithLifecycle()
+    val creditWarning by vm.creditWarning.collectAsStateWithLifecycle()
     var searchOpen by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -71,6 +73,7 @@ fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit)
                         }
                         searchOpen = !searchOpen
                     }) { Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, "Suche") }
+                    IconButton(onClick = onTopics) { Icon(Icons.AutoMirrored.Filled.List, "Themen-Analysen") }
                     IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Einstellungen") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -91,6 +94,14 @@ fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit)
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { vm.refresh() }),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+            creditWarning?.let { w ->
+                Text(
+                    w,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onSettings).padding(horizontal = 16.dp, vertical = 6.dp),
                 )
             }
             FilterRow(feed.filter, bubbles, vm::setFilter)

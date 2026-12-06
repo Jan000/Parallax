@@ -64,6 +64,8 @@ fun modelName(id: String): String = MODEL_NAMES[id] ?: id
 
 fun euro(v: Double, digits: Int = 2): String = String.format(Locale.GERMANY, "%.${digits}f €", v)
 
+fun usd(v: Double, digits: Int = 2): String = String.format(Locale.GERMANY, "%.${digits}f \$", v)
+
 private fun String.toAmount(): Double? = replace(',', '.').toDoubleOrNull()
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -92,6 +94,8 @@ private fun LlmForm(vm: AppViewModel, initial: LlmSettings, models: List<ModelIn
     var warn by remember(initial) { mutableStateOf(initial.warnPct.toString()) }
     var topN by remember(initial) { mutableStateOf(initial.topNPerDay.toString()) }
     var minSrc by remember(initial) { mutableStateOf(initial.minSources.toString()) }
+    var credit by remember(initial) { mutableStateOf(initial.creditUsd?.let { String.format(Locale.GERMANY, "%.2f", it) } ?: "") }
+    var creditWarn by remember(initial) { mutableStateOf(String.format(Locale.GERMANY, "%.2f", initial.creditWarnUsd)) }
     var status by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
@@ -162,16 +166,42 @@ private fun LlmForm(vm: AppViewModel, initial: LlmSettings, models: List<ModelIn
             modifier = Modifier.padding(top = 4.dp),
         )
 
+        SectionLabel("Anthropic-Guthaben")
+        Text(
+            "Anthropic bietet keine Abfrage des Guthabens per API. Trage den aktuellen Stand aus der Claude Console (Billing) ein – jeder Aufruf wird davon abgezogen. Reicht das Guthaben nicht, startet keine Analyse.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NumField("Guthaben (\$)", credit, Modifier.weight(1f)) { credit = it }
+            NumField("Warnung unter (\$)", creditWarn, Modifier.weight(1f)) { creditWarn = it }
+        }
+        initial.creditRemainingUsd?.let { rem ->
+            Text(
+                "Verbleibend: ${usd(rem)}" + (initial.creditSetAt?.let { " · eingetragen ${relativeTime(it)}" } ?: ""),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (initial.creditLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        if (initial.creditExhausted) Notice("Die API meldet: Guthaben aufgebraucht. Nach dem Aufladen den neuen Stand eintragen.")
+
         Spacer(Modifier.height(16.dp))
         Button(
             onClick = {
                 val d = daily.toAmount(); val m = monthly.toAmount()
                 val w = warn.toIntOrNull(); val t = topN.toIntOrNull(); val ms = minSrc.toIntOrNull()
-                if (d == null || m == null || w == null || t == null || ms == null || w !in 1..100 || ms < 2) {
+                val cr = if (credit.isBlank()) null else credit.toAmount()
+                val cw = creditWarn.toAmount()
+                if (d == null || m == null || w == null || t == null || ms == null || w !in 1..100 || ms < 2 || cw == null || (credit.isNotBlank() && cr == null)) {
                     status = "Bitte gültige Werte eingeben (Warnung 1–100 %, mind. 2 Quellen)"
                 } else {
                     scope.launch {
-                        status = vm.saveLlm(cfg.copy(dailyBudgetEur = d, monthlyBudgetEur = m, warnPct = w, topNPerDay = t, minSources = ms))
+                        status = vm.saveLlm(
+                            cfg.copy(dailyBudgetEur = d, monthlyBudgetEur = m, warnPct = w, topNPerDay = t, minSources = ms, creditUsd = cr, creditWarnUsd = cw),
+                        )
+                        vm.refreshCreditBanner()
                     }
                 }
             },
@@ -245,6 +275,23 @@ private fun UsageBody(u: Usage) {
             "blocked" -> Notice("Budget erschöpft – es werden keine LLM-Aufrufe gestartet. Basisfunktionen laufen weiter.")
             "warn" -> Notice("Warnschwelle (${u.warnPct} %) erreicht – Analysen laufen mit dem Fallback-Modell.", Color(0xFFD08A2E))
         }
+        SectionLabel("Anthropic-Guthaben")
+        val c = u.credit
+        if (!c.configured) {
+            Text("Nicht eingetragen – unter „Modelle & Budget“ den Stand aus der Console eintragen.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(usd(c.remainingUsd ?: 0.0), style = MaterialTheme.typography.titleLarge, color = if (c.low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                Text(" von ${usd(c.balanceUsd ?: 0.0)} verbleibend", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(
+                "Verbraucht seit Eintrag: ${usd(c.spentSinceUsd, 3)} · Warnung unter ${usd(c.warnUsd)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (c.exhausted) Notice("Die API meldet: Guthaben aufgebraucht.")
+            else if (c.low) Notice("Guthaben niedrig – bitte bei Anthropic aufladen und neuen Stand eintragen.", Color(0xFFD08A2E))
+        }
         SectionLabel("Heute")
         BudgetBar(u.spentDayEur, u.dailyBudgetEur, u.dayPct, u.warnPct)
         Text("${u.callsToday} Aufrufe", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -290,6 +337,7 @@ private fun UsageBody(u: Usage) {
 
 private fun purposeLabel(p: String) = when (p) {
     "story_analysis" -> "Story-Analyse"
+    "topic_analysis" -> "Themen-Analyse"
     "dossier_update" -> "Dossier-Update"
     else -> p
 }

@@ -7,7 +7,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import net.jandev.parallax.data.Api
 import net.jandev.parallax.data.AnalyzeResult
@@ -19,6 +21,11 @@ import net.jandev.parallax.data.ServerConfig
 import net.jandev.parallax.data.Source
 import net.jandev.parallax.data.StoryCard
 import net.jandev.parallax.data.StoryDetail
+import net.jandev.parallax.data.TopicDepth
+import net.jandev.parallax.data.TopicDetail
+import net.jandev.parallax.data.TopicPreview
+import net.jandev.parallax.data.TopicRequest
+import net.jandev.parallax.data.TopicSummary
 import net.jandev.parallax.data.Usage
 
 data class FeedState(
@@ -64,6 +71,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (api != null) {
                     loadBubbles()
                     refresh()
+                    refreshCreditBanner()
                 }
             }
         }
@@ -192,5 +200,70 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearAnalyzeState() {
         _analyzing.value = null
+    }
+
+    // ---------- Guthaben-Warnung ----------
+    private val _creditWarning = MutableStateFlow<String?>(null)
+    val creditWarning: StateFlow<String?> = _creditWarning.asStateFlow()
+
+    fun refreshCreditBanner() {
+        val a = api ?: return
+        viewModelScope.launch {
+            val cfg = runCatching { a.llmSettings() }.getOrNull() ?: return@launch
+            _creditWarning.value = when {
+                cfg.creditExhausted -> "Anthropic-Guthaben aufgebraucht – LLM-Analysen pausieren."
+                cfg.creditLow && cfg.creditRemainingUsd != null ->
+                    "Anthropic-Guthaben niedrig: noch ${usd(cfg.creditRemainingUsd)} (Warnung unter ${usd(cfg.creditWarnUsd)})."
+                else -> null
+            }
+        }
+    }
+
+    // ---------- Themen-Analysen ----------
+    private val _topics = MutableStateFlow<Load<List<TopicSummary>>>(Load.Loading)
+    val topics: StateFlow<Load<List<TopicSummary>>> = _topics.asStateFlow()
+
+    private val _depths = MutableStateFlow<List<TopicDepth>>(emptyList())
+    val depths: StateFlow<List<TopicDepth>> = _depths.asStateFlow()
+
+    private val _topic = MutableStateFlow<Load<TopicDetail>>(Load.Loading)
+    val topic: StateFlow<Load<TopicDetail>> = _topic.asStateFlow()
+    private var topicPoll: Job? = null
+
+    fun loadTopics() {
+        val a = api ?: return
+        viewModelScope.launch {
+            _topics.value = runCatching { Load.Ok(a.topics()) }.getOrElse { Load.Err(it.message ?: "Fehler") }
+            if (_depths.value.isEmpty()) runCatching { a.topicDepths() }.onSuccess { _depths.value = it }
+            if ((_llm.value as? Load.Ok) == null) loadLlm()
+        }
+    }
+
+    suspend fun previewTopic(r: TopicRequest): Result<TopicPreview> =
+        api?.let { a -> runCatching { a.topicPreview(r) } } ?: Result.failure(IllegalStateException("Kein Server"))
+
+    suspend fun startTopic(r: TopicRequest): Result<Long> =
+        api?.let { a -> runCatching { a.createTopic(r).id } } ?: Result.failure(IllegalStateException("Kein Server"))
+
+    /** Lädt eine Themen-Analyse und fragt alle 5 s nach, solange sie läuft. */
+    fun openTopic(id: Long) {
+        val a = api ?: return
+        topicPoll?.cancel()
+        _topic.value = Load.Loading
+        topicPoll = viewModelScope.launch {
+            while (true) {
+                val res = runCatching { a.topic(id) }
+                _topic.value = res.fold({ Load.Ok(it) }, { Load.Err(it.message ?: "Fehler") })
+                val st = res.getOrNull()?.status
+                if (st == null || st !in setOf("queued", "running")) break
+                delay(5000)
+            }
+            refreshCreditBanner()
+        }
+    }
+
+    fun closeTopic() {
+        topicPoll?.cancel()
+        loadTopics()
     }
 }

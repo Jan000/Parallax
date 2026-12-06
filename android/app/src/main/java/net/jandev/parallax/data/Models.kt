@@ -111,6 +111,12 @@ data class LlmSettings(
     val minSources: Int,
     val usdEurRate: Double = 0.92,
     val apiKeyConfigured: Boolean = false,
+    val creditUsd: Double? = null,
+    val creditSetAt: String? = null,
+    val creditWarnUsd: Double = 5.0,
+    val creditRemainingUsd: Double? = null,
+    val creditLow: Boolean = false,
+    val creditExhausted: Boolean = false,
 )
 
 @Serializable
@@ -137,7 +143,20 @@ data class UsageCall(
 )
 
 @Serializable
+data class Credit(
+    val configured: Boolean,
+    val balanceUsd: Double? = null,
+    val spentSinceUsd: Double = 0.0,
+    val remainingUsd: Double? = null,
+    val warnUsd: Double = 5.0,
+    val low: Boolean = false,
+    val exhausted: Boolean = false,
+    val setAt: String? = null,
+)
+
+@Serializable
 data class Usage(
+    val credit: Credit,
     val level: String,
     val spentDayEur: Double,
     val spentMonthEur: Double,
@@ -155,3 +174,74 @@ data class Usage(
 
 @Serializable
 data class AnalyzeResult(val status: String, val model: String? = null, val costEur: Double = 0.0, val detail: String? = null)
+
+@Serializable
+data class TopicDepth(val key: String, val label: String, val description: String, val maxArticles: Int, val effort: String)
+
+@Serializable
+data class TopicRequest(val query: String, val days: Int, val depth: String, val model: String, val overrideBudget: Boolean = false)
+
+@Serializable
+data class TopicPreview(
+    val query: String,
+    val days: Int,
+    val depth: String,
+    val model: String,
+    val foundArticles: Int,
+    val selectedArticles: Int,
+    val sources: Int,
+    val bubbles: Map<String, Int>,
+    val teaserOnly: Int,
+    val inputTokens: Int,
+    val inputTokensExact: Boolean,
+    val expectedOutputTokens: Int,
+    val estCostEur: Double,
+    val estCostUsd: Double,
+    val costPerModelEur: Map<String, Double>,
+    val creditOk: Boolean,
+    val creditRemainingUsd: Double? = null,
+    val creditConfigured: Boolean,
+    val withinBudget: Boolean,
+    val budgetRemainingEur: Double,
+    val apiKeyConfigured: Boolean = true,
+)
+
+@Serializable
+data class TopicSummary(
+    val id: Long,
+    val query: String,
+    val days: Int,
+    val depth: String,
+    val model: String,
+    val status: String,
+    val title: String? = null,
+    val costEur: Double? = null,
+    val estCostEur: Double? = null,
+    val createdAt: String,
+    val finishedAt: String? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class TopicArticle(val id: Long, val title: String, val url: String, val publishedAt: String? = null, val sourceName: String, val bubbleId: Int)
+
+@Serializable
+data class TopicDetail(
+    val id: Long,
+    val query: String,
+    val days: Int,
+    val depth: String,
+    val model: String,
+    val status: String,
+    val title: String? = null,
+    val costEur: Double? = null,
+    val estCostEur: Double? = null,
+    val createdAt: String,
+    val finishedAt: String? = null,
+    val error: String? = null,
+    val result: kotlinx.serialization.json.JsonObject? = null,
+    val articles: List<TopicArticle> = emptyList(),
+)
+
+@Serializable
+data class TopicCreated(val id: Long, val status: String, val estCostEur: Double)

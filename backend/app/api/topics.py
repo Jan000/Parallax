@@ -50,6 +50,8 @@ async def preview(body: TopicRequest):
 async def create(body: TopicCreate):
     _check_model(body.model)
     p = await topics.preview(body.query.strip(), body.days, body.depth, body.model)
+    if not p["api_key_configured"]:
+        raise HTTPException(409, "Auf dem Server ist kein ANTHROPIC_API_KEY gesetzt")
     if p["selected_articles"] == 0:
         raise HTTPException(422, "Keine passenden Artikel im Zeitraum gefunden")
     if not p["credit_ok"]:

@@ -19,7 +19,7 @@ from app.db.models import Article, Bubble, LlmSettings, Source, TopicAnalysis
 from app.db.session import SessionLocal
 from app.llm.analysis import Claim, Fact, Opinion, _map_refs
 from app.llm.budget import budget_state
-from app.llm.client import CHARS_PER_TOKEN, count_input_tokens, estimate_usd, structured_call
+from app.llm.client import CHARS_PER_TOKEN, api_key_configured, count_input_tokens, estimate_usd, structured_call
 from app.llm.credit import credit_state
 from app.llm.pricing import DEFAULT_PRICES
 
@@ -301,6 +301,7 @@ async def preview(query: str, days: int, depth_key: str, model: str) -> dict:
             "credit_configured": credit.configured,
             "within_budget": budget.level != "blocked" and est_eur <= rest_budget,
             "budget_remaining_eur": float(max(rest_budget, Decimal(0))),
+            "api_key_configured": api_key_configured(),
         }
 
 

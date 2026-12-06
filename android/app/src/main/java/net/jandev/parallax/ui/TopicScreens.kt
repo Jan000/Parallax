@@ -1,0 +1,427 @@
+package net.jandev.parallax.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
+import net.jandev.parallax.data.Bubble
+import net.jandev.parallax.data.TopicArticle
+import net.jandev.parallax.data.TopicDetail
+import net.jandev.parallax.data.TopicPreview
+import net.jandev.parallax.data.TopicRequest
+
+private val DEPTH_LABEL = mapOf("kompakt" to "Kompakt", "standard" to "Standard", "gruendlich" to "Gründlich", "maximal" to "Maximal")
+
+private fun topicStatus(s: String) = when (s) {
+    "queued" -> "wartet"
+    "running" -> "läuft …"
+    "done" -> "fertig"
+    "blocked" -> "nicht gestartet"
+    else -> "Fehler"
+}
+
+@Composable
+fun TopicsScreen(vm: AppViewModel, onBack: () -> Unit, onNew: () -> Unit, onOpen: (Long) -> Unit) {
+    val state by vm.topics.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.loadTopics() }
+    Scaffold(topBar = { SimpleTopBar("Themen-Analysen", onBack) }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
+            Text(
+                "Ein Thema über alle Bubbles hinweg durchleuchten – mit wählbarem Umfang und Kostenvorschau vor dem Start.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = onNew, modifier = Modifier.fillMaxWidth()) { Text("Neue Themen-Analyse") }
+            SectionLabel("Bisherige Analysen")
+            when (val s = state) {
+                Load.Loading -> CircularProgressIndicator()
+                is Load.Err -> Text(s.message, color = MaterialTheme.colorScheme.error)
+                is Load.Ok -> if (s.value.isEmpty()) {
+                    Text("Noch keine.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    LazyColumn {
+                        items(s.value, key = { it.id }) { t ->
+                            Column(Modifier.fillMaxWidth().clickable { onOpen(t.id) }.padding(vertical = 10.dp)) {
+                                Text(
+                                    "${relativeTime(t.createdAt)} · ${DEPTH_LABEL[t.depth] ?: t.depth} · ${modelName(t.model)} · ${topicStatus(t.status)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (t.status in setOf("error", "blocked")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(t.title ?: t.query, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                t.costEur?.let { Text(euro(it, 3), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TopicNewScreen(vm: AppViewModel, onBack: () -> Unit, onStarted: (Long) -> Unit) {
+    val depths by vm.depths.collectAsStateWithLifecycle()
+    val llm by vm.llm.collectAsStateWithLifecycle()
+    val models = (llm as? Load.Ok)?.value?.second.orEmpty()
+    val primary = (llm as? Load.Ok)?.value?.first?.primaryModel
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { vm.loadTopics() }
+
+    var query by remember { mutableStateOf("") }
+    var days by remember { mutableStateOf(7) }
+    var depth by remember { mutableStateOf("standard") }
+    var model by remember(primary) { mutableStateOf(primary ?: "claude-sonnet-5-5") }
+    var preview by remember { mutableStateOf<TopicPreview?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    fun req(override: Boolean = false) = TopicRequest(query.trim(), days, depth, model, override)
+    fun invalidate() { preview = null; msg = null }
+
+    Scaffold(topBar = { SimpleTopBar("Neue Themen-Analyse", onBack) }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it; invalidate() },
+                label = { Text("Thema") },
+                placeholder = { Text("z. B. Wehrdienstreform, Venezuela Machado") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                "Tipp: prägnante Stichwörter (Namen, Orte, Begriffe) finden am zuverlässigsten.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+
+            SectionLabel("Zeitraum")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(1 to "24 h", 7 to "7 Tage", 30 to "30 Tage", 90 to "90 Tage").forEach { (d, l) ->
+                    FilterChip(selected = days == d, onClick = { days = d; invalidate() }, label = { Text(l) })
+                }
+            }
+
+            SectionLabel("Umfang")
+            val ds = depths.ifEmpty { DEPTH_LABEL.keys.map { net.jandev.parallax.data.TopicDepth(it, DEPTH_LABEL[it]!!, "", 0, "") } }
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                ds.forEachIndexed { i, d ->
+                    SegmentedButton(selected = depth == d.key, onClick = { depth = d.key; invalidate() }, shape = SegmentedButtonDefaults.itemShape(i, ds.size)) {
+                        Text(d.label, maxLines = 1)
+                    }
+                }
+            }
+            ds.firstOrNull { it.key == depth }?.description?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            }
+
+            SectionLabel("Modell")
+            models.forEach { m ->
+                Row(Modifier.fillMaxWidth().clickable { model = m.id; invalidate() }, verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = model == m.id, onClick = { model = m.id; invalidate() })
+                    Text(modelName(m.id), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    preview?.costPerModelEur?.get(m.id)?.let { Text("≈ ${euro(it, 3)}", style = MaterialTheme.typography.bodyMedium) }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            OutlinedButton(
+                onClick = {
+                    busy = true; msg = null
+                    scope.launch {
+                        vm.previewTopic(req()).onSuccess { preview = it }.onFailure { msg = it.message }
+                        busy = false
+                    }
+                },
+                enabled = query.trim().length >= 2 && !busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (busy && preview == null) "Suche Artikel …" else "Artikel suchen & Kosten berechnen") }
+
+            preview?.let { p -> PreviewCard(p, vm) }
+
+            preview?.let { p ->
+                val canStart = p.selectedArticles > 0 && p.creditOk && p.apiKeyConfigured
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = {
+                        busy = true; msg = null
+                        scope.launch {
+                            vm.startTopic(req(override = !p.withinBudget)).onSuccess { onStarted(it) }.onFailure { msg = it.message }
+                            busy = false
+                        }
+                    },
+                    enabled = canStart && !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        when {
+                            p.selectedArticles == 0 -> "Keine Artikel gefunden"
+                            !p.apiKeyConfigured -> "Kein API-Key auf dem Server"
+                            !p.creditOk -> "Guthaben reicht nicht"
+                            !p.withinBudget -> "Trotz Budget starten (≈ ${euro(p.estCostEur, 3)})"
+                            else -> "Analyse starten (≈ ${euro(p.estCostEur, 3)})"
+                        },
+                    )
+                }
+            }
+            msg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
+            Spacer(Modifier.height(40.dp))
+        }
+    }
+}
+
+@Composable
+private fun PreviewCard(p: TopicPreview, vm: AppViewModel) {
+    val bubbles by vm.bubbles.collectAsStateWithLifecycle()
+    Column(
+        Modifier.fillMaxWidth().padding(top = 16.dp).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp)).padding(14.dp),
+    ) {
+        Text("${p.selectedArticles} Artikel aus ${p.sources} Quellen", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "${p.foundArticles} passende Artikel gefunden" + (if (p.teaserOnly > 0) " · ${p.teaserOnly} nur als Teaser" else ""),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        bubbles.forEach { b ->
+            val n = p.bubbles[b.slug] ?: 0
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 1.dp)) {
+                Box(Modifier.width(10.dp).height(10.dp).background(if (n > 0) bubbleColor(b.color) else MaterialTheme.colorScheme.surfaceVariant))
+                Text(" ${b.name}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                Text(if (n > 0) "$n" else "–", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        Text("Geschätzte Kosten: ${euro(p.estCostEur, 3)} (${usd(p.estCostUsd, 3)})", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "~${p.inputTokens / 1000}k Input-Tokens${if (p.inputTokensExact) " (exakt gezählt)" else " (geschätzt)"} · ~${p.expectedOutputTokens / 1000}k Output inkl. Denkprozess",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(6.dp))
+        val creditText = when {
+            !p.creditConfigured -> "Guthaben nicht eingetragen – keine Guthabenprüfung möglich."
+            p.creditOk -> "Guthaben reicht: noch ${usd(p.creditRemainingUsd ?: 0.0)}."
+            else -> "Guthaben reicht nicht: nur noch ${usd(p.creditRemainingUsd ?: 0.0)}."
+        }
+        Text(creditText, style = MaterialTheme.typography.bodySmall, color = if (p.creditOk) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+        if (!p.withinBudget) {
+            Text(
+                "Übersteigt das Restbudget (${euro(p.budgetRemainingEur)}). Du kannst trotzdem starten – das Guthaben wird weiterhin geprüft.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFFD08A2E),
+            )
+        }
+    }
+}
+
+// ---------------- Ergebnis ----------------
+
+@Composable
+fun TopicDetailScreen(vm: AppViewModel, onBack: () -> Unit) {
+    val state by vm.topic.collectAsStateWithLifecycle()
+    val bubbles by vm.bubbles.collectAsStateWithLifecycle()
+    Scaffold(topBar = { SimpleTopBar("Themen-Analyse", onBack) }) { pad ->
+        Box(Modifier.padding(pad).fillMaxSize()) {
+            when (val s = state) {
+                Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                is Load.Err -> Text(s.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
+                is Load.Ok -> TopicBody(s.value, bubbles)
+            }
+        }
+    }
+}
+
+private fun JsonElement.str(k: String): String? = ((this as? JsonObject)?.get(k) as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+private fun JsonElement.list(k: String): List<JsonElement> = ((this as? JsonObject)?.get(k) as? JsonArray)?.toList() ?: emptyList()
+private fun JsonElement.ids(): List<Long> = list("article_ids").mapNotNull { it.jsonPrimitive.content.toLongOrNull() }
+
+@Composable
+private fun TopicBody(t: TopicDetail, bubbles: List<Bubble>) {
+    val ctx = LocalContext.current
+    val arts = t.articles.associateBy { it.id }
+    val bySlug = bubbles.associateBy { it.slug }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        Text(
+            "${DEPTH_LABEL[t.depth] ?: t.depth} · ${modelName(t.model)} · letzte ${t.days} Tage" + (t.costEur?.let { " · ${euro(it, 3)}" } ?: ""),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(6.dp))
+        val r = t.result
+        Text(r?.str("title") ?: t.query, style = MaterialTheme.typography.headlineSmall)
+
+        if (t.status in setOf("queued", "running")) {
+            Spacer(Modifier.height(16.dp))
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(
+                if (t.status == "queued") "Wartet auf den Start …" else "Analyse läuft – bei großem Umfang einige Minuten. Du kannst die Seite verlassen.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            return@Column
+        }
+        if (r == null) {
+            Text("${topicStatus(t.status)}: ${t.error ?: ""}", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp))
+            return@Column
+        }
+
+        r.str("overview")?.let { SectionLabel("Überblick"); Text(it, style = MaterialTheme.typography.bodyLarge) }
+        r.str("current_state")?.let { SectionLabel("Aktueller Stand"); Text(it, style = MaterialTheme.typography.bodyLarge) }
+
+        r.list("timeline").takeIf { it.isNotEmpty() }?.let { tl ->
+            SectionLabel("Zeitleiste")
+            tl.forEach { e ->
+                Row(Modifier.padding(vertical = 3.dp)) {
+                    Text(e.str("date") ?: "", style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(92.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(e.str("event") ?: "", style = MaterialTheme.typography.bodyMedium)
+                        Links(e, arts) { openUrl(ctx, it) }
+                    }
+                }
+            }
+        }
+        Items("Gesicherte Fakten", r.list("facts"), arts) { openUrl(ctx, it) }
+        Items("Unbestätigte Behauptungen", r.list("claims"), arts) { openUrl(ctx, it) }
+        Items("Meinungen & Wertungen", r.list("opinions"), arts) { openUrl(ctx, it) }
+
+        r.list("bubble_views").takeIf { it.isNotEmpty() }?.let { views ->
+            SectionLabel("Sicht der Bubbles")
+            views.forEach { v ->
+                val b = bySlug[v.str("bubble")]
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(vertical = 6.dp)) {
+                    Box(Modifier.width(3.dp).fillMaxHeight().background(b?.let { bubbleColor(it.color) } ?: MaterialTheme.colorScheme.outline))
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(b?.name ?: (v.str("bubble") ?: ""), style = MaterialTheme.typography.labelLarge)
+                        v.str("summary")?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                        v.str("emphasis")?.let { Text("Betont: $it", style = MaterialTheme.typography.bodySmall) }
+                        v.str("omissions")?.let { Text("Lässt weg: $it", style = MaterialTheme.typography.bodySmall) }
+                        v.str("tone")?.let { Text("Ton: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        v.list("wording").takeIf { it.isNotEmpty() }?.let { w ->
+                            Text(w.joinToString(", ") { "„${it.jsonPrimitive.content}“" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Links(v, arts) { openUrl(ctx, it) }
+                    }
+                }
+            }
+        }
+
+        r.list("blindspots").takeIf { it.isNotEmpty() }?.let { bs ->
+            SectionLabel("Blindspots")
+            bs.forEach { b ->
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    Text(b.str("text") ?: "", style = MaterialTheme.typography.bodyMedium)
+                    val missing = b.list("missing_in").mapNotNull { bySlug[it.jsonPrimitive.content]?.name }
+                    if (missing.isNotEmpty()) Text("fehlt bei: ${missing.joinToString(", ")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    Links(b, arts) { openUrl(ctx, it) }
+                }
+            }
+        }
+        r.list("open_questions").takeIf { it.isNotEmpty() }?.let { qs ->
+            SectionLabel("Offene Fragen")
+            qs.forEach { Text("– ${it.jsonPrimitive.content}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp)) }
+        }
+        r.str("missing_context")?.let { SectionLabel("Fehlender Kontext"); Text(it, style = MaterialTheme.typography.bodyMedium) }
+
+        SectionLabel("Ausgewertete Artikel (${t.articles.size})")
+        t.articles.forEach { a ->
+            Column(Modifier.fillMaxWidth().clickable { openUrl(ctx, a.url) }.padding(vertical = 6.dp)) {
+                Text("${a.sourceName} · ${relativeTime(a.publishedAt)}", style = MaterialTheme.typography.labelMedium, color = bubbles.firstOrNull { it.id == a.bubbleId }?.let { bubbleColor(it.color) } ?: MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(a.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Text("KI-generiert – Quellen prüfen.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp))
+    }
+}
+
+@Composable
+private fun Items(title: String, items: List<JsonElement>, arts: Map<Long, TopicArticle>, open: (String) -> Unit) {
+    if (items.isEmpty()) return
+    SectionLabel(title)
+    items.forEach { el ->
+        Row(Modifier.padding(vertical = 4.dp)) {
+            Text("–", Modifier.width(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column {
+                Text(el.str("text") ?: "", style = MaterialTheme.typography.bodyMedium)
+                el.str("by")?.let { Text("laut $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Links(el, arts, open)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Links(el: JsonElement, arts: Map<Long, TopicArticle>, open: (String) -> Unit) {
+    val list = el.ids().mapNotNull { arts[it] }.distinctBy { it.sourceName }
+    if (list.isEmpty()) return
+    Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        list.take(5).forEach { a ->
+            Text(
+                a.sourceName,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary,
+                textDecoration = TextDecoration.Underline,
+                modifier = Modifier.clickable { open(a.url) },
+            )
+        }
+    }
+}

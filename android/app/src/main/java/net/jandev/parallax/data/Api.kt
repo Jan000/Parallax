@@ -23,6 +23,15 @@ val ApiJson = Json {
     namingStrategy = JsonNamingStrategy.SnakeCase
 }
 
+/** FastAPI liefert Fehler als {"detail": "..."}; den Text anzeigen statt rohem JSON. */
+private fun errorMessage(code: Int, body: String): String {
+    val detail = runCatching {
+        (ApiJson.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject)["detail"]
+            ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+    }.getOrNull()
+    return detail ?: "HTTP $code: ${body.take(200)}"
+}
+
 /** Schlanker REST-Client für das Parallax-Backend (Bearer-Token, JSON). */
 class Api(private val baseUrl: String, private val token: String) {
     private val client = OkHttpClient.Builder()
@@ -39,7 +48,7 @@ class Api(private val baseUrl: String, private val token: String) {
     private suspend fun call(req: Request): String = withContext(Dispatchers.IO) {
         client.newCall(req.newBuilder().header("Authorization", "Bearer $token").build()).execute().use { r ->
             val body = r.body.string()
-            if (!r.isSuccessful) throw ApiException(r.code, "HTTP ${r.code}: ${body.take(200)}")
+            if (!r.isSuccessful) throw ApiException(r.code, errorMessage(r.code, body))
             body
         }
     }
@@ -67,6 +76,17 @@ class Api(private val baseUrl: String, private val token: String) {
     }
     suspend fun models(): List<ModelInfo> = get("/llm/models")
     suspend fun usage(): Usage = get("/usage")
+    suspend fun topicDepths(): List<TopicDepth> = get("/topics/depths")
+    suspend fun topics(): List<TopicSummary> = get("/topics")
+    suspend fun topic(id: Long): TopicDetail = get("/topics/$id")
+    suspend fun topicPreview(r: TopicRequest): TopicPreview = post("/topics/preview", r)
+    suspend fun createTopic(r: TopicRequest): TopicCreated = post("/topics", r)
+
+    private suspend inline fun <reified B, reified T> post(path: String, body: B): T {
+        val json = ApiJson.encodeToString(body).toRequestBody("application/json".toMediaType())
+        return ApiJson.decodeFromString(call(Request.Builder().url(url(path)).post(json).build()))
+    }
+
     suspend fun analyze(storyId: Long): AnalyzeResult =
         ApiJson.decodeFromString(call(Request.Builder().url(url("/stories/$storyId/analyze")).post(ByteArray(0).toRequestBody()).build()))
 }
