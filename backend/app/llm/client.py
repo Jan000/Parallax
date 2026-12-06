@@ -89,7 +89,7 @@ async def structured_call(
 
     if dry_run or not api_key_configured():
         est = estimate_eur(cfg, model, prompt_chars)
-        detail = f"Schätzung ~{int(prompt_chars / CHARS_PER_TOKEN)} Input-Tokens, ~{est} €" + ("" if dry_run else " (kein API-Key gesetzt)")
+        detail = f"~{int(prompt_chars / CHARS_PER_TOKEN)} Input-Tokens, ca. {est:.3f} €".replace(".", ",") + ("" if dry_run else " (kein API-Key gesetzt)")
         row = LlmUsage(model=model, purpose=purpose, ref_id=ref_id, status="dry_run", detail=detail, tokens_in=int(prompt_chars / CHARS_PER_TOKEN))
         s.add(row)
         await s.flush()

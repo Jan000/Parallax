@@ -251,7 +251,7 @@ private fun UsageBody(u: Usage) {
         SectionLabel("Dieser Monat")
         BudgetBar(u.spentMonthEur, u.monthlyBudgetEur, u.monthPct, u.warnPct)
 
-        if (u.daily.isNotEmpty()) {
+        if (u.daily.any { it.costEur > 0 }) {
             SectionLabel("Letzte 30 Tage")
             DailyBars(u.daily.map { it.costEur })
         }
