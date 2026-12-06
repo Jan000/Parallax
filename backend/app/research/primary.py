@@ -146,7 +146,7 @@ async def factchecks(s, query: str, limit: int = 10) -> dict:
             for cl in d.get("claims", []):
                 for rv in cl.get("claimReview", [])[:1]:
                     res.append({"checker": (rv.get("publisher") or {}).get("name"), "claim": cl.get("text"), "claimant": cl.get("claimant"),
-                                "rating": rv.get("textualRating"), "title": rv.get("title"), "date": rv.get("reviewDate"), "url": rv.get("url")})
+                                "rating": _strip(rv.get("textualRating"), 400), "title": rv.get("title"), "date": rv.get("reviewDate"), "url": rv.get("url")})
             return res
         except Exception as e:  # noqa: BLE001
             log.info("factcheck google: %s", type(e).__name__)
