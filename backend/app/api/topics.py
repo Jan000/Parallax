@@ -146,6 +146,7 @@ async def get_topic(topic_id: int, s: AsyncSession = Depends(get_session)):
         "freshness": await _freshness(s, t, rows),
         "stats": t.stats,
         "result": t.result,
+        "verification": t.verification,
         "thinking": t.thinking,
         "thinking_de": t.thinking_de,
         "articles": [

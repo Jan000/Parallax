@@ -330,9 +330,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _story.value = runCatching { Load.Ok(a.story(id)) }.getOrElse { _story.value }
                 refresh()
                 refreshCreditBanner()
+                awaitVerification("story", id)  // Belegprüfung läuft automatisch im Hintergrund
             }
         }
     }
+
+    // ---------- Belegprüfung ----------
+    private val _verifying = MutableStateFlow<String?>(null)  // "story:<id>" bzw. "topic:<id>" während der Prüfung
+    val verifying: StateFlow<String?> = _verifying.asStateFlow()
+    private var verifyJob: kotlinx.coroutines.Job? = null
+
+    /** Prüfung anstoßen (für ältere Analysen) und auf das Ergebnis warten. */
+    fun verify(kind: String, ownerId: Long, analysisId: Long) {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.verify(kind, analysisId) }.onSuccess { awaitVerification(kind, ownerId) }
+        }
+    }
+
+    /** Lädt Story/Thema alle 5 s neu, bis eine (neue) Belegprüfung vorliegt (höchstens 3 Minuten). */
+    private fun awaitVerification(kind: String, ownerId: Long) {
+        val a = api ?: return
+        verifyJob?.cancel()
+        _verifying.value = "$kind:$ownerId"
+        verifyJob = viewModelScope.launch {
+            val before = currentCheck(kind)
+            repeat(36) {
+                delay(5000)
+                if (kind == "story") runCatching { a.story(ownerId) }.onSuccess { d -> if ((_story.value as? Load.Ok)?.value?.id == ownerId) _story.value = Load.Ok(d) }
+                else runCatching { a.topic(ownerId) }.onSuccess { d -> if ((_topic.value as? Load.Ok)?.value?.id == ownerId) _topic.value = Load.Ok(d) }
+                val now = currentCheck(kind)
+                if (now != null && now != before) { _verifying.value = null; return@launch }
+            }
+            _verifying.value = null
+        }
+    }
+
+    private fun currentCheck(kind: String): String? =
+        if (kind == "story") (_story.value as? Load.Ok)?.value?.analysis?.verification?.checkedAt
+        else (_topic.value as? Load.Ok)?.value?.verification?.checkedAt
 
     fun clearAnalyzeState() {
         _analyzing.value = null
@@ -519,6 +555,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 delay(5000)
             }
             refreshCreditBanner()
+            // Frisch fertige Analyse: die automatische Belegprüfung abwarten
+            (_topic.value as? Load.Ok)?.value?.let { t ->
+                val fresh = t.finishedAt?.let { runCatching { java.time.Duration.between(java.time.OffsetDateTime.parse(it).toInstant(), java.time.Instant.now()).toMinutes() < 5 }.getOrNull() } == true
+                if (t.status == "done" && t.verification == null && fresh) awaitVerification("topic", id)
+            }
         }
     }
 

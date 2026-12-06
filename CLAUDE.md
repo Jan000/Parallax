@@ -84,6 +84,7 @@ Bekannte Tipp-Koordinaten (1080×2340):
   - Container `backup` (`deploy/backup.sh`) sichert täglich nach `deploy/backups/` (root, 600). Uhrzeit und Frist liest er aus `llm_settings`. `/backups/.request` löst ein Sofort-Backup aus.
   - `retention.py` läuft täglich: kürzt Volltexte, löscht alte Briefings und erledigte Jobs.
   - `status.py` liefert die Daten für `/system/status`.
+- **Belegprüfung:** `app/verify/evidence.py` läuft als Job `run_verification` nach jeder Story-/Themen-Analyse (eigenes Tagesbudget `verify_daily_budget_eur`, Blöcke à 15 Aussagen). Neue Analysearten mit `article_ids` je Aussage dort einhängen (`statements`/`SECTIONS`).
 - **Studien (Chat-Werkzeuge `search_studies`/`get_study`):** `app/research/studies.py` über OpenAlex (optional `OPENALEX_API_KEY`), Volltexte: Archiv → Europe PMC → CORE (`CORE_API_KEY`; CORE-Dateiserver nie direkt abgreifen) → Open-Access-Fundstellen. Alles wird dauerhaft in `studies` archiviert (nie per Retention löschen). Volltexte nur aus Open-Access-Fundstellen, jede Weiterleitung wird auf öffentliche Adressen geprüft; Bot-Prüfseiten (Anubis, Cloudflare) erkennen und nicht umgehen.
 - **Abo-Login je Quelle:** Cookies in `/data/media/secrets/sources/<id>.txt` (`ingest/cookies.py`). Die Extraktion nutzt sie, wenn `subscription_enabled` gesetzt ist. Inhalte nie loggen.
 - **Vorlesen & Briefings:**

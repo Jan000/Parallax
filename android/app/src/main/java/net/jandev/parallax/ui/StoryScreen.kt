@@ -139,6 +139,8 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
                     newSources = basis?.newSources ?: 0,
                     extra = basis?.notUsed?.takeIf { it > 0 }?.let { "$it ältere Artikel der Story flossen nicht ein (Auswahl je Bubble bzw. später zusammengeführt)." },
                 )
+                val verifying by vm.verifying.collectAsStateWithLifecycle()
+                VerificationSummary(a.verification, busy = verifying == "story:${s.id}") { vm.verify("story", s.id, a.id) }
                 // Bei veralteter Analyse den Knopf direkt hier anbieten, sonst wie bisher unten
                 if (outdated) AnalyzePanel(s.id, vm, openLabel = "Mit den neuen Artikeln neu analysieren …")
                 a.summary?.let {
@@ -146,12 +148,13 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
                     Text(it, style = MaterialTheme.typography.bodyLarge)
                 }
                 val byId = s.articles.associateBy { it.id }
-                JsonSection("Gesicherte Fakten", a.facts, byId)
-                JsonSection("Unbestätigte Behauptungen", a.claims, byId)
-                JsonSection("Meinungen & Wertungen", a.opinions, byId)
+                val checks = a.verification?.items.orEmpty()
+                JsonSection("Gesicherte Fakten", a.facts, byId, checks["facts"])
+                JsonSection("Unbestätigte Behauptungen", a.claims, byId, checks["claims"])
+                JsonSection("Meinungen & Wertungen", a.opinions, byId, checks["opinions"])
                 if (a.framing.isNotEmpty()) {
                     SectionLabel("Framing je Bubble")
-                    a.framing.forEach { FramingItem(it, bubbles, byId) }
+                    a.framing.forEachIndexed { i, f -> FramingItem(f, bubbles, byId, a.verification?.wording?.getOrNull(i)) }
                 }
                 a.missingContext?.let {
                     SectionLabel("Fehlender Kontext")
@@ -263,23 +266,24 @@ private fun SourceLinks(el: JsonElement, articles: Map<Long, ArticleOut>) {
 }
 
 @Composable
-private fun JsonSection(title: String, items: List<JsonElement>, articles: Map<Long, ArticleOut>) {
+private fun JsonSection(title: String, items: List<JsonElement>, articles: Map<Long, ArticleOut>, checks: List<net.jandev.parallax.data.EvidenceCheck>? = null) {
     if (items.isEmpty()) return
     SectionLabel(title)
-    items.forEach { el ->
+    items.forEachIndexed { i, el ->
         Row(Modifier.padding(vertical = 4.dp)) {
             Text("–", Modifier.width(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Column {
                 Text(el.asText(), style = MaterialTheme.typography.bodyMedium)
                 el.field("by")?.let { Text("laut $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 SourceLinks(el, articles)
+                EvidenceBadge(checks?.getOrNull(i)) { id -> articles[id]?.let { it.sourceName to it.url } }
             }
         }
     }
 }
 
 @Composable
-private fun FramingItem(el: JsonElement, bubbles: List<Bubble>, articles: Map<Long, ArticleOut>) {
+private fun FramingItem(el: JsonElement, bubbles: List<Bubble>, articles: Map<Long, ArticleOut>, wordingFound: List<Boolean>? = null) {
     val slug = el.field("bubble")
     val b = bubbles.firstOrNull { it.slug == slug || it.name == slug }
     Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).padding(vertical = 6.dp)) {
@@ -290,7 +294,7 @@ private fun FramingItem(el: JsonElement, bubbles: List<Bubble>, articles: Map<Lo
             el.field("emphasis")?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             el.field("tone")?.let { Text("Ton: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             (el as? JsonObject)?.get("wording")?.let { w ->
-                val words = runCatching { (w as kotlinx.serialization.json.JsonArray).joinToString(", ") { "„${it.jsonPrimitive.content}“" } }.getOrNull()
+                val words = runCatching { wordingText((w as kotlinx.serialization.json.JsonArray).map { it.jsonPrimitive.content }, wordingFound) }.getOrNull()
                 words?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             SourceLinks(el, articles)

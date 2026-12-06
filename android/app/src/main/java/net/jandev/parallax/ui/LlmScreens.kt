@@ -183,6 +183,17 @@ private fun LlmForm(vm: AppViewModel, initial: LlmSettings, models: List<ModelIn
                 }
                 Switch(checked = cfg.autoReanalyze, onCheckedChange = { cfg = cfg.copy(autoReanalyze = it) })
             }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Belege automatisch prüfen", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Nach jeder Analyse sucht Haiku jede Aussage in den verlinkten Artikeln; der Server prüft, dass das Beleg-Zitat wörtlich dort steht. Ca. 1 Cent je Analyse, eigenes Tagesbudget 0,30 €.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = cfg.verifyEnabled != false, onCheckedChange = { cfg = cfg.copy(verifyEnabled = it) })
+            }
             val per = models.firstOrNull { it.id == cfg.primaryModel }?.estEurPerAnalysis
             val n = topN.toIntOrNull()
             Text(

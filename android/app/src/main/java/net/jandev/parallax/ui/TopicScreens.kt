@@ -259,7 +259,8 @@ fun TopicDetailScreen(vm: AppViewModel, onBack: () -> Unit, onReanalyze: (String
                 is Load.Err -> Text(s.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
                 is Load.Ok -> {
                     val progress by vm.progress.collectAsStateWithLifecycle()
-                    TopicBody(s.value, bubbles, progress, onFreshAction = { t ->
+                    val verifying by vm.verifying.collectAsStateWithLifecycle()
+                    TopicBody(s.value, bubbles, progress, verifying = verifying == "topic:${s.value.id}", onVerify = { vm.verify("topic", s.value.id, s.value.id) }, onFreshAction = { t ->
                         val newer = t.freshness?.newerAnalysisId
                         if (newer != null) vm.openTopic(newer) else onReanalyze(t.query, t.days)
                     }) { vm.translateThinking("topic", s.value.id) }
@@ -278,6 +279,8 @@ private fun TopicBody(
     t: TopicDetail,
     bubbles: List<Bubble>,
     progress: net.jandev.parallax.data.LlmProgress? = null,
+    verifying: Boolean = false,
+    onVerify: () -> Unit = {},
     onFreshAction: (TopicDetail) -> Unit = {},
     onTranslate: suspend () -> Result<String> = { Result.failure(IllegalStateException()) },
 ) {
@@ -332,28 +335,32 @@ private fun TopicBody(
                 onAction = { onFreshAction(t) },
             )
         }
+        if (t.status == "done") VerificationSummary(t.verification, busy = verifying, onVerify = onVerify)
+        val checks = t.verification?.items.orEmpty()
+        val srcOf: (Long) -> Pair<String, String>? = { id -> arts[id]?.let { it.sourceName to it.url } }
         r.str("overview")?.let { SectionLabel("Überblick"); Text(it, style = MaterialTheme.typography.bodyLarge) }
         r.str("current_state")?.let { SectionLabel("Aktueller Stand"); Text(it, style = MaterialTheme.typography.bodyLarge) }
 
         r.list("timeline").takeIf { it.isNotEmpty() }?.let { tl ->
             SectionLabel("Zeitleiste")
-            tl.forEach { e ->
+            tl.forEachIndexed { i, e ->
                 Row(Modifier.padding(vertical = 3.dp)) {
                     Text(e.str("date") ?: "", style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(92.dp))
                     Column(Modifier.weight(1f)) {
                         Text(e.str("event") ?: "", style = MaterialTheme.typography.bodyMedium)
                         Links(e, arts) { openUrl(ctx, it) }
+                        EvidenceBadge(checks["timeline"]?.getOrNull(i), srcOf)
                     }
                 }
             }
         }
-        Items("Gesicherte Fakten", r.list("facts"), arts) { openUrl(ctx, it) }
-        Items("Unbestätigte Behauptungen", r.list("claims"), arts) { openUrl(ctx, it) }
-        Items("Meinungen & Wertungen", r.list("opinions"), arts) { openUrl(ctx, it) }
+        Items("Gesicherte Fakten", r.list("facts"), arts, checks["facts"]) { openUrl(ctx, it) }
+        Items("Unbestätigte Behauptungen", r.list("claims"), arts, checks["claims"]) { openUrl(ctx, it) }
+        Items("Meinungen & Wertungen", r.list("opinions"), arts, checks["opinions"]) { openUrl(ctx, it) }
 
         r.list("bubble_views").takeIf { it.isNotEmpty() }?.let { views ->
             SectionLabel("Sicht der Bubbles")
-            views.forEach { v ->
+            views.forEachIndexed { vi, v ->
                 val b = bySlug[v.str("bubble")]
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(vertical = 6.dp)) {
                     Box(Modifier.width(3.dp).fillMaxHeight().background(b?.let { bubbleColor(it.color) } ?: MaterialTheme.colorScheme.outline))
@@ -365,7 +372,7 @@ private fun TopicBody(
                         v.str("omissions")?.let { Text("Lässt weg: $it", style = MaterialTheme.typography.bodySmall) }
                         v.str("tone")?.let { Text("Ton: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         v.list("wording").takeIf { it.isNotEmpty() }?.let { w ->
-                            Text(w.joinToString(", ") { "„${it.jsonPrimitive.content}“" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(wordingText(w.map { it.jsonPrimitive.content }, t.verification?.wording?.getOrNull(vi)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Links(v, arts) { openUrl(ctx, it) }
                     }
@@ -403,16 +410,17 @@ private fun TopicBody(
 }
 
 @Composable
-private fun Items(title: String, items: List<JsonElement>, arts: Map<Long, TopicArticle>, open: (String) -> Unit) {
+private fun Items(title: String, items: List<JsonElement>, arts: Map<Long, TopicArticle>, checks: List<net.jandev.parallax.data.EvidenceCheck>? = null, open: (String) -> Unit) {
     if (items.isEmpty()) return
     SectionLabel(title)
-    items.forEach { el ->
+    items.forEachIndexed { i, el ->
         Row(Modifier.padding(vertical = 4.dp)) {
             Text("–", Modifier.width(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Column {
                 Text(el.str("text") ?: "", style = MaterialTheme.typography.bodyMedium)
                 el.str("by")?.let { Text("laut $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Links(el, arts, open)
+                EvidenceBadge(checks?.getOrNull(i)) { id -> arts[id]?.let { it.sourceName to it.url } }
             }
         }
     }

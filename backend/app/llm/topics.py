@@ -384,6 +384,10 @@ async def run(topic_id: int) -> None:
             ta.status = "blocked" if res.status == "blocked" else "error"
             ta.error = res.detail
         await s.commit()
+        if ta.status == "done" and cfg.verify_enabled:
+            from app.llm.analysis import queue_verification
+
+            await queue_verification("topic", ta.id)
 
 
 # ---------- Vorschläge ----------

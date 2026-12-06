@@ -190,6 +190,7 @@ class StoryAnalysis(Base):
     favorite_id: Mapped[int | None] = mapped_column(Integer)  # bei trigger=topic: auslösendes Thema
     thinking: Mapped[str | None] = mapped_column(Text)  # Zusammenfassung des Denkprozesses (von der API)
     thinking_de: Mapped[str | None] = mapped_column(Text)  # auf Wunsch übersetzt (die API liefert sie meist englisch)
+    verification: Mapped[dict | None] = mapped_column(JSONB)  # Belegprüfung (app/verify/evidence.py)
     created_at: Mapped[datetime] = _now()
 
 
@@ -269,6 +270,10 @@ class LlmSettings(Base):
     effort: Mapped[str] = mapped_column(String(8), default="medium", server_default="medium")  # low | medium | high
     min_sources: Mapped[int] = mapped_column(SmallInteger, default=4, server_default="4")  # Mindestquellen für Analyse
     story_max_articles: Mapped[int] = mapped_column(SmallInteger, default=24, server_default="24")  # Höchstzahl Artikel je Story-Analyse
+    # Belegprüfung der Analysen (eigenes Tagesbudget)
+    verify_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    verify_model: Mapped[str] = mapped_column(String(128), default="claude-haiku-5-5", server_default="claude-haiku-5-5")
+    verify_daily_budget_eur: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=Decimal("0.30"), server_default="0.30")
     # Automatische Story-Analysen (Zeitplan in Europe/Berlin, siehe app/llm/schedule.py)
     auto_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     auto_from_hour: Mapped[int] = mapped_column(SmallInteger, default=6, server_default="6")
@@ -372,6 +377,7 @@ class TopicAnalysis(Base):
     est_cost_eur: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
     cost_eur: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
     result: Mapped[dict | None] = mapped_column(JSONB)
+    verification: Mapped[dict | None] = mapped_column(JSONB)  # Belegprüfung (app/verify/evidence.py)
     error: Mapped[str | None] = mapped_column(Text)
     usage_id: Mapped[int | None] = mapped_column(BigInteger)
     favorite_id: Mapped[int | None] = mapped_column(Integer)  # gesetzt bei automatischem Lagebericht

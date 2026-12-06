@@ -153,6 +153,17 @@ async def run_dossier_update(dossier_id: int, trigger: str = "auto", model: str 
         log.exception("dossier %s update failed", dossier_id)
 
 
+@app.task(queue="llm", pass_context=False)
+async def run_verification(kind: str, analysis_id: int) -> None:
+    """Belegprüfung einer Story- oder Themen-Analyse (app/verify/evidence.py)."""
+    from app.verify.evidence import verify_analysis
+
+    try:
+        await verify_analysis(kind, analysis_id)
+    except Exception:
+        log.exception("verification %s %s failed", kind, analysis_id)
+
+
 @app.task(queue="llm", queueing_lock="grouping", pass_context=False)
 async def run_grouping_job(force: bool = True) -> None:
     from app.cluster.grouping import run_grouping

@@ -92,6 +92,7 @@ data class Analysis(
     val missingContext: String? = null,
     val thinking: String? = null,
     val thinkingDe: String? = null,
+    val verification: Verification? = null,
 )
 
 @Serializable
@@ -153,6 +154,7 @@ data class LlmSettings(
     val topNPerDay: Int,
     val minSources: Int,
     val storyMaxArticles: Int = 0,
+    val verifyEnabled: Boolean? = null,  // ohne Default-Wert, damit true und false immer gesendet werden
     val autoEnabled: Boolean = true,
     val autoFromHour: Int = 6,
     val autoToHour: Int = 23,
@@ -331,6 +333,7 @@ data class TopicDetail(
     val finishedAt: String? = null,
     val error: String? = null,
     val result: kotlinx.serialization.json.JsonObject? = null,
+    val verification: Verification? = null,
     val articles: List<TopicArticle> = emptyList(),
     val freshness: TopicFreshness? = null,
     val thinking: String? = null,

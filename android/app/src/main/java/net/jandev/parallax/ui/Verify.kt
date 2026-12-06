@@ -1,0 +1,115 @@
+package net.jandev.parallax.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.unit.dp
+import net.jandev.parallax.data.EvidenceCheck
+import net.jandev.parallax.data.Verification
+
+private val OK = Color(0xFF5DAE6B)
+private val PART = Color(0xFFE0A23A)
+private val BAD = Color(0xFFE5675C)
+
+private fun label(v: String): Pair<String, Color>? = when (v) {
+    "belegt" -> "✓ belegt" to OK
+    "teilweise" -> "≈ teilweise belegt" to PART
+    "nicht_belegt" -> "✗ nicht in der Quelle" to BAD
+    "widerspricht" -> "✗ Quelle sagt anderes" to BAD
+    "zitat_fehlt" -> "? Beleg nicht auffindbar" to PART
+    else -> null
+}
+
+/** Prüfsiegel unter einer Aussage; Tippen zeigt Beleg-Zitat bzw. Abweichung. */
+@Composable
+fun EvidenceBadge(check: EvidenceCheck?, source: (Long) -> Pair<String, String>?) {
+    val c = check ?: return
+    val (text, color) = label(c.verdict) ?: return
+    var open by remember { mutableStateOf(false) }
+    Text(text, style = MaterialTheme.typography.labelSmall, color = color, modifier = Modifier.padding(top = 2.dp).clickable { open = true })
+    if (open) {
+        val ctx = LocalContext.current
+        val src = c.articleId?.let(source)
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(text.drop(2).replaceFirstChar { it.uppercase() }) },
+            text = {
+                Column {
+                    c.quote?.let {
+                        Text("„$it“", style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic)
+                        src?.let { (name, _) -> Text("– $name", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp)) }
+                        c.quoteSimilarity?.let { Text("Zitat leicht abweichend (Übereinstimmung ${(it * 100).toInt()} %)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                    c.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
+                    c.claimedQuote?.let { Text("Vom Prüfmodell genannt, aber nicht im Text gefunden: „$it“", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)) }
+                    Text(
+                        "Automatische Prüfung: Ein KI-Modell sucht die Aussage in den verlinkten Artikeln, der Server kontrolliert, dass das Zitat wörtlich dort steht. Geprüft wird die Wiedergabe der Quellen, nicht ob die Quellen recht haben.",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("Schließen") } },
+            dismissButton = src?.let { (_, url) -> { TextButton(onClick = { openUrl(ctx, url) }) { Text("Quelle öffnen") } } },
+        )
+    }
+}
+
+/** Zusammenfassung der Belegprüfung unter dem Analyse-Stand; ohne Prüfung ein Knopf zum Nachholen. */
+@Composable
+fun VerificationSummary(v: Verification?, busy: Boolean, onVerify: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.padding(top = 8.dp)) {
+        if (v == null || v.status == "budget" || (v.status != "ok" && v.status != "partial" && v.summary.values.sum() == 0)) {
+            Text(
+                when {
+                    busy -> "Belegprüfung läuft … (ca. 30 Sekunden)"
+                    v?.status == "budget" -> "Belegprüfung übersprungen: Tagesbudget der Prüfung erreicht."
+                    v != null -> "Belegprüfung fehlgeschlagen."
+                    else -> "Noch keine Belegprüfung."
+                },
+                style = MaterialTheme.typography.bodySmall, color = muted,
+            )
+            if (!busy) OutlinedButton(onClick = onVerify, modifier = Modifier.padding(top = 4.dp)) { Text("Belege prüfen (ca. 1 Cent)") }
+            return@Column
+        }
+        val s = v.summary
+        val total = listOf("belegt", "teilweise", "nicht_belegt", "widerspricht", "zitat_fehlt").sumOf { s[it] ?: 0 }
+        val parts = buildList {
+            add("${s["belegt"] ?: 0} von $total Aussagen belegt")
+            s["teilweise"]?.takeIf { it > 0 }?.let { add("$it teilweise") }
+            ((s["nicht_belegt"] ?: 0) + (s["widerspricht"] ?: 0)).takeIf { it > 0 }?.let { add("$it nicht belegt") }
+            s["zitat_fehlt"]?.takeIf { it > 0 }?.let { add("$it ohne auffindbaren Beleg") }
+        }
+        val color = when {
+            (s["nicht_belegt"] ?: 0) + (s["widerspricht"] ?: 0) > 0 -> BAD
+            (s["teilweise"] ?: 0) + (s["zitat_fehlt"] ?: 0) > 0 -> PART
+            else -> OK
+        }
+        Text("Belegprüfung: " + parts.joinToString(" · "), style = MaterialTheme.typography.labelLarge, color = color)
+        val wt = s["wording_total"] ?: 0
+        if (wt > 0) Text("Zitierte Formulierungen: ${s["wording_found"] ?: 0} von $wt wörtlich in den Artikeln gefunden", style = MaterialTheme.typography.bodySmall, color = muted)
+        Text(
+            "Automatisch geprüft${v.checkedAt?.let { " am " + absoluteTime(it) } ?: ""}. Tippe auf ein Prüfsiegel für das Beleg-Zitat." +
+                if (v.status == "partial") " Ein Teil konnte nicht geprüft werden." else "",
+            style = MaterialTheme.typography.labelSmall, color = muted,
+        )
+    }
+}
+
+/** Markierung für zitierte Formulierungen, die nicht wörtlich im Artikel stehen. */
+fun wordingText(words: List<String>, found: List<Boolean>?): String =
+    words.mapIndexed { i, w -> "„$w“" + if (found != null && found.getOrNull(i) == false) " (so nicht im Text)" else "" }.joinToString(", ")

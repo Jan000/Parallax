@@ -219,8 +219,7 @@ async def analyze_story(
             out: StoryAnalysisOut = res.parsed
             slugs = {b.slug for b in bubbles}
             version = (await s.scalar(select(func.max(StoryAnalysis.version)).where(StoryAnalysis.story_id == story_id)) or 0) + 1
-            s.add(
-                StoryAnalysis(
+            sa_row = StoryAnalysis(
                     story_id=story_id,
                     version=version,
                     model=res.model,
@@ -237,10 +236,22 @@ async def analyze_story(
                     favorite_id=favorite_id,
                     thinking=res.thinking,
                 )
-            )
+            s.add(sa_row)
             story.analysis_needed = False
         await s.commit()
+        if res.status == "ok" and res.parsed and cfg.verify_enabled:
+            await queue_verification("story", sa_row.id)
         return res
+
+
+async def queue_verification(kind: str, analysis_id: int) -> None:
+    """Belegprüfung im Hintergrund einreihen (Fehler beim Einreihen dürfen die Analyse nicht stören)."""
+    try:
+        from app.jobs.tasks import run_verification
+
+        await run_verification.defer_async(kind=kind, analysis_id=analysis_id)
+    except Exception:
+        log.exception("Belegprüfung %s %s nicht eingereiht", kind, analysis_id)
 
 
 async def _needs_analysis(s: AsyncSession, cands, limit: int, reanalyze: bool) -> list[int]:

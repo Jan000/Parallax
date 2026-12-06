@@ -70,6 +70,12 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 - **Einstieg:** über das Sprechblasen-Symbol auf der Startseite oder mit „Fragen“ in Story, Themen-Analyse, Dossier und Dachthema (das Gespräch kennt dann den Bezug).
 - **Kosten:** eigenes Tagesbudget (Standard 0,50 €). Prompt-Caching ist aktiv. Mit Sonnet kostet eine Frage etwa 3–8 Cent, mit Haiku unter 1 Cent.
 
+### Belegprüfung
+- Nach jeder Story- und Themen-Analyse prüft ein günstiges Modell (Standard Haiku, eigenes Tagesbudget 0,30 €) jede Aussage gegen die verlinkten Artikel: belegt, teilweise, nicht belegt oder widersprochen, jeweils mit wörtlichem Beleg-Zitat.
+- Der Server kontrolliert, dass das Zitat tatsächlich im Artikel steht (leichte Abweichungen wie Beugungen ab 90 % Übereinstimmung). Erfundene Belege werden als „Beleg nicht auffindbar“ markiert.
+- Zitierte Formulierungen im Framing werden ohne KI wörtlich im Artikeltext gesucht.
+- In der App: Zusammenfassung unter dem Analyse-Stand, Prüfsiegel an jeder Aussage (Tippen zeigt Zitat und Quelle), Knopf zum Nachprüfen älterer Analysen. Kosten etwa 0,2–2 Cent je Analyse. Code: `app/verify/evidence.py`, API `POST /verify/{story|topic}/{id}`.
+
 ### Vorlesen & Audio-Briefings
 - **Vorlesen** über die Sprachausgabe des Handys (kostenlos): Story, Themen-Analyse, Dossier, Artikel/Transkript und Antworten des Assistenten. Den sprechgerechten Text bereitet der Server auf (`app/speech/text.py`): ohne Links und Klammern, Abkürzungen und Einheiten ausgeschrieben, Quellen als „laut …“.
 - **Player:** Mini-Player am unteren Rand, Vollansicht mit Transkript (der aktuelle Satz ist hervorgehoben, Tippen springt dorthin), Abschnitte, Tempo und Stimme. Läuft im Hintergrund weiter, mit Steuerung auf dem Sperrbildschirm und über die Kopfhörertasten. Die Stelle wird je Text gemerkt.
@@ -479,7 +485,7 @@ LLM-Aufrufe werden in den Tests nicht ausgeführt.
 Zielgruppen: Studierende, Privatnutzer, Creator, die über Politik aufklären. Reihenfolge: Stufe 1 → 2 → 3.
 
 **Stufe 1: Recherche-Qualität**
-- [ ] A4 **Belegprüfung:** Jede Aussage einer Analyse wird im verlinkten Quelltext gesucht; nicht belegte Aussagen werden markiert.
+- [x] A4 **Belegprüfung:** Jede Aussage einer Analyse wird im verlinkten Quelltext gesucht; nicht belegte Aussagen werden markiert.
 - [ ] A1 **„Behauptung prüfen“:** Aussage eingeben → Artikel, Studien, amtliche Zahlen und Faktenchecks durchsuchen → Einstufung (belegt / teilweise / umstritten / widerlegt / unklar) mit Belegen und Evidenzstärke.
 - [ ] A2 **Primärquellen:** Destatis/GENESIS, Eurostat, Bundesagentur für Arbeit, Bundestag (DIP: Drucksachen, Plenarprotokolle, Abstimmungen), abgeordnetenwatch, Gesetzestexte, Wahlergebnisse, Parteiprogramme.
 - [ ] A3 **Faktencheck-Datenbank:** Google Fact Check Tools (Correctiv, dpa, AFP …).

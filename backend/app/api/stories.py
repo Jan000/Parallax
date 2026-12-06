@@ -82,6 +82,7 @@ class AnalysisOut(BaseModel):
     missing_context: str | None
     thinking: str | None = None
     thinking_de: str | None = None
+    verification: dict | None = None
 
 
 class StoryDetail(StoryCard):

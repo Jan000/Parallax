@@ -1,0 +1,31 @@
+from app.verify.evidence import build_prompt, norm, quote_in, statements, summarize, wording_found
+
+
+def test_quote_matching_normalizes():
+    text = "Der Kanzler sagte: „Wir werden die Steuern nicht erhöhen.“ Später ergänzte er – sinngemäß – weitere Punkte."
+    assert quote_in("Wir werden die Steuern nicht erhöhen", text)
+    assert quote_in("„wir werden die steuern nicht erhöhen.“", text)
+    assert quote_in("Der Kanzler sagte … nicht erhöhen", text)  # Auslassung
+    assert not quote_in("Wir werden die Steuern senken", text)
+    assert not quote_in("Der", text)  # zu kurz
+    assert norm("A  -  B") == "a - b"
+
+
+def test_wording_and_statements():
+    assert wording_found(["„Asylchaos“", "Brandmauer"], ["Das Asylchaos geht weiter."]) == [True, False]
+    result = {"facts": [{"text": "X", "article_ids": [1]}, {"text": "Y", "article_ids": []}], "timeline": [{"date": "1.1.", "event": "E", "article_ids": [2]}]}
+    st = statements(result)
+    assert [(s, i) for s, i, _ in st] == [("facts", 0), ("timeline", 0)]
+    user, qmap = build_prompt(st, {1: ("Q-Name", "Text eins"), 2: ("Andere", "Text zwei")})
+    assert "[Q1] Q-Name" in user and "S1 [Fakt; Quellen: Q1] X" in user and "S2 [Zeitachse; Quellen: Q2] 1.1.: E" in user
+    assert qmap == {"Q1": 1, "Q2": 2}
+    s = summarize({"facts": [{"verdict": "belegt"}, {"verdict": "zitat_fehlt"}]}, [[True, False]])
+    assert s["belegt"] == 1 and s["zitat_fehlt"] == 1 and s["wording_found"] == 1 and s["wording_total"] == 2
+
+
+def test_quote_fuzzy_inflection():
+    from app.verify.evidence import quote_fuzzy
+
+    text = "Die vom Landesverfassungsschutz als gesichert rechtsextremistisch eingestufte AfD in Sachsen-Anhalt verfügt über 39 Sitze."
+    assert quote_fuzzy("vom Landesverfassungsschutz als gesichert rechtsextremistisch eingestuften AfD in Sachsen-Anhalt", text) >= 0.9
+    assert quote_fuzzy("vom Bundesamt als harmlos und demokratisch eingestufte Partei in Bayern", text) < 0.9

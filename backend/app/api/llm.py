@@ -29,6 +29,9 @@ class LlmSettingsOut(BaseModel):
     top_n_per_day: int
     min_sources: int
     story_max_articles: int = 24
+    verify_enabled: bool = True
+    verify_model: str = "claude-haiku-5-5"
+    verify_daily_budget_eur: float = 0.3
     auto_enabled: bool
     auto_from_hour: int
     auto_to_hour: int
@@ -57,6 +60,9 @@ class LlmSettingsUpdate(BaseModel):
     top_n_per_day: int | None = Field(None, ge=0, le=500)
     min_sources: int | None = Field(None, ge=2, le=50)
     story_max_articles: int | None = Field(None, ge=4, le=2000)
+    verify_enabled: bool | None = None
+    verify_model: str | None = None
+    verify_daily_budget_eur: Decimal | None = Field(None, ge=0, le=5)
     auto_enabled: bool | None = None
     auto_from_hour: int | None = Field(None, ge=0, le=23)
     auto_to_hour: int | None = Field(None, ge=1, le=24)
@@ -107,7 +113,7 @@ async def update_llm_settings(body: LlmSettingsUpdate, s: AsyncSession = Depends
     if frm >= to:
         raise HTTPException(422, "Startzeit muss vor der Endzeit liegen")
     for k, v in data.items():
-        if k in ("primary_model", "fallback_model") and v and not v.startswith("claude-"):
+        if k in ("primary_model", "fallback_model", "verify_model") and v and not v.startswith("claude-"):
             raise HTTPException(400, f"Unbekanntes Modell: {v}")
         setattr(cfg, k, v)
         if k == "credit_usd":
@@ -274,3 +280,16 @@ async def analyze(
 
     res = await analyze_story(story_id, model=model, dry_run=dry_run, override_budget=override_budget, max_articles=max_articles)
     return {"status": res.status, "model": res.model, "cost_eur": res.cost_eur, "detail": res.detail}
+
+
+@router.post("/verify/{kind}/{analysis_id}", status_code=202)
+async def verify(kind: Literal["story", "topic"], analysis_id: int, s: AsyncSession = Depends(get_session)):
+    """Belegprüfung einer (älteren) Analyse anstoßen; läuft im Hintergrund (Haiku, ca. 1 Cent)."""
+    from app.db.models import StoryAnalysis, TopicAnalysis
+    from app.llm.analysis import queue_verification
+
+    model = StoryAnalysis if kind == "story" else TopicAnalysis
+    if await s.get(model, analysis_id) is None:
+        raise HTTPException(404)
+    await queue_verification(kind, analysis_id)
+    return {"queued": True}
