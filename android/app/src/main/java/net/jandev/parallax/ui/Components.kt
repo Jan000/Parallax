@@ -103,3 +103,9 @@ fun relativeTime(iso: String?): String {
         else -> t.atZoneSameInstant(java.time.ZoneId.systemDefault()).format(timeFmt)
     }
 }
+
+fun blindspotLabel(side: String?): String = when (side) {
+    "left" -> "Blindspot · fehlt links"
+    "right" -> "Blindspot · fehlt rechts"
+    else -> "Blindspot"
+}

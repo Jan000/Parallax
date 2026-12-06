@@ -43,10 +43,22 @@ def test_coverage_and_blindspot():
     active = {1: 5, 2: 5, 3: 4, 4: 3}
     cov = bubble_coverage({1: {10, 11}, 2: {20}}, active)
     assert cov[1] == 1.0 and cov[2] == 0.5 and cov[3] == 0.0
-    assert blindspot(cov, {1, 2, 3, 4}, source_count=3) == 0.0  # zu wenige Quellen
-    assert blindspot(cov, {1, 2, 3, 4}, source_count=5) > 0
-    full = {1: 1.0, 2: 1.0, 3: 0.5, 4: 0.5}
-    assert blindspot(full, {1, 2, 3, 4}, source_count=10) == 0.0
+    sides = {1: "left", 2: "none", 3: "right", 4: "right"}
+    assert blindspot(cov, sides, source_count=3) == (0.0, None)  # zu wenige Quellen
+    score, missing = blindspot(cov, sides, source_count=6)
+    assert score > 0 and missing == "right"
+    # beide Seiten berichten -> kein Blindspot, auch wenn neutrale Bubbles fehlen
+    assert blindspot({1: 1.0, 2: 0.0, 3: 0.6, 4: 0.0}, sides, source_count=10) == (0.0, None)
+    # nur neutrale Bubble berichtet -> kein Blindspot
+    assert blindspot({1: 0.0, 2: 1.0, 3: 0.0, 4: 0.0}, sides, source_count=10) == (0.0, None)
+
+
+def test_entity_casing():
+    from app.nlp.enrich import normalize_entity
+
+    assert normalize_entity("„AfD“") == "AfD"
+    assert normalize_entity("dpa") is None
+    assert jaccard(["AfD", "CDU"], ["afd"]) == 0.5
 
 
 def test_relevance_decays():

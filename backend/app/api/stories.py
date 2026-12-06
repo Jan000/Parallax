@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Article, Bubble, Source, Story, StoryAnalysis, StoryBubbleCoverage
 from app.db.session import get_session
-from app.scoring.scorer import BLINDSPOT_EXEMPT
 
 router = APIRouter(tags=["stories"])
 
@@ -33,6 +32,7 @@ class StoryCard(BaseModel):
     is_top: bool
     coverage: list[Coverage]
     blind_bubble_ids: list[int]
+    blindspot_side: str | None = None
     has_analysis: bool
     top_entities: list[str]
 
@@ -80,7 +80,7 @@ async def _cards(s: AsyncSession, stories: list[Story]) -> list[StoryCard]:
     covs: dict[int, list[Coverage]] = {}
     for c in cov_rows:
         covs.setdefault(c.story_id, []).append(Coverage(bubble_id=c.bubble_id, coverage=c.coverage_score, source_count=c.source_count, article_count=c.article_count))
-    eligible = (await s.scalars(select(Bubble.id).where(Bubble.slug.not_in(BLINDSPOT_EXEMPT)))).all()
+    side_of = dict((await s.execute(select(Bubble.id, Bubble.side))).all())
     latest = (
         select(StoryAnalysis.story_id, StoryAnalysis.neutral_headline)
         .where(StoryAnalysis.story_id.in_(ids))
@@ -92,7 +92,7 @@ async def _cards(s: AsyncSession, stories: list[Story]) -> list[StoryCard]:
     for st in stories:
         cv = covs.get(st.id, [])
         covered = {c.bubble_id for c in cv}
-        blind = [b for b in eligible if b not in covered] if st.blindspot_score > 0 else []
+        blind = [b for b, sd in side_of.items() if sd == st.blindspot_side and b not in covered] if st.blindspot_score > 0 else []
         out.append(
             StoryCard(
                 id=st.id,
@@ -108,6 +108,7 @@ async def _cards(s: AsyncSession, stories: list[Story]) -> list[StoryCard]:
                 is_top=st.is_top,
                 coverage=sorted(cv, key=lambda c: c.bubble_id),
                 blind_bubble_ids=blind,
+                blindspot_side=st.blindspot_side if st.blindspot_score > 0 else None,
                 has_analysis=st.id in headlines,
                 top_entities=st.top_entities[:6],
             )

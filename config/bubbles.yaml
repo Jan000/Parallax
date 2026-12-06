@@ -1,34 +1,43 @@
 # Bubble-Taxonomie. Frei editierbar; Zuordnung der Quellen in sources.yaml.
+# side (left|right|none) steuert die Blindspot-Erkennung: Blindspot = eine Seite berichtet, die andere nicht.
 # Die Einordnung ist eine pragmatische Arbeitshypothese, keine Wertung.
 - slug: oeffentlich_rechtlich
+  side: none
   name: Öffentlich-rechtlich
   color: "#4E79A7"
   description: Öffentlich-rechtliche Sender in DACH und Auslandsrundfunk
 - slug: leitmedien_links
+  side: left
   name: Leitmedien Mitte-links
   color: "#E15759"
   description: Etablierte Medien mit liberal-progressiver Grundtendenz
 - slug: leitmedien_rechts
+  side: right
   name: Leitmedien Mitte-rechts
   color: "#3D5A80"
   description: Etablierte Medien mit bürgerlich-konservativer bzw. wirtschaftsliberaler Grundtendenz
 - slug: boulevard
+  side: none
   name: Privat & Boulevard
   color: "#F28E2B"
   description: Reichweitenstarke Privat- und Boulevardmedien
 - slug: alternativ_links
+  side: left
   name: Alternativ links
   color: "#B07AA1"
   description: Linke und system-/medienkritische Alternativmedien
 - slug: alternativ_rechts
+  side: right
   name: Alternativ rechts
   color: "#8C6D31"
   description: Konservative bis rechte Alternativmedien
 - slug: international
+  side: none
   name: International
   color: "#59A14F"
   description: Internationale Medien (EN/FR/arabischer Raum)
 - slug: primaerquelle
+  side: none
   name: Primärquellen
   color: "#76B7B2"
   description: Behörden, Parlamente, Gerichte, internationale Organisationen, Statistik

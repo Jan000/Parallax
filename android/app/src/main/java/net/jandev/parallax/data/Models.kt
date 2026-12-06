@@ -1,5 +1,6 @@
 package net.jandev.parallax.data
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -23,6 +24,7 @@ data class StoryCard(
     val isTop: Boolean,
     val coverage: List<Coverage>,
     val blindBubbleIds: List<Int>,
+    val blindspotSide: String? = null,
     val hasAnalysis: Boolean,
     val topEntities: List<String> = emptyList(),
 )
@@ -71,6 +73,7 @@ data class StoryDetail(
     val isTop: Boolean,
     val coverage: List<Coverage>,
     val blindBubbleIds: List<Int>,
+    val blindspotSide: String? = null,
     val hasAnalysis: Boolean,
     val topEntities: List<String> = emptyList(),
     val articles: List<ArticleOut>,
@@ -92,5 +95,5 @@ data class Source(
     val active: Boolean,
     val healthStatus: String? = null,
     val lastError: String? = null,
-    val articleCount24h: Int = 0,
+    @SerialName("article_count_24h") val articleCount24h: Int = 0,
 )

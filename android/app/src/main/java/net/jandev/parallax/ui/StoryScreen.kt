@@ -80,7 +80,7 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>) {
         item {
             Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (s.isTop) Tag("Top", MaterialTheme.colorScheme.primary)
-                if (s.blindspotScore > 0) Tag("Blindspot", MaterialTheme.colorScheme.error)
+                if (s.blindspotScore > 0) Tag(blindspotLabel(s.blindspotSide), MaterialTheme.colorScheme.error)
                 Text(
                     "${s.sourceCount} Quellen · ${s.articleCount} Artikel · ${relativeTime(s.lastUpdated)}",
                     style = MaterialTheme.typography.labelMedium,

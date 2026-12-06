@@ -33,6 +33,7 @@ async def seed(sync: bool = False) -> None:
             elif not sync:
                 continue
             obj.name, obj.color, obj.description, obj.sort = b["name"], b["color"], b.get("description"), i
+            obj.side = b.get("side", "none")
         await s.flush()
 
         existing = {x.slug: x for x in (await s.scalars(select(Source))).all()}

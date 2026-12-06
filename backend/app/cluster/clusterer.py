@@ -30,7 +30,7 @@ class Candidate:
 
 
 def jaccard(a: list[str], b: list[str]) -> float:
-    sa, sb = set(a), set(b)
+    sa, sb = {x.lower() for x in a}, {x.lower() for x in b}
     return len(sa & sb) / len(sa | sb) if sa and sb else 0.0
 
 
@@ -83,11 +83,16 @@ async def refresh_story(s, story_id: int) -> None:
     centroid = embs.mean(axis=0)
     centroid /= np.linalg.norm(centroid) or 1.0
     rep = int(np.argmax(embs @ centroid))  # repräsentativster Artikel
-    ent_counts = Counter(e for a in arts for e in (a.entities or [])[:10])
+    ent_counts: Counter[str] = Counter()
+    surface: dict[str, str] = {}
+    for a in arts:
+        for e in (a.entities or [])[:10]:
+            ent_counts[e.lower()] += 1
+            surface.setdefault(e.lower(), e)
     times = [a.published_at or a.fetched_at for a in arts]
     st.centroid = centroid.tolist()
     st.title = arts[rep].title
-    st.top_entities = [e for e, n in ent_counts.most_common(10) if n >= 2 or len(arts) <= 2][:10]
+    st.top_entities = [surface[e] for e, n in ent_counts.most_common(10) if n >= 2 or len(arts) <= 2][:10]
     st.article_count = len(arts)
     st.source_count = len({a.source_id for a in arts})
     st.first_seen = min(times)

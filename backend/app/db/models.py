@@ -42,6 +42,7 @@ class Bubble(Base):
     color: Mapped[str] = mapped_column(String(9), default="#888888")
     description: Mapped[str | None] = mapped_column(Text)
     sort: Mapped[int] = mapped_column(Integer, default=0)
+    side: Mapped[str] = mapped_column(String(8), default="none", server_default="none")  # left | right | none
 
 
 class Source(Base):
@@ -83,6 +84,7 @@ class Story(Base):
     bubble_count: Mapped[int] = mapped_column(Integer, default=0)
     relevance_score: Mapped[float] = mapped_column(Float, default=0.0)
     blindspot_score: Mapped[float] = mapped_column(Float, default=0.0)
+    blindspot_side: Mapped[str | None] = mapped_column(String(8))  # Seite, die NICHT berichtet
     is_top: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(16), default="active")  # active | merged | archived
     merged_into: Mapped[int | None] = mapped_column(ForeignKey("stories.id"))

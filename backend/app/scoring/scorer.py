@@ -4,9 +4,9 @@ Definitionen:
 - coverage(b)  = min(1, berichtende_Quellen(b) / (FULL_SHARE · aktive_Quellen(b)))
 - breadth      = Anteil der "Medien-Bubbles" mit coverage > 0
 - relevance    = log2(1 + Quellen) · (0.4 + 0.6 · breadth) · 0.5^(Alter_h / HALF_LIFE_H)
-- blindspot    = (Ø coverage der berichtenden Bubbles) · (Anteil Bubbles ohne Abdeckung),
-                 nur wenn ≥ MIN_SOURCES_BLINDSPOT Quellen aus ≥ 2 Bubbles berichten
-Primärquellen zählen zur Abdeckung, aber nicht als "blinde" Bubble.
+- blindspot    = eine politische Seite (Bubbles mit side=left bzw. right) berichtet deutlich,
+                 die andere gar nicht. Score = Abdeckung der berichtenden Seite · Gewicht nach Quellenzahl.
+                 Neutrale Bubbles (ÖR, Boulevard, International, Primärquellen) lösen keinen Blindspot aus.
 """
 
 import math
@@ -21,7 +21,8 @@ from app.db.session import SessionLocal
 FULL_SHARE = 0.4
 HALF_LIFE_H = 18.0
 MIN_SOURCES_BLINDSPOT = 4
-BLINDSPOT_EXEMPT = {"primaerquelle"}
+BLINDSPOT_EXEMPT = {"primaerquelle"}  # zählen nicht in die Breite (breadth)
+MIN_SIDE_COVERAGE = 0.5
 TOP_N = 40
 TOP_MIN_SOURCES = 3
 
@@ -34,13 +35,15 @@ def relevance(source_count: int, breadth: float, age_h: float) -> float:
     return math.log2(1 + source_count) * (0.4 + 0.6 * breadth) * 0.5 ** (max(0.0, age_h) / HALF_LIFE_H)
 
 
-def blindspot(cov: dict[int, float], eligible: set[int], source_count: int) -> float:
-    elig = {b: c for b, c in cov.items() if b in eligible}
-    covering = [c for c in elig.values() if c > 0]
-    if source_count < MIN_SOURCES_BLINDSPOT or len(covering) < 2 or not elig:
-        return 0.0
-    blind_share = sum(1 for c in elig.values() if c == 0) / len(elig)
-    return round((sum(covering) / len(covering)) * blind_share, 4)
+def blindspot(cov: dict[int, float], sides: dict[int, str], source_count: int) -> tuple[float, str | None]:
+    """Gibt (Score, fehlende Seite) zurück. Seitenabdeckung = stärkste Bubble der Seite."""
+    if source_count < MIN_SOURCES_BLINDSPOT:
+        return 0.0, None
+    side_cov = {side: max((cov.get(b, 0.0) for b, sd in sides.items() if sd == side), default=0.0) for side in ("left", "right")}
+    for present, missing in (("left", "right"), ("right", "left")):
+        if side_cov[missing] == 0 and side_cov[present] >= MIN_SIDE_COVERAGE:
+            return round(side_cov[present] * min(1.0, math.log2(1 + source_count) / 4), 4), missing
+    return 0.0, None
 
 
 async def score_stories(story_ids: set[int] | None = None) -> int:
@@ -48,6 +51,7 @@ async def score_stories(story_ids: set[int] | None = None) -> int:
     async with SessionLocal() as s:
         bubbles = (await s.scalars(select(Bubble))).all()
         eligible = {b.id for b in bubbles if b.slug not in BLINDSPOT_EXEMPT}
+        sides = {b.id: b.side for b in bubbles}
         active = dict((await s.execute(select(Source.bubble_id, func.count()).where(Source.active).group_by(Source.bubble_id))).all())
 
         q = select(Story.id).where(Story.status == "active")
@@ -77,7 +81,7 @@ async def score_stories(story_ids: set[int] | None = None) -> int:
             st.source_count = src_count
             st.bubble_count = len(reporting)
             st.relevance_score = round(relevance(src_count, breadth, age_h), 4)
-            st.blindspot_score = blindspot(cov, eligible, src_count)
+            st.blindspot_score, st.blindspot_side = blindspot(cov, sides, src_count)
 
             await s.execute(delete(StoryBubbleCoverage).where(StoryBubbleCoverage.story_id == sid))
             s.add_all(

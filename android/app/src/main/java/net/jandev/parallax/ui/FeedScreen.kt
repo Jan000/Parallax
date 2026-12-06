@@ -151,7 +151,7 @@ private fun StoryRow(s: StoryCard, bubbles: List<Bubble>, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (s.isTop) Tag("Top", MaterialTheme.colorScheme.primary)
-            if (s.blindspotScore > 0) Tag("Blindspot", MaterialTheme.colorScheme.error)
+            if (s.blindspotScore > 0) Tag(blindspotLabel(s.blindspotSide), MaterialTheme.colorScheme.error)
             Text(
                 "${relativeTime(s.lastUpdated)} · ${s.sourceCount} Quellen",
                 style = MaterialTheme.typography.labelMedium,
@@ -165,7 +165,7 @@ private fun StoryRow(s: StoryCard, bubbles: List<Bubble>, onClick: () -> Unit) {
         if (s.topEntities.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
             Text(
-                s.topEntities.take(4).joinToString(" · ") { it.replaceFirstChar(Char::uppercase) },
+                s.topEntities.take(4).joinToString(" · "),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

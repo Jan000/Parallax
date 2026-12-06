@@ -43,8 +43,9 @@ def embed_texts(texts: list[str]) -> list[list[float]]:
 
 
 def normalize_entity(text: str) -> str | None:
-    t = re.sub(r"[\"'„“”‚‘’«»]", "", text).strip(" .,:;-–").lower()
-    if len(t) < 2 or t in _ENT_STOP or t.isdigit():
+    """Bereinigt eine Entität, Originalschreibweise bleibt erhalten (Vergleiche erfolgen kleingeschrieben)."""
+    t = re.sub(r"\s+", " ", re.sub(r"[\"'„“”‚‘’«»]", "", text)).strip(" .,:;-–")
+    if len(t) < 2 or t.lower() in _ENT_STOP or t.isdigit():
         return None
     return t
 
@@ -55,11 +56,13 @@ def extract_entities(texts: list[str], langs: list[str]) -> list[list[str]]:
         idx = [i for i, lg in enumerate(langs) if lg == lang]
         nlp = _nlp(lang)
         for i, doc in zip(idx, nlp.pipe([texts[i] for i in idx], batch_size=32)):
-            c = Counter()
+            c: Counter[str] = Counter()
+            surface: dict[str, str] = {}
             for ent in doc.ents:
                 if ent.label_ in _ENT_LABELS and (n := normalize_entity(ent.text)):
-                    c[n] += 1
-            out[i] = [e for e, _ in c.most_common(15)]
+                    c[n.lower()] += 1
+                    surface.setdefault(n.lower(), n)
+            out[i] = [surface[e] for e, _ in c.most_common(15)]
     return out
 
 
