@@ -952,6 +952,59 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
         return runCatching { _briefingConfig.value = Load.Ok(a.saveBriefingSettings(b)) }
     }
+
+    // ---------- System & Datenhaltung ----------
+    private val _system = MutableStateFlow<Load<net.jandev.parallax.data.SystemStatus>>(Load.Loading)
+    val system: StateFlow<Load<net.jandev.parallax.data.SystemStatus>> = _system.asStateFlow()
+
+    fun loadSystem() {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.systemStatus() }.onSuccess { _system.value = Load.Ok(it) }
+                .onFailure { if (_system.value !is Load.Ok) _system.value = Load.Err(it.message ?: "Fehler") }
+        }
+    }
+
+    suspend fun saveSystemSettings(v: net.jandev.parallax.data.SystemSettings): Result<Unit> {
+        val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
+        return runCatching { a.saveSystemSettings(v) }.map { loadSystem() }
+    }
+
+    /** Backup auslösen; der Backup-Container prüft jede Minute → nach ~70 s Status neu laden. */
+    suspend fun backupNow(): Result<Unit> {
+        val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
+        return runCatching { a.backupNow() }.onSuccess { loadSystem(); viewModelScope.launch { delay(70_000); loadSystem() } }
+    }
+
+    suspend fun retentionNow(): Result<net.jandev.parallax.data.RetentionResult> {
+        val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
+        return runCatching { a.retentionNow() }.onSuccess { loadSystem() }
+    }
+
+    fun setDossierNotify(id: Long, on: Boolean) {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.setDossierNotify(id, on) }.onSuccess {
+                (_dossier.value as? Load.Ok)?.value?.let { d -> if (d.id == id) _dossier.value = Load.Ok(d.copy(notify = on)) }
+            }
+        }
+    }
+
+    suspend fun uploadSourceLogin(id: Int, txt: String): Result<Source> {
+        val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
+        return runCatching { a.uploadSourceLogin(id, txt) }.onSuccess { upd ->
+            (_sources.value as? Load.Ok)?.value?.let { cur -> _sources.value = Load.Ok(cur.map { if (it.id == upd.id) upd else it }) }
+        }
+    }
+
+    fun deleteSourceLogin(id: Int) {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.deleteSourceLogin(id) }.onSuccess { upd ->
+                (_sources.value as? Load.Ok)?.value?.let { cur -> _sources.value = Load.Ok(cur.map { if (it.id == upd.id) upd else it }) }
+            }
+        }
+    }
 }
 
 /** Zustand des geöffneten Gesprächs: gespeicherter Verlauf + gerade gestreamte Antwort. */

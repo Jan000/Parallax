@@ -62,6 +62,8 @@ class Source(Base):
     paywall: Mapped[str] = mapped_column(String(8), default="none")  # none | soft | hard
     subscription_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     credentials_ref: Mapped[str | None] = mapped_column(String(64))  # Name des Secrets in .env
+    login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # Abo-Login per Handy übertragen
+    login_status: Mapped[str | None] = mapped_column(Text)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     fetch_interval_min: Mapped[int] = mapped_column(Integer, default=15)
     last_fetch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -214,6 +216,7 @@ class Dossier(Base):
     days_initial: Mapped[int] = mapped_column(SmallInteger, default=14, server_default="14")  # Rückblick beim Anlegen
     last_update_status: Mapped[str | None] = mapped_column(String(16))  # ok | no_news | blocked | error | refused | truncated | running
     last_update_detail: Mapped[str | None] = mapped_column(Text)
+    notify: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # Handy-Benachrichtigung bei neuem Stand
 
 
 class DossierTicker(Base):
@@ -313,6 +316,14 @@ class LlmSettings(Base):
     briefing_daily_budget_eur: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=Decimal("0.15"), server_default="0.15")
     briefing_last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     briefing_last_status: Mapped[str | None] = mapped_column(Text)
+    # Betrieb: Backups (Container „backup“ liest diese Werte) und Datenaufbewahrung
+    backup_hour: Mapped[int] = mapped_column(SmallInteger, default=3, server_default="3")
+    backup_keep_days: Mapped[int] = mapped_column(SmallInteger, default=14, server_default="14")
+    retention_fulltext_days: Mapped[int] = mapped_column(Integer, default=180, server_default="180")  # 0 = nie kürzen
+    retention_briefings_days: Mapped[int] = mapped_column(Integer, default=90, server_default="90")
+    retention_jobs_days: Mapped[int] = mapped_column(Integer, default=14, server_default="14")
+    retention_last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retention_last_status: Mapped[str | None] = mapped_column(Text)
     # Anthropic-Guthaben (manuell, USD wie in der Console); Restguthaben = credit_usd − Kosten seit credit_set_at
     credit_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
     credit_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

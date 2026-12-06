@@ -93,6 +93,7 @@ data class DossierDetail(
     val autoUpdate: Boolean = true,
     val updateIntervalH: Int = 24,
     val updateHour: Int = 7,
+    val notify: Boolean = false,
     val model: String? = null,
     val effort: String? = null,
     val maxArticles: Int = 40,

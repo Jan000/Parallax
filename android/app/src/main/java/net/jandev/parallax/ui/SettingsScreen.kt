@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -52,7 +53,7 @@ import net.jandev.parallax.data.ServerConfig
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onSources: () -> Unit, onLlm: () -> Unit, onUsage: () -> Unit, onGrouping: () -> Unit, onMedia: () -> Unit, onChat: () -> Unit = {}, onBriefings: () -> Unit = {}) {
+fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onSources: () -> Unit, onLlm: () -> Unit, onUsage: () -> Unit, onGrouping: () -> Unit, onMedia: () -> Unit, onChat: () -> Unit = {}, onBriefings: () -> Unit = {}, onSystem: () -> Unit = {}) {
     val server by vm.server.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var url by remember(server) { mutableStateOf(server?.url ?: "") }
@@ -60,7 +61,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onSources: () -> Unit, 
     var status by remember { mutableStateOf<String?>(null) }
 
     Scaffold(topBar = { SimpleTopBar("Einstellungen", onBack) }) { pad ->
-        Column(Modifier.padding(pad).padding(horizontal = 16.dp).fillMaxSize()) {
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             SectionLabel("Server")
             OutlinedTextField(url, { url = it }, label = { Text("Server-URL") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
@@ -82,6 +83,8 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onSources: () -> Unit, 
             NavRow("Themen-Gruppierung (Startseite)", "An/aus, Modell, Zeitplan, eigenes Tagesbudget, Dubletten", onGrouping)
             NavRow("Audio-Briefings", "Zeitplan, Länge, Umfang, Modell, eigenes Tagesbudget", onBriefings)
             NavRow("Recherche-Assistent", "An/aus, Modell, Denktiefe, eigenes Tagesbudget", onChat)
+            SectionLabel("Betrieb")
+            NavRow("System & Daten", "Status, Fehler, Speicher, Backups, Aufbewahrungsfristen", onSystem)
             NavRow("Verbrauch", "Kosten und Tokens heute, im Monat und je Aufruf", onUsage)
         }
     }

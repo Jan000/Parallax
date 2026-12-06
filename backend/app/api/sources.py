@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -123,3 +123,65 @@ async def delete_source(source_id: int, s: AsyncSession = Depends(get_session)):
     if src:
         await s.delete(src)
         await s.commit()
+
+
+# ---------------------------------------------------------------- Abo-Login je Quelle
+async def _login_test(src: Source, s: AsyncSession) -> tuple[bool, str]:
+    """Neuesten Artikel der Quelle mit und ohne Login abrufen und die Textlänge vergleichen."""
+    import asyncio
+
+    from app.ingest.cookies import header_for
+    from app.ingest.extract import MIN_FULLTEXT, extract_text
+    from app.ingest.feeds import make_client
+
+    art = await s.scalar(select(Article).where(Article.source_id == src.id).order_by(Article.fetched_at.desc()).limit(1))
+    if art is None:
+        return True, "Gespeichert – noch kein Artikel zum Prüfen vorhanden"
+    async with make_client() as client:
+        try:
+            with_login = await client.get(art.url_canonical, headers=header_for(src.id, art.url_canonical))
+            without = await client.get(art.url_canonical)
+        except Exception as e:  # noqa: BLE001
+            return False, f"Abruf fehlgeschlagen: {type(e).__name__}"
+    a = await asyncio.to_thread(extract_text, with_login.text, art.url_canonical) or ""
+    b = await asyncio.to_thread(extract_text, without.text, art.url_canonical) or ""
+    if len(a) >= MIN_FULLTEXT and len(a) > len(b) * 1.2:
+        return True, f"Volltext mit Login: {len(a)} statt {len(b)} Zeichen"
+    if len(a) >= MIN_FULLTEXT:
+        return True, f"Volltext erreichbar ({len(a)} Zeichen), auch ohne Login ähnlich lang"
+    return False, f"Mit Login nur {len(a)} Zeichen – Anmeldung evtl. nicht erkannt"
+
+
+@router.put("/sources/{source_id}/login", response_model=SourceOut)
+async def upload_login(source_id: int, request: Request, s: AsyncSession = Depends(get_session)):
+    """Login-Cookies (Netscape-cookies.txt) einer Abo-Quelle speichern und sofort testen. Datei chmod 600, nie in DB/Logs."""
+    from app.ingest import cookies
+
+    src = await s.get(Source, source_id)
+    if src is None:
+        raise HTTPException(404)
+    body = (await request.body()).decode("utf-8", "replace")
+    try:
+        n = cookies.save(src.id, body)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    ok, msg = await _login_test(src, s)
+    src.subscription_enabled = True
+    src.login_at = datetime.now(UTC)
+    src.login_status = ("✓ " if ok else "✗ ") + f"{msg} ({n} Cookies)"
+    await s.commit()
+    return _to_out(src, await _counts(s))
+
+
+@router.delete("/sources/{source_id}/login", response_model=SourceOut)
+async def delete_login(source_id: int, s: AsyncSession = Depends(get_session)):
+    from app.ingest import cookies
+
+    src = await s.get(Source, source_id)
+    if src is None:
+        raise HTTPException(404)
+    cookies.delete(src.id)
+    src.subscription_enabled = bool(src.credentials_ref)
+    src.login_at, src.login_status = None, None
+    await s.commit()
+    return _to_out(src, await _counts(s))

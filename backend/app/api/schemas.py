@@ -31,6 +31,8 @@ class SourceOut(BaseModel):
     kind: str = "rss"
     transcribe: bool = False
     suggested: bool = False
+    login_at: datetime | None = None
+    login_status: str | None = None
     fetch_interval_min: int
     last_fetch_at: datetime | None
     health_status: str | None = None

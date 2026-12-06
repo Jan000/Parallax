@@ -137,6 +137,8 @@ data class Source(
     val kind: String = "rss",
     val transcribe: Boolean = false,
     val suggested: Boolean = false,
+    val loginAt: String? = null,
+    val loginStatus: String? = null,
 )
 
 @Serializable

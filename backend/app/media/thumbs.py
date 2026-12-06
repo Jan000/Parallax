@@ -95,4 +95,13 @@ async def cleanup() -> int:
         if rows:
             await s.execute(text("UPDATE articles SET thumb_path = '' WHERE id = ANY(:ids)"), {"ids": [i for i, _ in rows]})
             await s.commit()
-        return len(rows)
+    # Reste abgebrochener Transkriptionen (z. B. nach Neustart/Speicherlimit) – laufende sind jünger als 6 h
+    import shutil
+    import time
+
+    work = MEDIA_DIR / "work"
+    if work.exists():
+        for p in work.iterdir():
+            if time.time() - p.stat().st_mtime > 6 * 3600:
+                shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
+    return len(rows)

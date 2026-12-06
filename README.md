@@ -190,6 +190,7 @@ Die ersten Storys erscheinen nach wenigen Minuten. Beim ersten Start lädt der W
 | `api` | FastAPI auf `${BIND_IP}:8100` | – |
 | `worker` | Queues `default` + `llm` (Abruf, NLP, Clustering, LLM-Jobs, Vorschaubilder) | Volume `models`, `media` |
 | `media` | Queue `media` (yt-dlp, ffmpeg, Whisper), genau ein Job gleichzeitig | `mem_limit 2500m`, 3 CPUs |
+| `backup` | tägliches `pg_dump` nach `deploy/backups/` (Uhrzeit/Frist in der App), Sofort-Backup per App | `mem_limit 512m` |
 
 ---
 
@@ -373,7 +374,7 @@ Alle Endpunkte außer `/health` erwarten `Authorization: Bearer <PARALLAX_API_TO
 | Vorlesen & Briefings | `GET /speech/{story,topic,dossier,article}/{id}`, `POST /speech/text`, `GET /briefings`, `GET/DELETE /briefings/{id}`, `POST /briefings/{id}/heard`, `POST /briefings/preview`, `POST /briefings`, `GET/PUT /settings/briefings` |
 | Bibliothek | `PUT/DELETE /saved/{story_id}`, `GET/POST /favorites`, `PATCH/DELETE /favorites/{id}`, `GET /analyses` |
 | LLM & Kosten | `GET/PUT /settings/llm`, `GET /llm/models`, `GET /llm/auto`, `GET /llm/progress`, `POST /thinking/translate`, `GET /usage`, `GET /usage/history` |
-| System | `GET /health`, `GET /stats` |
+| System | `GET /health`, `GET /stats`, `GET /system/status`, `PUT /settings/system`, `POST /system/backup`, `POST /system/retention`, `GET /notifications`, `PUT /dossiers/{id}/notify`, `PUT/DELETE /sources/{id}/login` |
 
 ---
 
@@ -390,11 +391,20 @@ sudo docker compose exec -T db psql -U parallax -d parallax -tAc \
   "select count(*) from procrastinate_jobs where status='doing' and queue_name='llm'"
 git pull && sudo docker compose build && sudo docker compose up -d
 
-# Datenbank-Backup
-sudo docker compose exec -T db pg_dump -U parallax -Fc parallax > parallax_$(date +%F).dump
+# Backups: automatisch täglich (Container „backup“) nach deploy/backups/ (nur root lesbar, Frist in der App)
+sudo ls -la backups/
+sudo cat backups/last.json
 # Wiederherstellen
-sudo docker compose exec -T db pg_restore -U parallax -d parallax --clean < parallax_YYYY-MM-DD.dump
+sudo docker compose exec -T db pg_restore -U parallax -d parallax --clean < backups/parallax_YYYY-MM-DD_HHMM.dump
 ```
+
+**Datenaufbewahrung** (täglich 4:40 Uhr, Fristen unter *Einstellungen → System & Daten*): Volltexte älterer Artikel werden geleert (Standard: nach 180 Tagen). Titel, Teaser, Embeddings, Story-Zuordnung und Analysen bleiben erhalten. Alte Briefings (90 Tage) und erledigte Hintergrund-Jobs (14 Tage) werden gelöscht. Übrig gebliebene Transkriptions-Arbeitsdateien räumt der Medien-Container nach 6 Stunden weg.
+
+**Systemstatus** in der App (*Einstellungen → System & Daten*): Datenbankgröße, Artikel- und Story-Zahlen, Warteschlangen, fehlgeschlagene Jobs der letzten 24 Stunden, Quellen mit Abruffehlern, Speicher, Backups.
+
+**Abo-Quellen:** Im Quellen-Dialog führt „Abo-Login …“ zur Anmeldeseite der Quelle. Die App überträgt die Login-Cookies an den Server. Sie liegen dort als Datei unter `/data/media/secrets/sources/<id>.txt` (chmod 600, nie in Datenbank, Logs oder Git). Der Server prüft die Anmeldung sofort an einem aktuellen Artikel und ruft danach Volltexte mit Login ab. Alternativ funktioniert weiterhin ein Cookie-Header aus `.env` (`PARALLAX_CRED_<REF>`).
+
+**Benachrichtigungen:** Die App fragt alle 30 Minuten `GET /notifications` ab. Sie meldet fertige Briefings und neue Stände von Dossiers, bei denen im Menü „Bei neuem Stand benachrichtigen“ aktiv ist.
 
 **Hinweise zu Ressourcen:**
 - Der Worker belegt mit den NLP-Modellen ~1,5–2 GB, der Media-Container während Whisper bis ~2 GB (hart begrenzt auf 2,5 GB).
@@ -458,4 +468,4 @@ LLM-Aufrufe werden in den Tests nicht ausgeführt.
 - [x] Phase 7: mehr Quellen, Quellenverwaltung, Bilder, Videos/Podcasts mit Transkripten
 - [x] Phase 8: **Recherche-Chatbot**. Greift auf Artikel, Storys, Analysen und Dossiers zu. Analysen stößt er nur nach Bestätigung mit Kostenangebot an. Er kann PDFs erzeugen und streamt seine Antworten.
 - [x] Phase 9: **Sprachausgabe** über die Handy-TTS (Hintergrund, Sperrbildschirm) und **Audio-Briefings** (täglich, stündlich oder für einen eigenen Zeitraum, mit Transkript)
-- [ ] Phase 6: Härtung (automatische Backups, Datenaufbewahrung, Abo-Quellen)
+- [x] Phase 6: Härtung (automatische Backups, Datenaufbewahrung, Abo-Login je Quelle, Systemstatus, Dossier-Benachrichtigungen)

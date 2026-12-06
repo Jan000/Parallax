@@ -95,7 +95,7 @@ def _definition(d: Dossier) -> dict:
         "update_interval_h": d.update_interval_h, "update_hour": d.update_hour, "model": d.model, "effort": d.effort,
         "max_articles": d.max_articles, "days_initial": d.days_initial, "created_at": d.created_at,
         "last_update_at": d.last_update_at, "last_update_status": d.last_update_status, "last_update_detail": d.last_update_detail,
-        "next_update_at": _next_update(d),
+        "next_update_at": _next_update(d), "notify": d.notify,
     }
 
 
@@ -334,3 +334,18 @@ async def dossier_pdf(dossier_id: int, version: int | None = None, s: AsyncSessi
         raise HTTPException(409, "Dossier hat noch keinen Stand")
     pdf = render(data, await _bubble_dicts(s))
     return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{_pdf_name(data["name"], "Dossier")}"'})
+
+
+class NotifyIn(BaseModel):
+    notify: bool
+
+
+@router.put("/dossiers/{dossier_id}/notify")
+async def set_notify(dossier_id: int, body: NotifyIn, s: AsyncSession = Depends(get_session)):
+    """Handy-Benachrichtigung bei neuem Dossier-Stand an/aus."""
+    d = await s.get(Dossier, dossier_id)
+    if d is None:
+        raise HTTPException(404)
+    d.notify = body.notify
+    await s.commit()
+    return {"notify": d.notify}

@@ -21,8 +21,14 @@ MAX_BODY = 20_000
 MIN_FULLTEXT = 600  # darunter gilt der Text als Teaser/Paywall-Stub
 
 
-def _credentials_headers(src: Source) -> dict:
-    """Abo-Quellen: Cookie-Header aus .env (PARALLAX_CRED_<REF>), nur wenn aktiviert."""
+def _credentials_headers(src: Source, url: str = "") -> dict:
+    """Abo-Quellen: Login-Cookies (per Handy übertragen) oder Cookie-Header aus .env (PARALLAX_CRED_<REF>), nur wenn aktiviert."""
+    if src.subscription_enabled and url:
+        from app.ingest.cookies import header_for
+
+        h = header_for(src.id, url)
+        if h:
+            return h
     if src.subscription_enabled and src.credentials_ref:
         raw = os.environ.get(f"PARALLAX_CRED_{src.credentials_ref.upper()}")
         if raw and ":" in raw:
@@ -60,7 +66,7 @@ async def _extract_one(client: httpx.AsyncClient, art: Article, host_sem: asynci
         return
     try:
         async with host_sem:
-            r = await client.get(art.url_canonical, headers=_credentials_headers(src))
+            r = await client.get(art.url_canonical, headers=_credentials_headers(src, art.url_canonical))
         r.raise_for_status()
         body = await asyncio.to_thread(extract_text, r.text, art.url_canonical)
         if not art.image_url:

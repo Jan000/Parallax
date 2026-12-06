@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -340,7 +341,23 @@ fun DossierDetailScreen(vm: AppViewModel, onBack: () -> Unit, onEdit: (Long) -> 
             if (d?.current != null) ShareMenu(d.name, pdf = { vm.exportPdf("/dossiers/${d.id}/export.pdf?version=${d.current.version}") }) { level -> dossierShareText(d, bubbles, level) }
             if (d?.current != null) ListenButton { vm.listen("dossier", d.id) }
             if (d != null) IconButton(onClick = { onAsk(d.id, d.name) }) { Icon(ChatIcon, "Fragen") }
-            if (d != null) IconButton(onClick = { onEdit(d.id) }) { Icon(Icons.Filled.Edit, "Bearbeiten") }
+            if (d != null) {
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Mehr") }
+                    androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(if (d.notify) "Benachrichtigung ausschalten" else "Bei neuem Stand benachrichtigen") },
+                            leadingIcon = { Icon(if (d.notify) BellIcon else BellOffIcon, null) },
+                            onClick = { menu = false; vm.setDossierNotify(d.id, !d.notify) },
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("Bearbeiten") }, leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                            onClick = { menu = false; onEdit(d.id) },
+                        )
+                    }
+                }
+            }
         }
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {

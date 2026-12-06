@@ -201,3 +201,15 @@ async def run_briefing(briefing_id: int, model: str | None = None, override_budg
             if b is not None and b.status == "running":
                 b.status, b.error = "failed", f"{type(e).__name__}: {str(e)[:200]}"
                 await s.commit()
+
+
+@app.periodic(cron="40 4 * * *")
+@app.task(queue="default", queueing_lock="retention", pass_context=False)
+async def retention(timestamp: int) -> None:
+    """Täglich: alte Volltexte kürzen, alte Briefings und erledigte Jobs löschen (Fristen in der App)."""
+    from app.ops.retention import run_retention
+
+    try:
+        await run_retention()
+    except Exception:
+        log.exception("retention failed")

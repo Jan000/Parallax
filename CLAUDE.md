@@ -80,6 +80,15 @@ Bekannte Tipp-Koordinaten (1080×2340):
   - Dateien liegen unter `/data/media` (Volume `media`): `thumbs/`, `work/` (temporär), `secrets/youtube_cookies.txt` (600, nie loggen).
   - YouTube: je Video **genau eine** Untertitelspur abrufen (`pick_track`), sonst gibt es 429.
   - Whisper verarbeitet in 10-Minuten-Stücken (`CHUNK_S`); ganze Dateien nie in den RAM laden.
+- **Betrieb (`app/ops/`):**
+  - Container `backup` (`deploy/backup.sh`) sichert täglich nach `deploy/backups/` (root, 600). Uhrzeit und Frist liest er aus `llm_settings`. `/backups/.request` löst ein Sofort-Backup aus.
+  - `retention.py` läuft täglich: kürzt Volltexte, löscht alte Briefings und erledigte Jobs.
+  - `status.py` liefert die Daten für `/system/status`.
+- **Abo-Login je Quelle:** Cookies in `/data/media/secrets/sources/<id>.txt` (`ingest/cookies.py`). Die Extraktion nutzt sie, wenn `subscription_enabled` gesetzt ist. Inhalte nie loggen.
+- **Vorlesen & Briefings:**
+  - Sprechtext zentral in `app/speech/text.py`, Briefings in `app/briefing/generate.py` (eigenes Tagesbudget).
+  - In der App: `audio/Tts.kt` (TextToSpeech, Satz-Warteschlange) und `audio/TtsService.kt` (MediaSession; die stille AudioTrack-Spur ist nötig, damit Medientasten ankommen).
+  - `audio/BriefingWorker.kt` fragt `/notifications` ab.
 
 ## App-Konventionen
 

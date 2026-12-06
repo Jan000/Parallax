@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
                     when (open) {
                         "player" -> nav.navigate("player") { launchSingleTop = true }
                         "briefing" -> { if (id > 0) vm.playBriefing(id); nav.navigate("player") { launchSingleTop = true } }
+                        "dossier" -> if (id > 0) { vm.openDossier(id); nav.navigate("dossier") }
                     }
                 }
                 val speechError by vm.speechError.collectAsState()
@@ -152,6 +153,7 @@ class MainActivity : ComponentActivity() {
                             onGrouping = { nav.navigate("grouping") },
                             onMedia = { nav.navigate("media") },
                             onBriefings = { nav.navigate("briefing_settings") },
+                            onSystem = { nav.navigate("system") },
                             onChat = { nav.navigate("chat_settings") },
                         )
                     }
@@ -198,7 +200,11 @@ class MainActivity : ComponentActivity() {
                             onOpenTopic = { id -> vm.openTopic(id); nav.navigate("topic") },
                         )
                     }
-                    composable("sources") { SourcesScreen(vm, onBack = { nav.popBackStack() }, onYoutube = { nav.navigate("youtube_login") }) }
+                    composable("sources") { SourcesScreen(vm, onBack = { nav.popBackStack() }, onYoutube = { nav.navigate("youtube_login") }, onLogin = { id -> nav.navigate("source_login/$id") }) }
+                    composable("source_login/{id}") { e ->
+                        net.jandev.parallax.ui.SourceLoginScreen(vm, e.arguments?.getString("id")?.toIntOrNull() ?: -1, onBack = { nav.popBackStack() })
+                    }
+                    composable("system") { net.jandev.parallax.ui.SystemScreen(vm, onBack = { nav.popBackStack() }) }
                     composable("media") { net.jandev.parallax.ui.MediaSettingsScreen(vm, onBack = { nav.popBackStack() }, onYoutube = { nav.navigate("youtube_login") }) }
                     composable("chats") {
                         net.jandev.parallax.ui.ChatListScreen(

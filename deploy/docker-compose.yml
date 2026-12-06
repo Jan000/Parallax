@@ -11,6 +11,7 @@ x-backend: &backend
     - ../config:/config:ro
     - models:/models
     - media:/data/media
+    - ${BACKUP_DIR:-./backups}:/backups
   depends_on:
     db:
       condition: service_healthy
@@ -72,6 +73,22 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+
+  # Tägliches pg_dump nach ./backups (Uhrzeit/Frist in der App einstellbar), klein und ohne Ports
+  backup:
+    image: pgvector/pgvector:pg17
+    entrypoint: ["sh", "/backup.sh"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TZ: Europe/Berlin
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    mem_limit: 512m
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   pgdata:

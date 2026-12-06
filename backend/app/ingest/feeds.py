@@ -18,6 +18,7 @@ from app.db.models import Article, Source
 from app.db.session import SessionLocal
 
 log = logging.getLogger(__name__)
+BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 _TRACKING = re.compile(r"^(utm_|wt_|at_|ref$|ref_|xtor$|fbclid$|gclid$|mc_|cmp$|r$|source$|ns_)", re.I)
 _TAGS = re.compile(r"<[^>]+>")
@@ -165,6 +166,8 @@ async def fetch_source(client: httpx.AsyncClient, source_id: int) -> int:
 
         for feed_url in src.feed_urls:
             headers = {}
+            if (src.media_config or {}).get("browser_ua"):  # manche Server lehnen Nicht-Browser ab (z. B. UN News)
+                headers["User-Agent"] = BROWSER_UA
             v = validators.get(feed_url, {})
             if v.get("etag"):
                 headers["If-None-Match"] = v["etag"]

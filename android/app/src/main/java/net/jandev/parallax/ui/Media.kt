@@ -167,7 +167,7 @@ private fun kindLabel(k: String) = when (k) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SourcesScreen(vm: AppViewModel, onBack: () -> Unit, onYoutube: () -> Unit) {
+fun SourcesScreen(vm: AppViewModel, onBack: () -> Unit, onYoutube: () -> Unit, onLogin: (Int) -> Unit = {}) {
     val sources by vm.sources.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
     val media by vm.media.collectAsStateWithLifecycle()
@@ -200,8 +200,8 @@ fun SourcesScreen(vm: AppViewModel, onBack: () -> Unit, onYoutube: () -> Unit) {
                 Load.Loading -> Box(Modifier.fillMaxSize()) { CircularProgressIndicator(Modifier.align(Alignment.Center)) }
                 is Load.Err -> Text(s.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
                 is Load.Ok -> when (tab) {
-                    0 -> SourceList(vm, bubbles, s.value.filter { !it.suggested }, suggested = false)
-                    1 -> SourceList(vm, bubbles, s.value.filter { it.suggested }, suggested = true)
+                    0 -> SourceList(vm, bubbles, s.value.filter { !it.suggested }, suggested = false, onLogin = onLogin)
+                    1 -> SourceList(vm, bubbles, s.value.filter { it.suggested }, suggested = true, onLogin = onLogin)
                     else -> AddSourcePane(vm, bubbles) { tab = 0 }
                 }
             }
@@ -211,7 +211,7 @@ fun SourcesScreen(vm: AppViewModel, onBack: () -> Unit, onYoutube: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SourceList(vm: AppViewModel, bubbles: List<Bubble>, list: List<Source>, suggested: Boolean) {
+private fun SourceList(vm: AppViewModel, bubbles: List<Bubble>, list: List<Source>, suggested: Boolean, onLogin: (Int) -> Unit = {}) {
     var edit by remember { mutableStateOf<Source?>(null) }
     if (list.isEmpty()) {
         Text(if (suggested) "Keine offenen Vorschläge." else "Keine Quellen.", Modifier.padding(24.dp))
@@ -259,11 +259,11 @@ private fun SourceList(vm: AppViewModel, bubbles: List<Bubble>, list: List<Sourc
         }
         item { Spacer(Modifier.height(24.dp)) }
     }
-    edit?.let { src -> SourceDialog(vm, src, bubbles) { edit = null } }
+    edit?.let { src -> SourceDialog(vm, src, bubbles, onLogin = { edit = null; onLogin(src.id) }) { edit = null } }
 }
 
 @Composable
-private fun SourceDialog(vm: AppViewModel, src: Source, bubbles: List<Bubble>, onDismiss: () -> Unit) {
+private fun SourceDialog(vm: AppViewModel, src: Source, bubbles: List<Bubble>, onLogin: () -> Unit = {}, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var confirmDelete by remember { mutableStateOf(false) }
     AlertDialog(
@@ -274,6 +274,14 @@ private fun SourceDialog(vm: AppViewModel, src: Source, bubbles: List<Bubble>, o
                 Text("${kindLabel(src.kind)} · ${bubbles.firstOrNull { it.id == src.bubbleId }?.name ?: ""}", style = MaterialTheme.typography.bodySmall)
                 src.lastError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 3) }
                 TextButton(onClick = { openUrl(ctx, src.url) }) { Text("Webseite öffnen") }
+                if (src.kind == "rss") {
+                    TextButton(onClick = onLogin) { Text(if (src.loginAt != null) "Abo-Login erneuern …" else "Abo-Login …") }
+                    src.loginStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    if (src.paywall != "none" && src.loginAt == null) Text(
+                        if (src.paywall == "hard") "Bezahlschranke: ohne Login nur Teaser" else "Teilweise Bezahlinhalte",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (src.kind != "rss") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {

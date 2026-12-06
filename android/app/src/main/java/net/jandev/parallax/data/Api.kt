@@ -162,6 +162,25 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun dossierPreview(id: Long): DossierPreview = get("/dossiers/$id/update/preview")
     suspend fun startDossierUpdate(id: Long, r: DossierUpdateRequest): Map<String, String> = post("/dossiers/$id/update", r)
 
+    // ---------- System ----------
+    suspend fun systemStatus(): SystemStatus = get("/system/status")
+    suspend fun saveSystemSettings(v: SystemSettings): SystemSettings {
+        val json = ApiJson.encodeToString(v).toRequestBody("application/json".toMediaType())
+        return ApiJson.decodeFromString(call(Request.Builder().url(url("/settings/system")).put(json).build()))
+    }
+    suspend fun backupNow() = send("POST", "/system/backup")
+    suspend fun retentionNow(): RetentionResult =
+        ApiJson.decodeFromString(call(Request.Builder().url(url("/system/retention")).post(ByteArray(0).toRequestBody()).build()))
+    suspend fun notifications(since: String?): Notifications = get("/notifications", mapOf("since" to since))
+    suspend fun setDossierNotify(id: Long, on: Boolean) {
+        val json = ApiJson.encodeToString(NotifyIn(on)).toRequestBody("application/json".toMediaType())
+        call(Request.Builder().url(url("/dossiers/$id/notify")).put(json).build())
+    }
+    suspend fun uploadSourceLogin(id: Int, txt: String): Source =
+        ApiJson.decodeFromString(call(Request.Builder().url(url("/sources/$id/login")).put(txt.toRequestBody("text/plain".toMediaType())).build()))
+    suspend fun deleteSourceLogin(id: Int): Source =
+        ApiJson.decodeFromString(call(Request.Builder().url(url("/sources/$id/login")).delete().build()))
+
     // ---------- Vorlesen & Briefings ----------
     suspend fun speech(kind: String, id: Long): SpeechDoc = get("/speech/$kind/$id")
     suspend fun speechText(t: SpeechTextIn): SpeechDoc = post("/speech/text", t)
