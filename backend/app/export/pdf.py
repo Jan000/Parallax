@@ -15,7 +15,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import KeepTogether, ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import CondPageBreak, KeepTogether, ListFlowable, ListItem, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 TZ = ZoneInfo("Europe/Berlin")
 FONT_DIR = "/usr/share/fonts/truetype/dejavu"
@@ -77,12 +77,17 @@ class _Doc:
         self.st = _styles()
         self.flow: list = []
         self.title = title
+        self.sections = 0
 
     def p(self, text: str, style: str = "body") -> None:
         if text:
             self.flow.append(Paragraph(text, self.st[style]))
 
-    def h2(self, text: str) -> None:
+    def h2(self, text: str, new_page: bool = True) -> None:
+        """Abschnittsüberschrift. Jeder Abschnitt außer dem ersten (bleibt beim Titel) beginnt auf einer neuen Seite."""
+        if new_page and self.sections > 0:
+            self.flow.append(PageBreak())
+        self.sections += 1
         self.p(_e(text.upper()), "h2")
 
     def bullets(self, items: list[str]) -> None:
@@ -148,6 +153,7 @@ def _articles_by_bubble(d: _Doc, articles: list[dict], bubbles: list[dict]) -> N
         lst = by_bubble.get(b["id"])
         if not lst:
             continue
+        d.flow.append(CondPageBreak(30 * mm))
         d.p(f'<font color="{b["color"]}">■</font> {_e(b["name"])}', "h3")
         d.bullets([f'{_e(a["source_name"])} · {_when(a.get("published_at"))}<br/>{_link(a["title"], a["url"])}' for a in lst])
 
@@ -189,7 +195,7 @@ def story_pdf(s: dict, bubbles: list[dict]) -> bytes:
 
     if a:
         if a.get("summary"):
-            d.h2("Zusammenfassung")
+            d.h2("Zusammenfassung", new_page=False)  # gehört mit Titel und Abdeckung auf Seite 1
             d.p(_e(a["summary"]), "lead")
         for title, key in (("Gesicherte Fakten", "facts"), ("Unbestätigte Behauptungen", "claims"), ("Meinungen & Wertungen", "opinions")):
             if a.get(key):
