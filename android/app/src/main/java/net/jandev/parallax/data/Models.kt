@@ -97,3 +97,61 @@ data class Source(
     val lastError: String? = null,
     @SerialName("article_count_24h") val articleCount24h: Int = 0,
 )
+
+@Serializable
+data class LlmSettings(
+    val enabled: Boolean,
+    val primaryModel: String,
+    val fallbackModel: String,
+    val effort: String,
+    val dailyBudgetEur: Double,
+    val monthlyBudgetEur: Double,
+    val warnPct: Int,
+    val topNPerDay: Int,
+    val minSources: Int,
+    val usdEurRate: Double = 0.92,
+    val apiKeyConfigured: Boolean = false,
+)
+
+@Serializable
+data class ModelInfo(val id: String, val inputUsdMtok: Double, val outputUsdMtok: Double, val estEurPerAnalysis: Double)
+
+@Serializable
+data class UsageBucket(val key: String, val calls: Int, val costEur: Double, val tokensIn: Long, val tokensOut: Long)
+
+@Serializable
+data class UsageDay(val day: String, val costEur: Double)
+
+@Serializable
+data class UsageCall(
+    val ts: String,
+    val model: String,
+    val purpose: String,
+    val refId: Long? = null,
+    val status: String,
+    val tokensIn: Int,
+    val tokensOut: Int,
+    val costEur: Double,
+    val durationMs: Int? = null,
+    val detail: String? = null,
+)
+
+@Serializable
+data class Usage(
+    val level: String,
+    val spentDayEur: Double,
+    val spentMonthEur: Double,
+    val dailyBudgetEur: Double,
+    val monthlyBudgetEur: Double,
+    val dayPct: Double,
+    val monthPct: Double,
+    val warnPct: Int,
+    val callsToday: Int,
+    val byPurpose: List<UsageBucket>,
+    val byModel: List<UsageBucket>,
+    val daily: List<UsageDay>,
+    val recent: List<UsageCall>,
+)
+
+@Serializable
+data class AnalyzeResult(val status: String, val model: String? = null, val costEur: Double = 0.0, val detail: String? = null)

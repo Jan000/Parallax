@@ -1,7 +1,7 @@
 from fastapi import Depends, FastAPI
 from sqlalchemy import text
 
-from app.api import sources, stories
+from app.api import llm, sources, stories
 from app.core.auth import require_token
 from app.db.session import SessionLocal
 
@@ -18,3 +18,4 @@ async def health() -> dict:
 protected = [Depends(require_token)]
 app.include_router(sources.router, dependencies=protected)
 app.include_router(stories.router, dependencies=protected)
+app.include_router(llm.router, dependencies=protected)

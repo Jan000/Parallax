@@ -10,12 +10,16 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import net.jandev.parallax.data.Api
+import net.jandev.parallax.data.AnalyzeResult
 import net.jandev.parallax.data.Bubble
+import net.jandev.parallax.data.LlmSettings
+import net.jandev.parallax.data.ModelInfo
 import net.jandev.parallax.data.Prefs
 import net.jandev.parallax.data.ServerConfig
 import net.jandev.parallax.data.Source
 import net.jandev.parallax.data.StoryCard
 import net.jandev.parallax.data.StoryDetail
+import net.jandev.parallax.data.Usage
 
 data class FeedState(
     val filter: String = "all",
@@ -137,5 +141,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _sources.value = Load.Ok(cur.map { if (it.id == upd.id) upd else it })
             }
         }
+    }
+
+    // ---------- LLM & Budget ----------
+    private val _llm = MutableStateFlow<Load<Pair<LlmSettings, List<ModelInfo>>>>(Load.Loading)
+    val llm: StateFlow<Load<Pair<LlmSettings, List<ModelInfo>>>> = _llm.asStateFlow()
+
+    private val _usage = MutableStateFlow<Load<Usage>>(Load.Loading)
+    val usage: StateFlow<Load<Usage>> = _usage.asStateFlow()
+
+    private val _analyzing = MutableStateFlow<AnalyzeResult?>(null)
+    val analyzing: StateFlow<AnalyzeResult?> = _analyzing.asStateFlow()
+
+    fun loadLlm() {
+        val a = api ?: return
+        viewModelScope.launch {
+            _llm.value = runCatching { Load.Ok(a.llmSettings() to a.models()) }.getOrElse { Load.Err(it.message ?: "Fehler") }
+        }
+    }
+
+    suspend fun saveLlm(cfg: LlmSettings): String {
+        val a = api ?: return "Kein Server"
+        return runCatching {
+            val saved = a.saveLlmSettings(cfg)
+            val models = (_llm.value as? Load.Ok)?.value?.second ?: a.models()
+            _llm.value = Load.Ok(saved to models)
+            "Gespeichert"
+        }.getOrElse { "Fehler: ${it.message}" }
+    }
+
+    fun loadUsage() {
+        val a = api ?: return
+        viewModelScope.launch {
+            _usage.value = runCatching { Load.Ok(a.usage()) }.getOrElse { Load.Err(it.message ?: "Fehler") }
+        }
+    }
+
+    fun analyzeStory(id: Long) {
+        val a = api ?: return
+        _analyzing.value = AnalyzeResult(status = "running")
+        viewModelScope.launch {
+            val res = runCatching { a.analyze(id) }.getOrElse { AnalyzeResult(status = "error", detail = it.message) }
+            _analyzing.value = res
+            if (res.status == "ok") {
+                _story.value = runCatching { Load.Ok(a.story(id)) }.getOrElse { _story.value }
+                refresh()
+            }
+        }
+    }
+
+    fun clearAnalyzeState() {
+        _analyzing.value = null
     }
 }

@@ -52,7 +52,7 @@ import net.jandev.parallax.data.ServerConfig
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onSources: () -> Unit) {
+fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onSources: () -> Unit, onLlm: () -> Unit, onUsage: () -> Unit) {
     val server by vm.server.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var url by remember(server) { mutableStateOf(server?.url ?: "") }
@@ -77,7 +77,8 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onSources: () -> Unit) 
             SectionLabel("Inhalte")
             NavRow("Quellen", "Aktivieren, deaktivieren, Status prüfen", onSources)
             SectionLabel("LLM & Budget")
-            Text("Modelle, Budget und Verbrauch folgen in Phase 4.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            NavRow("Modelle & Budget", "Haupt-/Fallback-Modell, Effort, Tages- und Monatsbudget", onLlm)
+            NavRow("Verbrauch", "Kosten und Tokens heute, im Monat und je Aufruf", onUsage)
         }
     }
 }

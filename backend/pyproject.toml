@@ -24,7 +24,7 @@ nlp = [
   "sentence-transformers>=3.3",
   "spacy>=3.8",
 ]
-llm = ["litellm>=1.55"]
+llm = ["anthropic>=2.17"]
 dev = ["pytest>=8.3", "pytest-asyncio>=0.24"]
 
 [build-system]

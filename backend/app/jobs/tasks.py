@@ -62,3 +62,11 @@ async def merge_stories(timestamp: int) -> None:
     from app.cluster.clusterer import merge_pass
 
     log.info("merged stories: %d", await merge_pass())
+
+
+@app.periodic(cron="20,50 * * * *")
+@app.task(queueing_lock="analyze_stories", pass_context=False)
+async def analyze_stories(timestamp: int) -> None:
+    from app.llm.analysis import run_analysis_batch
+
+    log.info("analysis: %s", await run_analysis_batch())

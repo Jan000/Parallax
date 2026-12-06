@@ -59,4 +59,14 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun story(id: Long): StoryDetail = get("/stories/$id")
     suspend fun sources(): List<Source> = get("/sources")
     suspend fun setSourceActive(id: Int, active: Boolean): Source = patch("/sources/$id", mapOf("active" to active))
+
+    suspend fun llmSettings(): LlmSettings = get("/settings/llm")
+    suspend fun saveLlmSettings(s: LlmSettings): LlmSettings {
+        val json = ApiJson.encodeToString(s).toRequestBody("application/json".toMediaType())
+        return ApiJson.decodeFromString(call(Request.Builder().url(url("/settings/llm")).put(json).build()))
+    }
+    suspend fun models(): List<ModelInfo> = get("/llm/models")
+    suspend fun usage(): Usage = get("/usage")
+    suspend fun analyze(storyId: Long): AnalyzeResult =
+        ApiJson.decodeFromString(call(Request.Builder().url(url("/stories/$storyId/analyze")).post(ByteArray(0).toRequestBody()).build()))
 }

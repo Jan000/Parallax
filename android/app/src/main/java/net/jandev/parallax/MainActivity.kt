@@ -10,6 +10,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import net.jandev.parallax.ui.AppViewModel
 import net.jandev.parallax.ui.FeedScreen
+import net.jandev.parallax.ui.LlmSettingsScreen
+import net.jandev.parallax.ui.UsageScreen
 import net.jandev.parallax.ui.ParallaxTheme
 import net.jandev.parallax.ui.SettingsScreen
 import net.jandev.parallax.ui.SourcesScreen
@@ -28,8 +30,18 @@ class MainActivity : ComponentActivity() {
                     composable("feed") {
                         FeedScreen(vm, onOpen = { id -> vm.openStory(id); nav.navigate("story") }, onSettings = { nav.navigate("settings") })
                     }
-                    composable("story") { StoryScreen(vm, onBack = { nav.popBackStack() }) }
-                    composable("settings") { SettingsScreen(vm, onBack = { nav.popBackStack() }, onSources = { nav.navigate("sources") }) }
+                    composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }) }
+                    composable("settings") {
+                        SettingsScreen(
+                            vm,
+                            onBack = { nav.popBackStack() },
+                            onSources = { nav.navigate("sources") },
+                            onLlm = { nav.navigate("llm") },
+                            onUsage = { nav.navigate("usage") },
+                        )
+                    }
+                    composable("llm") { LlmSettingsScreen(vm, onBack = { nav.popBackStack() }) }
+                    composable("usage") { UsageScreen(vm, onBack = { nav.popBackStack() }) }
                     composable("sources") { SourcesScreen(vm, onBack = { nav.popBackStack() }) }
                 }
             }

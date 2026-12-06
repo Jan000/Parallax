@@ -25,6 +25,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -63,15 +64,16 @@ fun StoryScreen(vm: AppViewModel, onBack: () -> Unit) {
             when (val s = story) {
                 Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 is Load.Err -> Text(s.message, Modifier.align(Alignment.Center).padding(24.dp), color = MaterialTheme.colorScheme.error)
-                is Load.Ok -> StoryBody(s.value, bubbles)
+                is Load.Ok -> StoryBody(s.value, bubbles, vm)
             }
         }
     }
 }
 
 @Composable
-private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>) {
+private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
     val ctx = LocalContext.current
+    val analyzing by vm.analyzing.collectAsStateWithLifecycle()
     val bubbleById = bubbles.associateBy { it.id }
     val covById = s.coverage.associateBy { it.bubbleId }
     val grouped = s.articles.groupBy { it.bubbleId }.toSortedMap(compareBy { id -> bubbles.indexOfFirst { it.id == id } })
@@ -107,28 +109,47 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>) {
                     SectionLabel("Zusammenfassung")
                     Text(it, style = MaterialTheme.typography.bodyLarge)
                 }
-                JsonSection("Gesicherte Fakten", a.facts)
-                JsonSection("Unbestätigte Behauptungen", a.claims)
-                JsonSection("Meinungen & Wertungen", a.opinions)
+                val byId = s.articles.associateBy { it.id }
+                JsonSection("Gesicherte Fakten", a.facts, byId)
+                JsonSection("Unbestätigte Behauptungen", a.claims, byId)
+                JsonSection("Meinungen & Wertungen", a.opinions, byId)
                 if (a.framing.isNotEmpty()) {
                     SectionLabel("Framing je Bubble")
-                    a.framing.forEach { FramingItem(it, bubbles) }
+                    a.framing.forEach { FramingItem(it, bubbles, byId) }
                 }
                 a.missingContext?.let {
                     SectionLabel("Fehlender Kontext")
                     Text(it, style = MaterialTheme.typography.bodyMedium)
                 }
                 Spacer(Modifier.height(4.dp))
-                Text("Analyse: ${a.model} · ${relativeTime(a.createdAt)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Analyse: ${modelName(a.model)} · ${relativeTime(a.createdAt)} · KI-generiert, Quellen prüfen", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             item {
                 SectionLabel("Analyse")
                 Text(
-                    "Für diese Story liegt noch keine Fakten-/Framing-Analyse vor. Analysen werden nur für relevante Storys mit mehreren Bubbles erstellt.",
+                    "Für diese Story liegt noch keine Fakten-/Framing-Analyse vor. Automatisch analysiert werden nur Top-Storys mit mehreren Bubbles.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(Modifier.height(10.dp))
+                val running = analyzing?.status == "running"
+                OutlinedButton(onClick = { vm.analyzeStory(s.id) }, enabled = !running) {
+                    Text(if (running) "Analysiere … (bis ~1 Min.)" else "Jetzt analysieren")
+                }
+                analyzing?.takeIf { it.status != "running" && it.status != "ok" }?.let { r ->
+                    Text(
+                        when (r.status) {
+                            "blocked" -> "Nicht gestartet: ${r.detail}"
+                            "dry_run" -> "Nur Schätzung: ${r.detail}"
+                            "refused" -> "Vom Modell abgelehnt: ${r.detail}"
+                            else -> "Fehler: ${r.detail}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
             }
         }
 
@@ -171,27 +192,50 @@ private fun JsonElement.field(name: String): String? = (this as? JsonObject)?.ge
 private fun JsonElement.asText(): String =
     field("text") ?: field("statement") ?: field("claim") ?: (this as? JsonPrimitive)?.content ?: toString()
 
+private fun JsonElement.articleIds(): List<Long> =
+    ((this as? JsonObject)?.get("article_ids") as? kotlinx.serialization.json.JsonArray)?.mapNotNull { it.jsonPrimitive.content.toLongOrNull() } ?: emptyList()
+
+/** Belegende Originalartikel als antippbare Quellenliste (Links stammen aus der DB, nicht vom LLM). */
 @Composable
-private fun JsonSection(title: String, items: List<JsonElement>) {
+private fun SourceLinks(el: JsonElement, articles: Map<Long, ArticleOut>) {
+    val ctx = LocalContext.current
+    val arts = el.articleIds().mapNotNull { articles[it] }.distinctBy { it.sourceId }
+    if (arts.isEmpty()) return
+    Row(Modifier.padding(top = 2.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+        arts.take(5).forEach { art ->
+            Text(
+                art.sourceName,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary,
+                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                modifier = Modifier.clickable { openUrl(ctx, art.url) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun JsonSection(title: String, items: List<JsonElement>, articles: Map<Long, ArticleOut>) {
     if (items.isEmpty()) return
     SectionLabel(title)
     items.forEach { el ->
-        Row(Modifier.padding(vertical = 3.dp)) {
+        Row(Modifier.padding(vertical = 4.dp)) {
             Text("–", Modifier.width(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Column {
                 Text(el.asText(), style = MaterialTheme.typography.bodyMedium)
                 el.field("by")?.let { Text("laut $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                SourceLinks(el, articles)
             }
         }
     }
 }
 
 @Composable
-private fun FramingItem(el: JsonElement, bubbles: List<Bubble>) {
+private fun FramingItem(el: JsonElement, bubbles: List<Bubble>, articles: Map<Long, ArticleOut>) {
     val slug = el.field("bubble")
     val b = bubbles.firstOrNull { it.slug == slug || it.name == slug }
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Box(Modifier.width(3.dp).fillMaxHeight().height(48.dp).background(b?.let { bubbleColor(it.color) } ?: MaterialTheme.colorScheme.outline))
+    Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).padding(vertical = 6.dp)) {
+        Box(Modifier.width(3.dp).fillMaxHeight().background(b?.let { bubbleColor(it.color) } ?: MaterialTheme.colorScheme.outline))
         Spacer(Modifier.width(10.dp))
         Column {
             Text(b?.name ?: slug ?: "", style = MaterialTheme.typography.labelLarge)
@@ -201,6 +245,7 @@ private fun FramingItem(el: JsonElement, bubbles: List<Bubble>) {
                 val words = runCatching { (w as kotlinx.serialization.json.JsonArray).joinToString(", ") { "„${it.jsonPrimitive.content}“" } }.getOrNull()
                 words?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
+            SourceLinks(el, articles)
         }
     }
 }

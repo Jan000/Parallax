@@ -1,0 +1,210 @@
+"""Fakten-/Framing-Analyse einer Story per LLM.
+
+Artikel werden im Prompt mit Kurz-IDs (A1, A2, …) referenziert; das Modell gibt nur diese IDs zurück.
+Links zu Originalquellen entstehen ausschließlich aus der DB – das LLM erzeugt nie URLs.
+"""
+
+import logging
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import Article, Bubble, LlmSettings, Source, Story, StoryAnalysis
+from app.db.session import SessionLocal
+from app.llm.budget import period_starts
+from app.llm.client import CallResult, api_key_configured, structured_call
+
+log = logging.getLogger(__name__)
+
+MAX_ARTICLES = 10
+PER_BUBBLE = 2
+BODY_CHARS = 1500
+
+
+# ---------- Ausgabeschema ----------
+class Fact(BaseModel):
+    text: str = Field(description="Gesicherte Tatsache, nüchtern formuliert")
+    refs: list[str] = Field(description="Kurz-IDs der belegenden Artikel, z. B. ['A1','A4']")
+
+
+class Claim(BaseModel):
+    text: str = Field(description="Unbestätigte oder umstrittene Behauptung")
+    by: str = Field(description="Wer behauptet das (Person/Institution/Medium)")
+    refs: list[str]
+
+
+class Opinion(BaseModel):
+    text: str = Field(description="Wertung, Kommentar oder Einschätzung")
+    by: str = Field(description="Wer vertritt diese Meinung")
+    refs: list[str]
+
+
+class Framing(BaseModel):
+    bubble: str = Field(description="Bubble-Slug aus der Liste")
+    emphasis: str = Field(description="Worauf legt diese Bubble den Schwerpunkt, was lässt sie weg")
+    tone: str = Field(description="Tonfall in wenigen Worten")
+    wording: list[str] = Field(description="Bis zu 4 charakteristische Wörter/Wendungen wörtlich aus den Artikeln")
+    refs: list[str]
+
+
+class StoryAnalysisOut(BaseModel):
+    neutral_headline: str = Field(description="Neutrale, sachliche Überschrift ohne Clickbait, max. 90 Zeichen")
+    summary: str = Field(description="2–4 Sätze neutrale Zusammenfassung des Ereignisses")
+    facts: list[Fact]
+    claims: list[Claim]
+    opinions: list[Opinion]
+    framing: list[Framing]
+    missing_context: str = Field(description="Wichtiger Kontext, der in den Artikeln fehlt oder nur einseitig vorkommt; leer wenn nichts")
+
+
+SYSTEM_PROMPT = """Du bist ein unparteiischer Nachrichtenanalyst. Du erhältst mehrere Artikel verschiedener Medien zum selben Ereignis. Jeder Artikel gehört zu einer Medien-Bubble (politisch-publizistisches Spektrum).
+
+Deine Aufgabe ist es, Fakten von Behauptungen, Meinungen und Framing zu trennen, damit der Leser sich selbst ein Bild machen kann. Wichtig dabei:
+
+- Stütze dich ausschließlich auf die gelieferten Artikel. Ergänze kein Wissen von außen; wenn etwas nur in einer Quelle steht oder sich widerspricht, ist es eine Behauptung, keine Tatsache.
+- „Fakten“ sind Aussagen, die von mehreren unabhängigen Quellen übereinstimmend berichtet werden oder aus einer Primärquelle (Behörde, Gericht, Statistik, offizielle Mitteilung) stammen.
+- „Behauptungen“ sind zugeschriebene, unbestätigte oder umstrittene Aussagen; nenne immer, wer sie aufstellt.
+- „Meinungen“ sind Wertungen und Kommentare (auch von Journalisten); nenne, wer sie vertritt.
+- „Framing“: Beschreibe für jede vertretene Bubble sachlich, welche Aspekte sie betont, welche sie weglässt und in welchem Ton sie berichtet. Zitiere charakteristische Formulierungen wörtlich. Bewerte keine Bubble als besser oder schlechter.
+- Die neutrale Überschrift beschreibt nur, was passiert ist: keine wertenden Adjektive, keine Zuspitzung, keine Frage, kein Doppelpunkt-Teaser.
+- Manche Artikel liegen nur als Teaser vor (gekennzeichnet); leite daraus keine Aussagen über weggelassene Inhalte ab.
+- Verweise auf Artikel nur über deren Kurz-IDs (A1, A2, …). Erfinde keine IDs und keine Links.
+- Schreibe auf Deutsch, auch wenn Artikel in anderen Sprachen vorliegen. Sei knapp: höchstens 8 Fakten, 6 Behauptungen, 5 Meinungen."""
+
+
+def select_articles(rows: list[tuple[Article, str, str, str]]) -> list[tuple[Article, str, str, str]]:
+    """Ausgewogene Auswahl: je Bubble bis zu PER_BUBBLE Artikel (Volltext bevorzugt, verschiedene Quellen), max. MAX_ARTICLES."""
+    by_bubble: dict[str, list] = defaultdict(list)
+    for r in sorted(rows, key=lambda r: (r[0].is_teaser_only, r[0].published_at or r[0].fetched_at)):
+        by_bubble[r[3]].append(r)
+    picked, seen_sources = [], set()
+    for round_ in range(PER_BUBBLE):
+        for bubble, lst in by_bubble.items():
+            for r in lst:
+                if r[0].source_id not in seen_sources and len(picked) < MAX_ARTICLES:
+                    picked.append(r)
+                    seen_sources.add(r[0].source_id)
+                    break
+    return picked
+
+
+def build_prompt(story: Story, picked: list[tuple[Article, str, str, str]], bubbles: list[Bubble]) -> tuple[str, dict[str, int]]:
+    ref_map: dict[str, int] = {}
+    parts = ["Bubbles (Slug – Name):"]
+    parts += [f"- {b.slug} – {b.name}" for b in bubbles]
+    parts.append("\nArtikel:")
+    for i, (a, src_name, bubble_name, bubble_slug) in enumerate(picked, 1):
+        ref = f"A{i}"
+        ref_map[ref] = a.id
+        when = (a.published_at or a.fetched_at).strftime("%d.%m.%Y %H:%M")
+        body = (a.body_text or "")[:BODY_CHARS]
+        parts.append(
+            f"\n[{ref}] {src_name} | Bubble: {bubble_slug} | {when}{' | NUR TEASER' if a.is_teaser_only else ''}\n"
+            f"Titel: {a.title}\n" + (f"Vorspann: {a.lead}\n" if a.lead else "") + (f"Text (Auszug): {body}\n" if body else "")
+        )
+    return "\n".join(parts), ref_map
+
+
+def _map_refs(items: list[BaseModel], ref_map: dict[str, int]) -> list[dict]:
+    out = []
+    for it in items:
+        d = it.model_dump()
+        d["article_ids"] = [ref_map[r] for r in d.pop("refs") if r in ref_map]
+        out.append(d)
+    return out
+
+
+async def analyze_story(story_id: int, *, model: str | None = None, dry_run: bool = False) -> CallResult:
+    async with SessionLocal() as s:
+        cfg = await s.get(LlmSettings, 1)
+        story = await s.get(Story, story_id)
+        bubbles = (await s.scalars(select(Bubble).order_by(Bubble.sort))).all()
+        rows = (
+            await s.execute(
+                select(Article, Source.name, Bubble.name, Bubble.slug)
+                .join(Source, Source.id == Article.source_id)
+                .join(Bubble, Bubble.id == Source.bubble_id)
+                .where(Article.story_id == story_id)
+            )
+        ).all()
+        picked = select_articles([tuple(r) for r in rows])
+        user, ref_map = build_prompt(story, picked, list(bubbles))
+        res = await structured_call(
+            s, cfg, system=SYSTEM_PROMPT, user=user, schema=StoryAnalysisOut, purpose="story_analysis", ref_id=story_id, model=model, dry_run=dry_run
+        )
+        if res.status == "ok" and res.parsed:
+            out: StoryAnalysisOut = res.parsed
+            slugs = {b.slug for b in bubbles}
+            version = (await s.scalar(select(func.max(StoryAnalysis.version)).where(StoryAnalysis.story_id == story_id)) or 0) + 1
+            s.add(
+                StoryAnalysis(
+                    story_id=story_id,
+                    version=version,
+                    model=res.model,
+                    neutral_headline=out.neutral_headline.strip(),
+                    summary=out.summary.strip(),
+                    facts=_map_refs(out.facts, ref_map),
+                    claims=_map_refs(out.claims, ref_map),
+                    opinions=_map_refs(out.opinions, ref_map),
+                    framing=[f for f in _map_refs(out.framing, ref_map) if f["bubble"] in slugs],
+                    missing_context=out.missing_context.strip() or None,
+                    input_article_ids=list(ref_map.values()),
+                )
+            )
+            story.analysis_needed = False
+        await s.commit()
+        return res
+
+
+async def stories_needing_analysis(s: AsyncSession, cfg: LlmSettings, limit: int) -> list[int]:
+    """Top-Storys mit genug Quellen aus ≥ 2 Bubbles, die noch keine (oder eine veraltete) Analyse haben."""
+    since = datetime.now(UTC) - timedelta(hours=36)
+    cands = (
+        await s.execute(
+            select(Story.id, Story.source_count, Story.bubble_count)
+            .where(Story.status == "active", Story.is_top, Story.source_count >= cfg.min_sources, Story.bubble_count >= 2, Story.last_updated >= since)
+            .order_by(Story.relevance_score.desc())
+        )
+    ).all()
+    out = []
+    for sid, src_count, bub_count in cands:
+        last = await s.scalar(select(StoryAnalysis).where(StoryAnalysis.story_id == sid).order_by(StoryAnalysis.version.desc()).limit(1))
+        if last is None:
+            out.append(sid)
+        else:
+            # Re-Analyse nur bei deutlicher Änderung seit der letzten Analyse: neue Bubble oder +50 % Quellen
+            then = (
+                await s.execute(
+                    select(func.count(func.distinct(Article.source_id)), func.count(func.distinct(Source.bubble_id)))
+                    .join(Source, Source.id == Article.source_id)
+                    .where(Article.story_id == sid, Article.fetched_at <= last.created_at)
+                )
+            ).one()
+            if bub_count > then[1] or src_count >= 1.5 * max(then[0], 1):
+                out.append(sid)
+        if len(out) >= limit:
+            break
+    return out
+
+
+async def run_analysis_batch(max_calls: int = 3) -> dict:
+    async with SessionLocal() as s:
+        cfg = await s.get(LlmSettings, 1)
+        if not cfg or not cfg.enabled:
+            return {"skipped": "disabled"}
+        if not api_key_configured():
+            return {"skipped": "kein API-Key"}
+        day0, _ = period_starts()
+        done_today = await s.scalar(select(func.count()).select_from(StoryAnalysis).where(StoryAnalysis.created_at >= day0)) or 0
+        room = max(0, cfg.top_n_per_day - done_today)
+        ids = await stories_needing_analysis(s, cfg, min(room, max_calls)) if room else []
+    results = {}
+    for sid in ids:
+        res = await analyze_story(sid)
+        results[sid] = res.status
+        if res.status in ("blocked", "dry_run"):
+            break  # Budget erschöpft bzw. kein Key → nicht weiter versuchen
+    return {"analyzed": results, "remaining_today": room - sum(1 for v in results.values() if v == "ok")}

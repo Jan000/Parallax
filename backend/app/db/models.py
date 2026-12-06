@@ -204,13 +204,15 @@ class LlmSettings(Base):
     __tablename__ = "llm_settings"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    primary_model: Mapped[str] = mapped_column(String(128), default="")
-    fallback_model: Mapped[str] = mapped_column(String(128), default="")
+    primary_model: Mapped[str] = mapped_column(String(128), default="claude-opus-5-5")
+    fallback_model: Mapped[str] = mapped_column(String(128), default="claude-sonnet-5-5")
     local_model: Mapped[str | None] = mapped_column(String(128))
     daily_budget_eur: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=Decimal("0.10"))
     monthly_budget_eur: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=Decimal("2.00"))
     warn_pct: Mapped[int] = mapped_column(SmallInteger, default=80)
     top_n_per_day: Mapped[int] = mapped_column(SmallInteger, default=20)
+    effort: Mapped[str] = mapped_column(String(8), default="medium", server_default="medium")  # low | medium | high
+    min_sources: Mapped[int] = mapped_column(SmallInteger, default=4, server_default="4")  # Mindestquellen für Analyse
     usd_eur_rate: Mapped[Decimal] = mapped_column(Numeric(8, 4), default=Decimal("0.92"))
     # optionale Preis-Overrides: {"model": {"in": usd_per_mtok, "out": usd_per_mtok}}
     price_overrides: Mapped[dict] = mapped_column(JSONB, default=dict)
@@ -226,6 +228,10 @@ class LlmUsage(Base):
     ref_id: Mapped[int | None] = mapped_column(BigInteger)
     tokens_in: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    served_model: Mapped[str | None] = mapped_column(String(128))  # bei Refusal-Fallback abweichend
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
     cost_eur: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0))
     status: Mapped[str] = mapped_column(String(16))  # ok | error | blocked | dry_run
     detail: Mapped[str | None] = mapped_column(Text)
