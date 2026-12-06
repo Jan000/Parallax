@@ -52,7 +52,7 @@ import net.jandev.parallax.data.StoryDetail
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StoryScreen(vm: AppViewModel, onBack: () -> Unit) {
+fun StoryScreen(vm: AppViewModel, onBack: () -> Unit, onAsk: (id: Long, title: String) -> Unit = { _, _ -> }) {
     val story by vm.story.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
     Scaffold(
@@ -62,6 +62,7 @@ fun StoryScreen(vm: AppViewModel, onBack: () -> Unit) {
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") } },
                 actions = {
                     (story as? Load.Ok)?.value?.let { st ->
+                        IconButton(onClick = { onAsk(st.id, st.analysis?.neutralHeadline ?: st.headline) }) { Icon(ChatIcon, "Fragen") }
                         ShareMenu(st.analysis?.neutralHeadline ?: st.headline, pdf = { vm.exportPdf("/stories/${st.id}/export.pdf") }) { level ->
                             storyShareText(st, bubbles, level)
                         }

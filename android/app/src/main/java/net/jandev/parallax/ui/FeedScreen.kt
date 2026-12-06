@@ -65,6 +65,7 @@ fun FeedScreen(
     onDossiers: () -> Unit,
     onOpenGroup: (Long, String) -> Unit,
     onGroupingSettings: () -> Unit,
+    onChat: () -> Unit = {},
 ) {
     val tab by vm.feedTab.collectAsStateWithLifecycle()
     val credit by vm.credit.collectAsStateWithLifecycle()
@@ -99,6 +100,7 @@ fun FeedScreen(
                         searchOpen = !searchOpen
                         if (searchOpen) vm.setFeedTab(2)  // Suche läuft über die Meldungsliste
                     }) { Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, "Suche") }
+                    IconButton(onClick = onChat) { Icon(ChatIcon, "Recherche") }
                     IconButton(onClick = onDossiers) { Icon(DossierIcon, "Dossiers") }
                     IconButton(onClick = onLibrary) { Icon(BookmarkBorderIcon, "Bibliothek") }
                     IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Einstellungen") }

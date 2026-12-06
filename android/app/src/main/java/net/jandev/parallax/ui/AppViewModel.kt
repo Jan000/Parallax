@@ -741,6 +741,145 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+    // ---------- Recherche-Assistent ----------
+    private val _chats = MutableStateFlow<Load<List<net.jandev.parallax.data.ChatSession>>>(Load.Loading)
+    val chats: StateFlow<Load<List<net.jandev.parallax.data.ChatSession>>> = _chats.asStateFlow()
+    private val _chat = MutableStateFlow(ChatUi())
+    val chat: StateFlow<ChatUi> = _chat.asStateFlow()
+    private val _chatSettings = MutableStateFlow<Load<net.jandev.parallax.data.ChatSettings>>(Load.Loading)
+    val chatSettings: StateFlow<Load<net.jandev.parallax.data.ChatSettings>> = _chatSettings.asStateFlow()
+    private var chatJob: Job? = null
+
+    fun loadChats() {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.chatSessions() }.onSuccess { _chats.value = Load.Ok(it) }
+                .onFailure { if (_chats.value !is Load.Ok) _chats.value = Load.Err(it.message ?: "Fehler") }
+        }
+    }
+
+    fun loadChatSettings() {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.chatSettings() }.onSuccess { _chatSettings.value = Load.Ok(it) }
+                .onFailure { if (_chatSettings.value !is Load.Ok) _chatSettings.value = Load.Err(it.message ?: "Fehler") }
+            if ((_llm.value as? Load.Ok) == null) loadLlm()
+        }
+    }
+
+    suspend fun saveChatSettings(u: net.jandev.parallax.data.ChatSettingsUpdate): Result<Unit> {
+        val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
+        return runCatching { _chatSettings.value = Load.Ok(a.saveChatSettings(u)) }
+    }
+
+    /** Gespräch öffnen (id) oder neues mit Kontext anlegen (kind/id/title, z. B. aus einer Story). */
+    fun openChat(id: Long?, context: Map<String, String> = emptyMap(), firstQuestion: String? = null) {
+        val a = api ?: return
+        chatJob?.cancel()
+        _chat.value = ChatUi(loading = true, context = context)
+        viewModelScope.launch {
+            runCatching {
+                if (id != null) a.chat(id)
+                else {
+                    // neues Gespräch erst beim ersten Senden anlegen (keine leeren Gespräche)
+                    null
+                }
+            }.onSuccess { d -> _chat.value = ChatUi(detail = d, context = context) ; if (firstQuestion != null) sendChat(firstQuestion) }
+                .onFailure { _chat.value = ChatUi(error = it.message ?: "Fehler") }
+        }
+    }
+
+    fun deleteChat(id: Long) {
+        val a = api ?: return
+        viewModelScope.launch { runCatching { a.deleteChat(id) }; loadChats() }
+    }
+
+    private fun reloadChat(id: Long, error: String? = null) {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.chat(id) }.onSuccess { d -> _chat.update { it.copy(detail = d, live = null, busy = false, error = error) } }
+                .onFailure { e -> _chat.update { it.copy(live = null, busy = false, error = error ?: e.message) } }
+            refreshCreditBanner()
+        }
+    }
+
+    /** SSE-Ereignisse einer laufenden Antwort in den Live-Zustand übernehmen; am Ende Gespräch neu laden. */
+    private fun runStream(sessionId: Long, flow: kotlinx.coroutines.flow.Flow<Pair<String, String>>) {
+        chatJob = viewModelScope.launch {
+            var err: String? = null
+            runCatching {
+                flow.collect { (ev, data) ->
+                    val j = net.jandev.parallax.data.ApiJson
+                    when (ev) {
+                        "text" -> { val d = j.decodeFromString<net.jandev.parallax.data.ChatDelta>(data).delta
+                            _chat.update { it.copy(live = it.live?.copy(text = it.live.text + d, thinking = false)) } }
+                        "thinking" -> _chat.update { it.copy(live = it.live?.copy(thinking = true)) }
+                        "round" -> _chat.update { it.copy(live = it.live?.copy(thinking = true, text = if (it.live.text.isEmpty()) "" else it.live.text + "\n\n")) }
+                        "tool" -> { val t = j.decodeFromString<net.jandev.parallax.data.ChatToolEvent>(data)
+                            _chat.update { st ->
+                                val l = st.live ?: return@update st
+                                val idx = l.tools.indexOfLast { it.name == t.name && it.status != "done" && it.status != "failed" }
+                                val tools = if (idx >= 0) l.tools.toMutableList().also { it[idx] = t } else l.tools + t
+                                st.copy(live = l.copy(tools = tools))
+                            } }
+                        "attachment" -> { val att = j.decodeFromString<net.jandev.parallax.data.ChatAttachment>(data)
+                            _chat.update { it.copy(live = it.live?.copy(attachments = it.live.attachments + att)) } }
+                        "confirm", "action" -> { val act = j.decodeFromString<net.jandev.parallax.data.ChatAction>(data)
+                            _chat.update { it.copy(live = it.live?.copy(actions = it.live.actions.filter { a -> a.id != act.id } + act)) } }
+                        "error" -> err = j.decodeFromString<net.jandev.parallax.data.ChatError>(data).message
+                    }
+                }
+            }.onFailure { if (it !is kotlinx.coroutines.CancellationException) err = it.message ?: "Verbindung abgebrochen" }
+            reloadChat(sessionId, err)
+            loadChats()
+        }
+    }
+
+    fun sendChat(text: String) {
+        val a = api ?: return
+        val q = text.trim()
+        if (q.isEmpty() || _chat.value.busy) return
+        _chat.update { it.copy(busy = true, error = null, live = LiveTurn(userText = q, thinking = true)) }
+        viewModelScope.launch {
+            val st = _chat.value
+            val id = st.detail?.id ?: runCatching { a.createChat(net.jandev.parallax.data.ChatSessionIn("", st.context)) }
+                .getOrElse { e -> _chat.update { it.copy(busy = false, live = null, error = e.message) }; return@launch }.id
+                .also { newId -> _chat.update { it.copy(detail = net.jandev.parallax.data.ChatDetail(newId, model = "")) } }
+            runStream(id, a.chatAsk(id, q))
+        }
+    }
+
+    fun decideChat(actionId: Long, confirm: Boolean, model: String, overrideBudget: Boolean) {
+        val a = api ?: return
+        val id = _chat.value.detail?.id ?: return
+        if (_chat.value.busy) return
+        _chat.update { it.copy(busy = true, error = null, live = LiveTurn(thinking = confirm)) }
+        runStream(id, a.chatDecide(actionId, net.jandev.parallax.data.ChatDecision(if (confirm) "confirm" else "decline", model, overrideBudget)))
+    }
+
+    fun stopChatStream() { chatJob?.cancel(); _chat.value.detail?.id?.let { reloadChat(it) } }
+
+    suspend fun chatPdf(path: String): Pair<String, ByteArray> = (api ?: error("Kein Server")).downloadPdf(path)
 }
+
+/** Zustand des geöffneten Gesprächs: gespeicherter Verlauf + gerade gestreamte Antwort. */
+data class ChatUi(
+    val detail: net.jandev.parallax.data.ChatDetail? = null,
+    val context: Map<String, String> = emptyMap(),
+    val loading: Boolean = false,
+    val busy: Boolean = false,
+    val live: LiveTurn? = null,
+    val error: String? = null,
+)
+
+data class LiveTurn(
+    val userText: String? = null,
+    val text: String = "",
+    val thinking: Boolean = false,
+    val tools: List<net.jandev.parallax.data.ChatToolEvent> = emptyList(),
+    val actions: List<net.jandev.parallax.data.ChatAction> = emptyList(),
+    val attachments: List<net.jandev.parallax.data.ChatAttachment> = emptyList(),
+)
+
 
 const val ALL_MIN_SOURCES = 3

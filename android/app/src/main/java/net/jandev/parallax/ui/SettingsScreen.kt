@@ -52,7 +52,7 @@ import net.jandev.parallax.data.ServerConfig
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onSources: () -> Unit, onLlm: () -> Unit, onUsage: () -> Unit, onGrouping: () -> Unit, onMedia: () -> Unit) {
+fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onSources: () -> Unit, onLlm: () -> Unit, onUsage: () -> Unit, onGrouping: () -> Unit, onMedia: () -> Unit, onChat: () -> Unit = {}) {
     val server by vm.server.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var url by remember(server) { mutableStateOf(server?.url ?: "") }
@@ -80,6 +80,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onSources: () -> Unit, 
             SectionLabel("LLM & Budget")
             NavRow("Modelle & Budget", "Haupt-/Fallback-Modell, Effort, Tages- und Monatsbudget", onLlm)
             NavRow("Themen-Gruppierung (Startseite)", "An/aus, Modell, Zeitplan, eigenes Tagesbudget, Dubletten", onGrouping)
+            NavRow("Recherche-Assistent", "An/aus, Modell, Denktiefe, eigenes Tagesbudget", onChat)
             NavRow("Verbrauch", "Kosten und Tokens heute, im Monat und je Aufruf", onUsage)
         }
     }
@@ -98,7 +99,7 @@ private fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
 @Composable
 fun SimpleTopBar(title: String, onBack: () -> Unit, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {}) {
     TopAppBar(
-        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        title = { Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") } },
         actions = actions,
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),

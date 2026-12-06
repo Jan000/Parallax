@@ -2,6 +2,7 @@ package net.jandev.parallax.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
@@ -172,7 +173,7 @@ internal fun sseLines(client: okhttp3.OkHttpClient, req: okhttp3.Request): Flow<
     val t = Thread {
         runCatching {
             call.execute().use { r ->
-                if (!r.isSuccessful) throw ApiException(r.code, "Live-Ticker: HTTP ${r.code}")
+                if (!r.isSuccessful) throw ApiException(r.code, errorMessage(r.code, r.body.string()))
                 val src = r.body.source()
                 var event = "message"
                 val data = StringBuilder()
@@ -180,7 +181,7 @@ internal fun sseLines(client: okhttp3.OkHttpClient, req: okhttp3.Request): Flow<
                     val line = src.readUtf8Line() ?: break
                     when {
                         line.isEmpty() -> {
-                            if (data.isNotEmpty()) trySend(event to data.toString())
+                            if (data.isNotEmpty()) trySendBlocking(event to data.toString())  // blockiert statt bei vollem Puffer zu verwerfen
                             event = "message"; data.clear()
                         }
                         line.startsWith("event:") -> event = line.substringAfter(':').trim()

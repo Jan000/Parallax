@@ -239,7 +239,7 @@ async def list_analyses(
 # ---------- Kompletter Verlauf ----------
 PURPOSE_LABEL = {
     "story_analysis": "Story-Analyse", "topic_analysis": "Themen-Analyse", "dossier_update": "Dossier-Update", "story_grouping": "Themen-Gruppierung",
-    "translation": "Übersetzung Gedankengang",
+    "translation": "Übersetzung Gedankengang", "chat": "Recherche-Assistent",
 }
 
 
@@ -260,11 +260,15 @@ async def usage_history(
     story_ids = {r.ref_id for r in rows if r.purpose == "story_analysis" and r.ref_id}
     topic_ids = {r.ref_id for r in rows if r.purpose == "topic_analysis" and r.ref_id}
     dossier_ids = {r.ref_id for r in rows if r.purpose == "dossier_update" and r.ref_id}
+    chat_ids = {r.ref_id for r in rows if r.purpose == "chat" and r.ref_id}
     stories = dict((await s.execute(select(Story.id, Story.title).where(Story.id.in_(story_ids or {0})))).all())
     topics = dict((await s.execute(select(TopicAnalysis.id, TopicAnalysis.query).where(TopicAnalysis.id.in_(topic_ids or {0})))).all())
     from app.db.models import Dossier
 
     dossier_names = dict((await s.execute(select(Dossier.id, Dossier.name).where(Dossier.id.in_(dossier_ids or {0})))).all())
+    from app.db.models import ChatSession
+
+    chat_titles = dict((await s.execute(select(ChatSession.id, ChatSession.title).where(ChatSession.id.in_(chat_ids or {0})))).all())
 
     totals = (
         await s.execute(
@@ -283,7 +287,7 @@ async def usage_history(
                 "purpose_label": PURPOSE_LABEL.get(r.purpose, r.purpose),
                 "ref_id": r.ref_id,
                 "ref_label": stories.get(r.ref_id) if r.purpose == "story_analysis" else topics.get(r.ref_id) if r.purpose == "topic_analysis"
-                else dossier_names.get(r.ref_id) if r.purpose == "dossier_update" else None,
+                else dossier_names.get(r.ref_id) if r.purpose == "dossier_update" else chat_titles.get(r.ref_id) if r.purpose == "chat" else None,
                 "model": r.model,
                 "served_model": r.served_model,
                 "status": r.status,

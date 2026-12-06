@@ -325,7 +325,7 @@ private fun MatchPreview(m: MatchResult) {
 // ---------------- Detail ----------------
 
 @Composable
-fun DossierDetailScreen(vm: AppViewModel, onBack: () -> Unit, onEdit: (Long) -> Unit, onOpenStory: (Long) -> Unit) {
+fun DossierDetailScreen(vm: AppViewModel, onBack: () -> Unit, onEdit: (Long) -> Unit, onOpenStory: (Long) -> Unit, onAsk: (id: Long, title: String) -> Unit = { _, _ -> }) {
     val state by vm.dossier.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -338,6 +338,7 @@ fun DossierDetailScreen(vm: AppViewModel, onBack: () -> Unit, onEdit: (Long) -> 
     Scaffold(topBar = {
         SimpleTopBar(d?.name ?: "Dossier", onBack) {
             if (d?.current != null) ShareMenu(d.name, pdf = { vm.exportPdf("/dossiers/${d.id}/export.pdf?version=${d.current.version}") }) { level -> dossierShareText(d, bubbles, level) }
+            if (d != null) IconButton(onClick = { onAsk(d.id, d.name) }) { Icon(ChatIcon, "Fragen") }
             if (d != null) IconButton(onClick = { onEdit(d.id) }) { Icon(Icons.Filled.Edit, "Bearbeiten") }
         }
     }) { pad ->

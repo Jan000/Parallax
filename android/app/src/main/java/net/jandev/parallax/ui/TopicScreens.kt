@@ -240,13 +240,14 @@ private fun PreviewCard(p: TopicPreview, vm: AppViewModel) {
 // ---------------- Ergebnis ----------------
 
 @Composable
-fun TopicDetailScreen(vm: AppViewModel, onBack: () -> Unit, onReanalyze: (String, Int) -> Unit = { _, _ -> }) {
+fun TopicDetailScreen(vm: AppViewModel, onBack: () -> Unit, onReanalyze: (String, Int) -> Unit = { _, _ -> }, onAsk: (id: Long, title: String) -> Unit = { _, _ -> }) {
     val state by vm.topic.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
     val t = (state as? Load.Ok)?.value
     Scaffold(topBar = {
         SimpleTopBar("Themen-Analyse", onBack) {
+            if (t?.result != null) androidx.compose.material3.IconButton(onClick = { onAsk(t.id, t.title ?: t.query) }) { androidx.compose.material3.Icon(ChatIcon, "Fragen") }
             if (t?.result != null) ShareMenu(t.title ?: t.query, pdf = { vm.exportPdf("/topics/${t.id}/export.pdf") }) { level -> topicShareText(t, bubbles, level) }
             if (t != null) FavoriteStar(favorites.any { it.query.equals(t.query, ignoreCase = true) }) { vm.toggleFavorite(t.query, days = t.days) }
         }

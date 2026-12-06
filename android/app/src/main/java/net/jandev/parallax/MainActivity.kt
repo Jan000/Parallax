@@ -41,6 +41,10 @@ class MainActivity : ComponentActivity() {
             androidx.compose.runtime.LaunchedEffect(showImages) { net.jandev.parallax.ui.ImagePrefs.show = showImages }
             ParallaxTheme {
                 val nav = rememberNavController()
+                // „Fragen“ aus Story/Thema/Dossier/Dachthema: neues Gespräch mit Bezug
+                fun ask(kind: String, id: Long, title: String) {
+                    vm.openChat(null, mapOf("kind" to kind, "id" to id.toString(), "title" to title)); nav.navigate("chat")
+                }
                 NavHost(nav, startDestination = "feed") {
                     composable("feed") {
                         FeedScreen(
@@ -52,11 +56,13 @@ class MainActivity : ComponentActivity() {
                             onDossiers = { nav.navigate("dossiers") },
                             onOpenGroup = { id, label -> vm.openGroup(id); nav.navigate("group/${android.net.Uri.encode(label)}") },
                             onGroupingSettings = { nav.navigate("grouping") },
+                            onChat = { nav.navigate("chats") },
                         )
                     }
                     composable("group/{label}") { e ->
                         GroupScreen(vm, e.arguments?.getString("label") ?: "Thema", onBack = { nav.popBackStack() },
-                            onOpenStory = { id -> vm.openStory(id); nav.navigate("story") })
+                            onOpenStory = { id -> vm.openStory(id); nav.navigate("story") },
+                            onAsk = { id, t -> ask("group", id, t) })
                     }
                     composable("grouping") {
                         GroupingSettingsScreen(vm, onBack = { nav.popBackStack() })
@@ -70,6 +76,7 @@ class MainActivity : ComponentActivity() {
                             onBack = { vm.closeDossier(); nav.popBackStack() },
                             onEdit = { id -> nav.navigate("dossier_edit/$id") },
                             onOpenStory = { id -> vm.openStory(id); nav.navigate("story") },
+                            onAsk = { id, t -> ask("dossier", id, t) },
                         )
                     }
                     composable("dossier_edit/{id}") { e ->
@@ -85,7 +92,7 @@ class MainActivity : ComponentActivity() {
                             onDeleted = { vm.closeDossier(); nav.popBackStack("dossiers", inclusive = false) },
                         )
                     }
-                    composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }) }
+                    composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }, onAsk = { id, t -> ask("story", id, t) }) }
                     composable("settings") {
                         SettingsScreen(
                             vm,
@@ -95,6 +102,7 @@ class MainActivity : ComponentActivity() {
                             onUsage = { nav.navigate("usage") },
                             onGrouping = { nav.navigate("grouping") },
                             onMedia = { nav.navigate("media") },
+                            onChat = { nav.navigate("chat_settings") },
                         )
                     }
                     composable("topic_new") {
@@ -107,7 +115,7 @@ class MainActivity : ComponentActivity() {
                         TopicDetailScreen(vm, onBack = { vm.closeTopic(); nav.popBackStack() }, onReanalyze = { q, d ->
                             vm.topicDraft = q to d
                             nav.navigate("topic_new")
-                        })
+                        }, onAsk = { id, t -> ask("topic", id, t) })
                     }
                     composable("llm") { LlmSettingsScreen(vm, onBack = { nav.popBackStack() }) }
                     composable("usage") { UsageScreen(vm, onBack = { nav.popBackStack() }, onHistory = { nav.navigate("history") }) }
@@ -142,6 +150,25 @@ class MainActivity : ComponentActivity() {
                     }
                     composable("sources") { SourcesScreen(vm, onBack = { nav.popBackStack() }, onYoutube = { nav.navigate("youtube_login") }) }
                     composable("media") { net.jandev.parallax.ui.MediaSettingsScreen(vm, onBack = { nav.popBackStack() }, onYoutube = { nav.navigate("youtube_login") }) }
+                    composable("chats") {
+                        net.jandev.parallax.ui.ChatListScreen(
+                            vm, onBack = { nav.popBackStack() },
+                            onOpen = { id -> vm.openChat(id); nav.navigate("chat") },
+                            onNew = { vm.openChat(null); nav.navigate("chat") },
+                            onSettings = { nav.navigate("chat_settings") },
+                        )
+                    }
+                    composable("chat") {
+                        net.jandev.parallax.ui.ChatScreen(vm, onBack = { nav.popBackStack() }, onInternalLink = { kind, id ->
+                            when (kind) {
+                                "story" -> { vm.openStory(id); nav.navigate("story") }
+                                "topic" -> { vm.openTopic(id); nav.navigate("topic") }
+                                "dossier" -> { vm.openDossier(id); nav.navigate("dossier") }
+                                "group" -> { vm.openGroup(id); nav.navigate("group/Thema") }
+                            }
+                        })
+                    }
+                    composable("chat_settings") { net.jandev.parallax.ui.ChatSettingsScreen(vm, onBack = { nav.popBackStack() }) }
                     composable("youtube_login") { net.jandev.parallax.ui.YoutubeLoginScreen(vm, onBack = { nav.popBackStack() }) }
                 }
             }

@@ -24,7 +24,7 @@ val ApiJson = Json {
 }
 
 /** FastAPI liefert Fehler als {"detail": "..."}; den Text anzeigen statt rohem JSON. */
-private fun errorMessage(code: Int, body: String): String {
+internal fun errorMessage(code: Int, body: String): String {
     val detail = runCatching {
         (ApiJson.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject)["detail"]
             ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
@@ -161,6 +161,25 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun ticker(id: Long, before: String? = null): TickerPage = get("/dossiers/$id/ticker", mapOf("before" to before))
     suspend fun dossierPreview(id: Long): DossierPreview = get("/dossiers/$id/update/preview")
     suspend fun startDossierUpdate(id: Long, r: DossierUpdateRequest): Map<String, String> = post("/dossiers/$id/update", r)
+
+    // ---------- Recherche-Assistent ----------
+    suspend fun chatSessions(): List<ChatSession> = get("/chat/sessions")
+    suspend fun createChat(r: ChatSessionIn): ChatSession = post("/chat/sessions", r)
+    suspend fun chat(id: Long): ChatDetail = get("/chat/sessions/$id")
+    suspend fun deleteChat(id: Long) = send("DELETE", "/chat/sessions/$id")
+    suspend fun chatSettings(): ChatSettings = get("/settings/chat")
+    suspend fun saveChatSettings(u: ChatSettingsUpdate): ChatSettings {
+        val json = ApiJson.encodeToString(u).toRequestBody("application/json".toMediaType())
+        return ApiJson.decodeFromString(call(Request.Builder().url(url("/settings/chat")).put(json).build()))
+    }
+
+    private fun ssePost(path: String, body: String): kotlinx.coroutines.flow.Flow<Pair<String, String>> =
+        sseLines(client, Request.Builder().url(url(path)).post(body.toRequestBody("application/json".toMediaType()))
+            .header("Authorization", "Bearer $token").header("Accept", "text/event-stream").build())
+
+    /** Frage stellen: Antwort als SSE-Ereignisse (text, thinking, tool, confirm, attachment, waiting, done, error). */
+    fun chatAsk(sessionId: Long, text: String) = ssePost("/chat/sessions/$sessionId/messages", ApiJson.encodeToString(ChatAsk(text)))
+    fun chatDecide(actionId: Long, d: ChatDecision) = ssePost("/chat/actions/$actionId", ApiJson.encodeToString(d))
 
     /** Live-Ticker (SSE): neue Einträge eines Dossiers. */
     fun tickerStream(dossierId: Long): kotlinx.coroutines.flow.Flow<TickerItem> =

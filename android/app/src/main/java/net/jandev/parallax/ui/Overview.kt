@@ -225,10 +225,16 @@ fun TopicIndex(vm: AppViewModel, onOpenGroup: (Long, String) -> Unit) {
 // ---------------- Themenseite ----------------
 
 @Composable
-fun GroupScreen(vm: AppViewModel, title: String, onBack: () -> Unit, onOpenStory: (Long) -> Unit) {
+fun GroupScreen(vm: AppViewModel, title: String, onBack: () -> Unit, onOpenStory: (Long) -> Unit, onAsk: (id: Long, title: String) -> Unit = { _, _ -> }) {
     val state by vm.group.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
-    Scaffold(topBar = { SimpleTopBar((state as? Load.Ok)?.value?.label ?: title, onBack) }) { pad ->
+    Scaffold(topBar = {
+        SimpleTopBar((state as? Load.Ok)?.value?.label ?: title, onBack) {
+            (state as? Load.Ok)?.value?.let { g ->
+                androidx.compose.material3.IconButton(onClick = { onAsk(g.id, g.label) }) { androidx.compose.material3.Icon(ChatIcon, "Fragen") }
+            }
+        }
+    }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (val s = state) {
                 Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))

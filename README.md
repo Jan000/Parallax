@@ -60,6 +60,14 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 - **Quelle per URL hinzufügen:** Webseite (RSS-Autodiscovery), Feed, YouTube-Kanal (auch `@Name` oder Video-Link) oder Podcast, mit Vorschau der letzten Einträge.
 - **Transkripte:** Mediathek-Untertitel, YouTube-Untertitel (nach Google-Anmeldung über das Handy) und lokales **Whisper** für Podcasts/Videos ohne Untertitel.
 
+### Recherche-Assistent (LLM, optional)
+- **Chat mit Werkzeugen:** Claude durchsucht Storys, Artikel und Transkripte (Volltext und semantisch), liest Analysen, Dachthemen und Dossiers und antwortet mit Quellenlinks. Die Links kommen aus der Datenbank. Interne Verweise (`parallax://story/…`) öffnen direkt die App-Ansicht.
+- **Live:** Die Antwort wird gestreamt (SSE), die laufenden Werkzeuge erscheinen als Chips.
+- **Aktionen nur mit Bestätigung:** neue Story- oder Themen-Analyse, Dossier anlegen oder fortschreiben, Story merken. In der App erscheint eine Karte mit Kostenangebot und Modellwahl.
+- **PDF:** Analysen und das Gesprächsprotokoll lassen sich als Anhang öffnen oder teilen.
+- **Einstieg:** über das Sprechblasen-Symbol auf der Startseite oder mit „Fragen“ in Story, Themen-Analyse, Dossier und Dachthema (das Gespräch kennt dann den Bezug).
+- **Kosten:** eigenes Tagesbudget (Standard 0,50 €). Prompt-Caching ist aktiv. Mit Sonnet kostet eine Frage etwa 3–8 Cent, mit Haiku unter 1 Cent.
+
 ---
 
 ## Architektur
@@ -221,6 +229,7 @@ Alle `PARALLAX_*`-Variablen entsprechen den Feldern in `backend/app/core/config.
 - **Themen-Gruppierung:** an/aus, Modell, Zeitfenster und Takt, maximale Storys je Lauf, eigenes Tagesbudget, Dubletten-Zusammenführung und Schwelle.
 - **Bilder, Videos & Transkripte:** Bilder anzeigen (je Handy), Vorschaubilder auf dem Server, YouTube-Anmeldung, YouTube-Transkripte, Whisper an/aus, Tageslimit (Minuten Audio).
 - **Quellen:** aktivieren/deaktivieren, Vorschläge annehmen, hinzufügen, löschen, Whisper je Quelle.
+- **Recherche-Assistent:** an/aus, Modell, Denktiefe, eigenes Tagesbudget, maximale Arbeitsschritte je Frage.
 
 ---
 
@@ -352,6 +361,7 @@ Alle Endpunkte außer `/health` erwarten `Authorization: Bearer <PARALLAX_API_TO
 | Dossiers | `GET/POST /dossiers`, `GET/PATCH/DELETE /dossiers/{id}`, `POST /dossiers/test-match`, `GET /dossiers/{id}/ticker`, `GET /stream/ticker` (SSE), `GET /dossiers/{id}/update/preview`, `POST /dossiers/{id}/update`, `GET /dossiers/{id}/export.pdf` |
 | Quellen | `GET /bubbles`, `GET /sources`, `POST /sources`, `PATCH/DELETE /sources/{id}`, `GET /sources/discover?url=`, `POST /sources/add` |
 | Medien | `GET /media/thumb/{article_id}`, `GET /articles/{id}/text`, `GET/PUT /settings/media`, `PUT/DELETE /settings/youtube/cookies` |
+| Recherche | `GET/POST /chat/sessions`, `GET/DELETE /chat/sessions/{id}`, `POST /chat/sessions/{id}/messages` (SSE), `POST /chat/actions/{id}` (SSE, bestätigen/ablehnen), `GET /chat/sessions/{id}/export.pdf`, `GET/PUT /settings/chat` |
 | Bibliothek | `PUT/DELETE /saved/{story_id}`, `GET/POST /favorites`, `PATCH/DELETE /favorites/{id}`, `GET /analyses` |
 | LLM & Kosten | `GET/PUT /settings/llm`, `GET /llm/models`, `GET /llm/auto`, `GET /llm/progress`, `POST /thinking/translate`, `GET /usage`, `GET /usage/history` |
 | System | `GET /health`, `GET /stats` |
@@ -437,6 +447,6 @@ LLM-Aufrufe werden in den Tests nicht ausgeführt.
 - [x] Phasen 0–5: Ingestion, Clustering, Bubble-Scoring, Analysen, Themen, Bibliothek, PDF, Dossiers mit Live-Ticker
 - [x] Startseite mit Dachthemen, Themen-Index, Analyse-Stand überall
 - [x] Phase 7: mehr Quellen, Quellenverwaltung, Bilder, Videos/Podcasts mit Transkripten
-- [ ] Phase 8: **Recherche-Chatbot**. Greift auf Artikel, Storys, Analysen und Dossiers zu. Analysen stößt er nur nach Bestätigung mit Kostenangebot an. Er kann PDFs erzeugen und streamt seine Antworten.
+- [x] Phase 8: **Recherche-Chatbot**. Greift auf Artikel, Storys, Analysen und Dossiers zu. Analysen stößt er nur nach Bestätigung mit Kostenangebot an. Er kann PDFs erzeugen und streamt seine Antworten.
 - [ ] Phase 9: **Sprachausgabe** über die Handy-TTS (Hintergrund, Sperrbildschirm) und **Audio-Briefings** (täglich, stündlich oder für einen eigenen Zeitraum, mit Transkript)
 - [ ] Phase 6: Härtung (automatische Backups, Datenaufbewahrung, Abo-Quellen)
