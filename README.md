@@ -472,3 +472,30 @@ LLM-Aufrufe werden in den Tests nicht ausgeführt.
 - [x] Phase 8: **Recherche-Chatbot**. Greift auf Artikel, Storys, Analysen und Dossiers zu. Analysen stößt er nur nach Bestätigung mit Kostenangebot an. Er kann PDFs erzeugen und streamt seine Antworten.
 - [x] Phase 9: **Sprachausgabe** über die Handy-TTS (Hintergrund, Sperrbildschirm) und **Audio-Briefings** (täglich, stündlich oder für einen eigenen Zeitraum, mit Transkript)
 - [x] Phase 6: Härtung (automatische Backups, Datenaufbewahrung, Abo-Login je Quelle, Systemstatus, Dossier-Benachrichtigungen)
+- [x] Wissenschaftliche Studien im Recherche-Assistenten (OpenAlex, Europe PMC, CORE) mit dauerhaftem Studien-Archiv
+
+### Ausbau zum Recherche- und Aufklärungswerkzeug für alle (Stand 06.12.2026)
+
+Zielgruppen: Studierende, Privatnutzer, Creator, die über Politik aufklären. Reihenfolge: Stufe 1 → 2 → 3.
+
+**Stufe 1: Recherche-Qualität**
+- [ ] A4 **Belegprüfung:** Jede Aussage einer Analyse wird im verlinkten Quelltext gesucht; nicht belegte Aussagen werden markiert.
+- [ ] A1 **„Behauptung prüfen“:** Aussage eingeben → Artikel, Studien, amtliche Zahlen und Faktenchecks durchsuchen → Einstufung (belegt / teilweise / umstritten / widerlegt / unklar) mit Belegen und Evidenzstärke.
+- [ ] A2 **Primärquellen:** Destatis/GENESIS, Eurostat, Bundesagentur für Arbeit, Bundestag (DIP: Drucksachen, Plenarprotokolle, Abstimmungen), abgeordnetenwatch, Gesetzestexte, Wahlergebnisse, Parteiprogramme.
+- [ ] A3 **Faktencheck-Datenbank:** Google Fact Check Tools (Correctiv, dpa, AFP …).
+- [ ] A5 **Evidenzstufen** bei Studien (Meta-Analyse > Experiment > Beobachtung > Meinung) und Werkzeug „Forschungsstand“ (Konsens/Widersprüche).
+- [ ] A6 **Studien in Story-Analysen:** Wird in Artikeln „eine Studie“ zitiert, das Original suchen und die Wiedergabe prüfen.
+- [ ] A7 **Akteursprofile:** Wer hat wann was gesagt (Personen, Parteien), belegt mit Zitaten.
+
+**Stufe 2: Themenaufarbeitung und Ausgaben**
+- [ ] B8 **Recherche-Projekte:** Chats, Storys, Studien, Zahlen und Notizen je Thema bündeln.
+- [ ] B9 **Für Studierende:** Quellenverzeichnis (APA, Harvard, DIN), Export für Zotero (BibTeX/RIS), Gliederungshilfe, Medienkompetenz-Erklärungen.
+- [ ] B10 **Creator-Modus:** Sprechskript 30/60/90 s aus belegten Fakten, teilbare Karten (belegt/umstritten) mit Quellen, Quellenblatt für die Videobeschreibung, Neutralitätscheck des eigenen Skripts.
+- [ ] B11 **Erklärstufen** (einfach / Standard / Experte), Begriffsglossar, „Was bisher geschah“.
+- [ ] B12 **Grafiken:** Bubble-Abdeckung, Zeitachsen, Statistik-Diagramme als Bild exportierbar.
+
+**Stufe 3: Öffnung für alle (erst nach eigener Entscheidung und Plan)**
+- [ ] C13 Web-App (iPhone, Laptop) zusätzlich zur Android-App.
+- [ ] C14 Mehrere Nutzer: Konten, Budgets, gemeinsame Nutzung von Analysen.
+- [ ] C15 Rechtliche Klärung vor Öffnung: Leistungsschutzrecht/Urheberrecht (nur Ausschnitte + Links), Impressum, DSGVO, Haftung für KI-Inhalte.
+- [ ] C16 Transparenz: Bubble-Zuordnung öffentlich begründen, Ausgewogenheit der Quellenauswahl selbst prüfen.
