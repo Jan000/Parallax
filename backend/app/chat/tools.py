@@ -70,6 +70,12 @@ class StudyId(BaseModel):
     study_id: str = Field(description="OpenAlex-ID (z. B. W4404654398) oder DOI")
     fulltext: bool = Field(False, description="Open-Access-Volltext laden (PDF/HTML), sonst nur Metadaten und Abstract")
     max_chars: int = Field(12000, ge=2000, le=40000)
+    offset: int = Field(0, ge=0, description="Ab welchem Zeichen weiterlesen (fulltext_next_offset aus dem letzten Ergebnis)")
+
+
+class ArchiveSearch(BaseModel):
+    query: str | None = Field(None, description="Suchbegriffe in Titel/Abstract/Volltext; leer = zuletzt genutzte")
+    limit: int = Field(10, ge=1, le=30)
 
 
 class ArticleId(BaseModel):
@@ -220,7 +226,7 @@ async def search_studies(s: AsyncSession, a: SearchStudies, ctx: dict) -> dict:
     from app.research import studies
 
     try:
-        res = await studies.search(a.query, from_year=a.from_year, to_year=a.to_year, kind=a.kind, open_access=a.open_access, sort=a.sort, limit=a.limit)
+        res = await studies.search(s, a.query, from_year=a.from_year, to_year=a.to_year, kind=a.kind, open_access=a.open_access, sort=a.sort, limit=a.limit)
     except studies.StudyError as e:
         return {"error": str(e)}
     res["hint"] = "Quelle: OpenAlex. citation_percentile = Zitationen im Vergleich zu Arbeiten gleichen Fachs und Jahrgangs. Details/Volltext mit get_study."
@@ -231,9 +237,15 @@ async def get_study(s: AsyncSession, a: StudyId, ctx: dict) -> dict:
     from app.research import studies
 
     try:
-        return await studies.get(a.study_id, fulltext=a.fulltext, max_chars=a.max_chars)
+        return await studies.get(s, a.study_id, fulltext=a.fulltext, max_chars=a.max_chars, offset=a.offset)
     except studies.StudyError as e:
         return {"error": str(e)}
+
+
+async def search_study_archive(s: AsyncSession, a: ArchiveSearch, ctx: dict) -> dict:
+    from app.research.archive import search_archive
+
+    return {"studies": await search_archive(s, a.query, a.limit), "hint": "Bereits archivierte Studien; Details/Volltext mit get_study (ohne erneuten Abruf)."}
 
 
 async def topic_overview(s: AsyncSession, a: Empty, ctx: dict) -> dict:
@@ -416,7 +428,8 @@ TOOLS: list[Tool] = [
     Tool("search_articles", "read", SearchArticles, "Einzelne Artikel/Videos/Podcasts per Volltext suchen, optional je Bubble oder Medientyp.", "Suche Artikel", search_articles),
     Tool("get_article", "read", ArticleId, "Volltext bzw. Transkript eines Artikels/Videos/Podcasts lesen.", "Lese Artikel", get_article),
     Tool("search_studies", "read", SearchStudies, "Wissenschaftliche Studien suchen (OpenAlex: Zeitschriftenartikel, Preprints, Reviews). Liefert Art, Studiendesign, Zitationen, Geldgeber, Rückzüge, Abstract-Auszug, DOI-Link.", "Suche Studien", search_studies),
-    Tool("get_study", "read", StudyId, "Eine Studie im Detail: vollständiger Abstract, optional frei zugänglicher Volltext.", "Lese Studie", get_study),
+    Tool("get_study", "read", StudyId, "Eine Studie im Detail: vollständiger Abstract, optional frei zugänglicher Volltext (wird dauerhaft archiviert; lange Texte abschnittsweise über offset).", "Lese Studie", get_study),
+    Tool("search_study_archive", "read", ArchiveSearch, "Im eigenen Studien-Archiv suchen (alle früher gefundenen/gelesenen Studien, inkl. Volltext; kostenlos, ohne Kontingent).", "Suche im Studien-Archiv", search_study_archive),
     Tool("topic_overview", "read", Empty, "Alle aktuellen Dachthemen je Ressort (Überblick über die Nachrichtenlage).", "Lese Themenübersicht", topic_overview),
     Tool("get_topic_group", "read", GroupId, "Storys eines Dachthemas.", "Lese Dachthema", get_topic_group),
     Tool("list_analyses", "read", ListAnalyses, "Zuletzt erstellte Story- oder Themen-Analysen auflisten.", "Liste Analysen", list_analyses),

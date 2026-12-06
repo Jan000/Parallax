@@ -104,6 +104,9 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun translateThinking(kind: String, id: Long): TranslateResult =
         ApiJson.decodeFromString(call(Request.Builder().url(url("/thinking/translate", mapOf("kind" to kind, "id" to id.toString()))).post(ByteArray(0).toRequestBody()).build()))
 
+    suspend fun studies(q: String?, offset: Int): StudyPage = get("/studies", mapOf("q" to q?.ifBlank { null }, "offset" to offset.toString()))
+    suspend fun study(id: Long): StudyDetail = get("/studies/$id")
+
     /** PDF-Export herunterladen → (Dateiname, Inhalt). */
     suspend fun downloadPdf(path: String): Pair<String, ByteArray> = withContext(Dispatchers.IO) {
         client.newCall(Request.Builder().url(url(path)).header("Authorization", "Bearer $token").build()).execute().use { r ->

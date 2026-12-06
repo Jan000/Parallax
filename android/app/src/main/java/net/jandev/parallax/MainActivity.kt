@@ -176,6 +176,7 @@ class MainActivity : ComponentActivity() {
                             vm,
                             onBack = { nav.popBackStack() },
                             onOpenStory = { id -> vm.openStory(id); nav.navigate("story") },
+                            onOpenStudy = { id -> nav.navigate("study/$id") },
                             onOpenTopic = { id -> vm.openTopic(id); nav.navigate("topic") },
                             onNewTopic = { nav.navigate("topic_new") },
                             onFavoriteFeed = { f -> vm.setFilter(f); nav.popBackStack("feed", inclusive = false) },
@@ -203,6 +204,9 @@ class MainActivity : ComponentActivity() {
                     composable("sources") { SourcesScreen(vm, onBack = { nav.popBackStack() }, onYoutube = { nav.navigate("youtube_login") }, onLogin = { id -> nav.navigate("source_login/$id") }) }
                     composable("source_login/{id}") { e ->
                         net.jandev.parallax.ui.SourceLoginScreen(vm, e.arguments?.getString("id")?.toIntOrNull() ?: -1, onBack = { nav.popBackStack() })
+                    }
+                    composable("study/{id}") { e ->
+                        net.jandev.parallax.ui.StudyScreen(vm, e.arguments?.getString("id")?.toLongOrNull() ?: -1L, onBack = { nav.popBackStack() })
                     }
                     composable("system") { net.jandev.parallax.ui.SystemScreen(vm, onBack = { nav.popBackStack() }) }
                     composable("media") { net.jandev.parallax.ui.MediaSettingsScreen(vm, onBack = { nav.popBackStack() }, onYoutube = { nav.navigate("youtube_login") }) }

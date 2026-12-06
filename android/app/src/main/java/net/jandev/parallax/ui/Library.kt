@@ -100,19 +100,21 @@ fun LibraryScreen(
     onNewTopic: () -> Unit,
     onFavoriteFeed: (String) -> Unit,
     onTopicSettings: (Long) -> Unit,
+    onOpenStudy: (Long) -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(0) }
     Scaffold(topBar = { SimpleTopBar("Bibliothek", onBack) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             TabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.background) {
-                listOf("Analysen", "Gespeichert", "Themen").forEachIndexed { i, t ->
-                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
+                listOf("Analysen", "Gemerkt", "Themen", "Studien").forEachIndexed { i, t ->
+                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t, maxLines = 1, softWrap = false) })
                 }
             }
             when (tab) {
                 0 -> AnalysesTab(vm, onOpenStory, onOpenTopic, onNewTopic)
                 1 -> SavedTab(vm, onOpenStory)
-                else -> FavoritesTab(vm, onFavoriteFeed, onTopicSettings)
+                2 -> FavoritesTab(vm, onFavoriteFeed, onTopicSettings)
+                else -> StudiesTab(vm, onOpenStudy)
             }
         }
     }

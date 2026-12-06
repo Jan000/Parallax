@@ -866,6 +866,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun chatPdf(path: String): Pair<String, ByteArray> = (api ?: error("Kein Server")).downloadPdf(path)
 
+    // ---------- Studien-Archiv ----------
+    suspend fun studies(q: String?, offset: Int = 0): Result<net.jandev.parallax.data.StudyPage> =
+        runCatching { (api ?: error("Kein Server")).studies(q, offset) }
+    suspend fun study(id: Long): Result<net.jandev.parallax.data.StudyDetail> = runCatching { (api ?: error("Kein Server")).study(id) }
+
     // ---------- Vorlesen & Audio-Briefings ----------
     private val _speechBusy = MutableStateFlow<String?>(null)  // Fehlermeldung oder null
     val speechError: StateFlow<String?> = _speechBusy.asStateFlow()

@@ -83,7 +83,7 @@ async def system_status(s) -> dict:
         "queues": queues,
         "failed_24h": failed_recent,
         "source_problems": source_problems,
-        "media_bytes": {"thumbs": _dir_size(MEDIA_DIR / "thumbs"), "work": _dir_size(MEDIA_DIR / "work")},
+        "media_bytes": {"thumbs": _dir_size(MEDIA_DIR / "thumbs"), "work": _dir_size(MEDIA_DIR / "work"), "studies": _dir_size(MEDIA_DIR / "studies")},
         "disk": {"total": disk.total, "free": disk.free},
         "backup": backup_info(),
     }

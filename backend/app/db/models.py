@@ -491,3 +491,26 @@ class Briefing(Base):
     error: Mapped[str | None] = mapped_column(Text)
     heard_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _now()
+
+
+class Study(Base):
+    """Studien-Archiv: jede je gefundene/gelesene Studie bleibt dauerhaft gespeichert (Volltext, Originaldatei)."""
+
+    __tablename__ = "studies"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    openalex_id: Mapped[str | None] = mapped_column(String(32), unique=True)
+    doi: Mapped[str | None] = mapped_column(String(255), index=True)
+    title: Mapped[str | None] = mapped_column(Text)
+    year: Mapped[int | None] = mapped_column(SmallInteger)
+    meta: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    abstract: Mapped[str | None] = mapped_column(Text)
+    fulltext: Mapped[str | None] = mapped_column(Text)
+    fulltext_source: Mapped[str | None] = mapped_column(String(16))
+    fulltext_url: Mapped[str | None] = mapped_column(Text)
+    fulltext_status: Mapped[str | None] = mapped_column(Text)
+    file_path: Mapped[str | None] = mapped_column(Text)
+    file_bytes: Mapped[int | None] = mapped_column(Integer)
+    fulltext_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    first_seen_at: Mapped[datetime] = _now()
+    last_used_at: Mapped[datetime] = _now()
+    use_count: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
