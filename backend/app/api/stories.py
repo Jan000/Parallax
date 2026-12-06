@@ -1,0 +1,184 @@
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import Article, Bubble, Source, Story, StoryAnalysis, StoryBubbleCoverage
+from app.db.session import get_session
+from app.scoring.scorer import BLINDSPOT_EXEMPT
+
+router = APIRouter(tags=["stories"])
+
+
+class Coverage(BaseModel):
+    bubble_id: int
+    coverage: float
+    source_count: int
+    article_count: int
+
+
+class StoryCard(BaseModel):
+    id: int
+    headline: str
+    original_title: str | None
+    first_seen: datetime
+    last_updated: datetime
+    article_count: int
+    source_count: int
+    bubble_count: int
+    relevance: float
+    blindspot_score: float
+    is_top: bool
+    coverage: list[Coverage]
+    blind_bubble_ids: list[int]
+    has_analysis: bool
+    top_entities: list[str]
+
+
+class ArticleOut(BaseModel):
+    id: int
+    title: str
+    lead: str | None
+    url: str
+    source_id: int
+    source_name: str
+    bubble_id: int
+    published_at: datetime | None
+    is_teaser_only: bool
+
+
+class AnalysisOut(BaseModel):
+    model: str
+    created_at: datetime
+    neutral_headline: str
+    summary: str | None
+    facts: list
+    claims: list
+    opinions: list
+    framing: list
+    missing_context: str | None
+
+
+class StoryDetail(StoryCard):
+    summary_teaser: str | None = None
+    articles: list[ArticleOut]
+    analysis: AnalysisOut | None
+
+
+class StoryPage(BaseModel):
+    items: list[StoryCard]
+    next_cursor: str | None
+
+
+async def _cards(s: AsyncSession, stories: list[Story]) -> list[StoryCard]:
+    if not stories:
+        return []
+    ids = [st.id for st in stories]
+    cov_rows = (await s.scalars(select(StoryBubbleCoverage).where(StoryBubbleCoverage.story_id.in_(ids)))).all()
+    covs: dict[int, list[Coverage]] = {}
+    for c in cov_rows:
+        covs.setdefault(c.story_id, []).append(Coverage(bubble_id=c.bubble_id, coverage=c.coverage_score, source_count=c.source_count, article_count=c.article_count))
+    eligible = (await s.scalars(select(Bubble.id).where(Bubble.slug.not_in(BLINDSPOT_EXEMPT)))).all()
+    latest = (
+        select(StoryAnalysis.story_id, StoryAnalysis.neutral_headline)
+        .where(StoryAnalysis.story_id.in_(ids))
+        .distinct(StoryAnalysis.story_id)
+        .order_by(StoryAnalysis.story_id, StoryAnalysis.version.desc())
+    )
+    headlines = dict((await s.execute(latest)).all())
+    out = []
+    for st in stories:
+        cv = covs.get(st.id, [])
+        covered = {c.bubble_id for c in cv}
+        blind = [b for b in eligible if b not in covered] if st.blindspot_score > 0 else []
+        out.append(
+            StoryCard(
+                id=st.id,
+                headline=headlines.get(st.id) or st.title or "",
+                original_title=st.title,
+                first_seen=st.first_seen,
+                last_updated=st.last_updated,
+                article_count=st.article_count,
+                source_count=st.source_count,
+                bubble_count=st.bubble_count,
+                relevance=st.relevance_score,
+                blindspot_score=st.blindspot_score,
+                is_top=st.is_top,
+                coverage=sorted(cv, key=lambda c: c.bubble_id),
+                blind_bubble_ids=blind,
+                has_analysis=st.id in headlines,
+                top_entities=st.top_entities[:6],
+            )
+        )
+    return out
+
+
+@router.get("/stories", response_model=StoryPage)
+async def list_stories(
+    filter: str = Query("all", description="all | top | blindspot | bubble:<slug>"),
+    min_sources: int = Query(2, ge=1),
+    cursor: str | None = Query(None, description="'<iso-datetime>|<id>' aus next_cursor"),
+    limit: int = Query(30, le=100),
+    q: str | None = Query(None, description="Volltextsuche in Artikeltiteln/-leads"),
+    s: AsyncSession = Depends(get_session),
+):
+    stmt = select(Story).where(Story.status == "active", Story.source_count >= min_sources)
+    if filter == "top":
+        stmt = stmt.where(Story.is_top)
+    elif filter == "blindspot":
+        stmt = stmt.where(Story.blindspot_score > 0)
+    elif filter.startswith("bubble:"):
+        bub = await s.scalar(select(Bubble.id).where(Bubble.slug == filter.split(":", 1)[1]))
+        if bub is None:
+            raise HTTPException(400, "unknown bubble")
+        stmt = stmt.where(Story.id.in_(select(StoryBubbleCoverage.story_id).where(StoryBubbleCoverage.bubble_id == bub)))
+    elif filter != "all":
+        raise HTTPException(400, "unknown filter")
+    if q:
+        tsq = func.websearch_to_tsquery("simple", q)
+        stmt = stmt.where(Story.id.in_(select(Article.story_id).where(Article.tsv.op("@@")(tsq))))
+    if cursor:
+        ts_s, id_s = cursor.rsplit("|", 1)
+        ts = datetime.fromisoformat(ts_s)
+        stmt = stmt.where(or_(Story.last_updated < ts, and_(Story.last_updated == ts, Story.id < int(id_s))))
+    stmt = stmt.order_by(Story.last_updated.desc(), Story.id.desc()).limit(limit)
+    stories = (await s.scalars(stmt)).all()
+    nxt = f"{stories[-1].last_updated.isoformat()}|{stories[-1].id}" if len(stories) == limit else None
+    return StoryPage(items=await _cards(s, list(stories)), next_cursor=nxt)
+
+
+@router.get("/stories/{story_id}", response_model=StoryDetail)
+async def get_story(story_id: int, s: AsyncSession = Depends(get_session)):
+    st = await s.get(Story, story_id)
+    if st is None:
+        raise HTTPException(404)
+    if st.status == "merged" and st.merged_into:
+        return await get_story(st.merged_into, s)
+    card = (await _cards(s, [st]))[0]
+    rows = (
+        await s.execute(
+            select(Article, Source.name, Source.bubble_id)
+            .join(Source, Source.id == Article.source_id)
+            .where(Article.story_id == story_id)
+            .order_by(Article.published_at.desc().nulls_last())
+        )
+    ).all()
+    articles = [
+        ArticleOut(
+            id=a.id, title=a.title, lead=a.lead, url=a.url_canonical, source_id=a.source_id, source_name=name, bubble_id=bid, published_at=a.published_at, is_teaser_only=a.is_teaser_only
+        )
+        for a, name, bid in rows
+    ]
+    an = await s.scalar(select(StoryAnalysis).where(StoryAnalysis.story_id == story_id).order_by(StoryAnalysis.version.desc()).limit(1))
+    return StoryDetail(**card.model_dump(), articles=articles, analysis=AnalysisOut.model_validate(an, from_attributes=True) if an else None)
+
+
+@router.get("/stats")
+async def stats(s: AsyncSession = Depends(get_session)):
+    art = dict((await s.execute(select(Article.state, func.count()).group_by(Article.state))).all())
+    stories = dict((await s.execute(select(Story.status, func.count()).group_by(Story.status))).all())
+    multi = await s.scalar(select(func.count()).where(Story.status == "active", Story.source_count >= 2))
+    blind = await s.scalar(select(func.count()).where(Story.status == "active", Story.blindspot_score > 0))
+    return {"articles": art, "stories": stories, "multi_source_stories": multi, "blindspots": blind}

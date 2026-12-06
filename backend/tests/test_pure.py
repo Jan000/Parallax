@@ -1,0 +1,54 @@
+from datetime import UTC, datetime
+
+from app.cluster.clusterer import Candidate, combined_score, jaccard
+from app.ingest.feeds import canonical_url, clean_text, parse_entries
+from app.nlp.enrich import hamming, simhash
+from app.scoring.scorer import blindspot, bubble_coverage, relevance
+
+
+def test_canonical_url_strips_tracking():
+    assert canonical_url("HTTPS://WWW.Spiegel.de/politik/a-1/?utm_source=rss&id=5#top") == "https://www.spiegel.de/politik/a-1?id=5"
+
+
+def test_clean_text():
+    assert clean_text("<p>Hallo&nbsp;<b>Welt</b></p>") == "Hallo Welt"
+    assert clean_text(None) is None
+
+
+def test_parse_entries_rss():
+    xml = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
+    <item><title>Eins</title><link>https://x.de/1?utm_medium=rss</link><description>&lt;p&gt;Lead&lt;/p&gt;</description>
+    <pubDate>Sat, 05 Dec 2026 10:00:00 GMT</pubDate></item>
+    <item><title>Ohne Link</title></item></channel></rss>"""
+    out = parse_entries(xml, datetime(2026, 12, 6, tzinfo=UTC))
+    assert len(out) == 1
+    assert out[0]["url"] == "https://x.de/1" and out[0]["lead"] == "Lead" and out[0]["feed_rank"] == 0
+
+
+def test_simhash_near_duplicates():
+    a = simhash("Bundestag beschließt neues Heizungsgesetz nach langer Debatte im Parlament")
+    b = simhash("Bundestag beschließt neues Heizungsgesetz nach langer Debatte im Parlament.")
+    c = simhash("Erdbeben erschüttert Japan, Tsunami-Warnung für die Küste ausgegeben")
+    assert hamming(a, b) <= 3 < hamming(a, c)
+
+
+def test_cluster_score():
+    assert jaccard(["a", "b"], ["b", "c"]) == 1 / 3
+    hi = combined_score(Candidate(1, 0.92, 0.90, ["merz", "cdu"]), ["merz", "cdu"])
+    lo = combined_score(Candidate(1, 0.80, 0.78, ["japan"]), ["merz"])
+    assert hi > lo
+
+
+def test_coverage_and_blindspot():
+    active = {1: 5, 2: 5, 3: 4, 4: 3}
+    cov = bubble_coverage({1: {10, 11}, 2: {20}}, active)
+    assert cov[1] == 1.0 and cov[2] == 0.5 and cov[3] == 0.0
+    assert blindspot(cov, {1, 2, 3, 4}, source_count=3) == 0.0  # zu wenige Quellen
+    assert blindspot(cov, {1, 2, 3, 4}, source_count=5) > 0
+    full = {1: 1.0, 2: 1.0, 3: 0.5, 4: 0.5}
+    assert blindspot(full, {1, 2, 3, 4}, source_count=10) == 0.0
+
+
+def test_relevance_decays():
+    assert relevance(10, 1.0, 0) > relevance(10, 1.0, 24) > 0
+    assert relevance(10, 1.0, 0) > relevance(10, 0.2, 0)

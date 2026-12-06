@@ -1,0 +1,231 @@
+"""Kern-Datenmodell (siehe docs/ARCHITECTURE.md)."""
+
+from datetime import datetime
+from decimal import Decimal
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    ARRAY,
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+EMBED_DIM = 384
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def _now() -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class Bubble(Base):
+    __tablename__ = "bubbles"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    slug: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(128))
+    color: Mapped[str] = mapped_column(String(9), default="#888888")
+    description: Mapped[str | None] = mapped_column(Text)
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Source(Base):
+    __tablename__ = "sources"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    slug: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(128))
+    url: Mapped[str] = mapped_column(Text)
+    feed_urls: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    country: Mapped[str | None] = mapped_column(String(8))
+    language: Mapped[str | None] = mapped_column(String(8))
+    # public | mainstream | alternative | primary | agency
+    type: Mapped[str] = mapped_column(String(16), default="mainstream")
+    bubble_id: Mapped[int] = mapped_column(ForeignKey("bubbles.id"))
+    lean_lr: Mapped[float | None] = mapped_column(Float)  # -2 (links) .. +2 (rechts)
+    establishment: Mapped[float | None] = mapped_column(Float)  # 0 alternativ .. 1 etabliert
+    paywall: Mapped[str] = mapped_column(String(8), default="none")  # none | soft | hard
+    subscription_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    credentials_ref: Mapped[str | None] = mapped_column(String(64))  # Name des Secrets in .env
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    fetch_interval_min: Mapped[int] = mapped_column(Integer, default=15)
+    last_fetch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # {"status": "ok|error", "last_error": str, "consecutive_errors": int, "last_new": int, "etag": .., "modified": ..}
+    health: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+    bubble: Mapped[Bubble] = relationship(lazy="joined")
+
+
+class Story(Base):
+    __tablename__ = "stories"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    first_seen: Mapped[datetime] = _now()
+    last_updated: Mapped[datetime] = _now()
+    centroid: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))
+    title: Mapped[str | None] = mapped_column(Text)  # Titel des repräsentativsten Artikels
+    top_entities: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    article_count: Mapped[int] = mapped_column(Integer, default=0)
+    source_count: Mapped[int] = mapped_column(Integer, default=0)
+    bubble_count: Mapped[int] = mapped_column(Integer, default=0)
+    relevance_score: Mapped[float] = mapped_column(Float, default=0.0)
+    blindspot_score: Mapped[float] = mapped_column(Float, default=0.0)
+    is_top: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(16), default="active")  # active | merged | archived
+    merged_into: Mapped[int | None] = mapped_column(ForeignKey("stories.id"))
+    analysis_needed: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    __table_args__ = (
+        Index("ix_stories_last_updated", "last_updated"),
+        Index("ix_stories_relevance", "relevance_score"),
+    )
+
+
+class Article(Base):
+    __tablename__ = "articles"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"))
+    url_canonical: Mapped[str] = mapped_column(Text, unique=True)
+    title: Mapped[str] = mapped_column(Text)
+    lead: Mapped[str | None] = mapped_column(Text)
+    body_text: Mapped[str | None] = mapped_column(Text)
+    is_teaser_only: Mapped[bool] = mapped_column(Boolean, default=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fetched_at: Mapped[datetime] = _now()
+    language: Mapped[str | None] = mapped_column(String(8))
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))
+    entities: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    simhash: Mapped[int | None] = mapped_column(BigInteger)
+    feed_rank: Mapped[int | None] = mapped_column(SmallInteger)
+    # new -> extracted -> enriched -> clustered | duplicate
+    state: Mapped[str] = mapped_column(String(16), default="new")
+    duplicate_of: Mapped[int | None] = mapped_column(ForeignKey("articles.id"))
+    story_id: Mapped[int | None] = mapped_column(ForeignKey("stories.id", ondelete="SET NULL"))
+    tsv: Mapped[str | None] = mapped_column(TSVECTOR)
+
+    source: Mapped[Source] = relationship(lazy="joined")
+
+    __table_args__ = (
+        Index("ix_articles_state", "state"),
+        Index("ix_articles_story", "story_id"),
+        Index("ix_articles_published", "published_at"),
+        Index("ix_articles_tsv", "tsv", postgresql_using="gin"),
+    )
+
+
+class StoryBubbleCoverage(Base):
+    __tablename__ = "story_bubble_coverage"
+    story_id: Mapped[int] = mapped_column(ForeignKey("stories.id", ondelete="CASCADE"), primary_key=True)
+    bubble_id: Mapped[int] = mapped_column(ForeignKey("bubbles.id", ondelete="CASCADE"), primary_key=True)
+    article_count: Mapped[int] = mapped_column(Integer, default=0)
+    source_count: Mapped[int] = mapped_column(Integer, default=0)
+    coverage_score: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class StoryAnalysis(Base):
+    __tablename__ = "story_analyses"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    story_id: Mapped[int] = mapped_column(ForeignKey("stories.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    model: Mapped[str] = mapped_column(String(128))
+    neutral_headline: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(Text)
+    facts: Mapped[list] = mapped_column(JSONB, default=list)
+    claims: Mapped[list] = mapped_column(JSONB, default=list)
+    opinions: Mapped[list] = mapped_column(JSONB, default=list)
+    framing: Mapped[list] = mapped_column(JSONB, default=list)
+    missing_context: Mapped[str | None] = mapped_column(Text)
+    input_article_ids: Mapped[list[int]] = mapped_column(ARRAY(BigInteger), default=list)
+    created_at: Mapped[datetime] = _now()
+
+
+class Dossier(Base):
+    __tablename__ = "dossiers"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(128))
+    description: Mapped[str | None] = mapped_column(Text)
+    keywords: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    entities: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    seed_text: Mapped[str | None] = mapped_column(Text)
+    seed_embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))
+    match_threshold: Mapped[float] = mapped_column(Float, default=0.86)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    update_interval_h: Mapped[int] = mapped_column(Integer, default=12)
+    last_update_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _now()
+
+
+class DossierTicker(Base):
+    __tablename__ = "dossier_ticker"
+    dossier_id: Mapped[int] = mapped_column(ForeignKey("dossiers.id", ondelete="CASCADE"), primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"), primary_key=True)
+    matched_at: Mapped[datetime] = _now()
+    match_score: Mapped[float] = mapped_column(Float, default=0.0)
+    match_reason: Mapped[str | None] = mapped_column(String(32))
+
+    __table_args__ = (Index("ix_ticker_dossier_time", "dossier_id", "matched_at"),)
+
+
+class DossierVersion(Base):
+    __tablename__ = "dossier_versions"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    dossier_id: Mapped[int] = mapped_column(ForeignKey("dossiers.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    status_summary: Mapped[str] = mapped_column(Text)
+    changes_since_last: Mapped[list] = mapped_column(JSONB, default=list)
+    confirmed_facts: Mapped[list] = mapped_column(JSONB, default=list)
+    contested_narratives: Mapped[list] = mapped_column(JSONB, default=list)
+    timeline: Mapped[list] = mapped_column(JSONB, default=list)
+    model: Mapped[str] = mapped_column(String(128))
+    input_article_ids: Mapped[list[int]] = mapped_column(ARRAY(BigInteger), default=list)
+    created_at: Mapped[datetime] = _now()
+
+    __table_args__ = (UniqueConstraint("dossier_id", "version"),)
+
+
+class LlmSettings(Base):
+    """Singleton (id=1). API-Keys liegen NICHT hier, sondern in .env."""
+
+    __tablename__ = "llm_settings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    primary_model: Mapped[str] = mapped_column(String(128), default="")
+    fallback_model: Mapped[str] = mapped_column(String(128), default="")
+    local_model: Mapped[str | None] = mapped_column(String(128))
+    daily_budget_eur: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=Decimal("0.10"))
+    monthly_budget_eur: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=Decimal("2.00"))
+    warn_pct: Mapped[int] = mapped_column(SmallInteger, default=80)
+    top_n_per_day: Mapped[int] = mapped_column(SmallInteger, default=20)
+    usd_eur_rate: Mapped[Decimal] = mapped_column(Numeric(8, 4), default=Decimal("0.92"))
+    # optionale Preis-Overrides: {"model": {"in": usd_per_mtok, "out": usd_per_mtok}}
+    price_overrides: Mapped[dict] = mapped_column(JSONB, default=dict)
+    updated_at: Mapped[datetime] = _now()
+
+
+class LlmUsage(Base):
+    __tablename__ = "llm_usage"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    ts: Mapped[datetime] = _now()
+    model: Mapped[str] = mapped_column(String(128))
+    purpose: Mapped[str] = mapped_column(String(32))  # story_analysis | dossier_update | test
+    ref_id: Mapped[int | None] = mapped_column(BigInteger)
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    cost_eur: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0))
+    status: Mapped[str] = mapped_column(String(16))  # ok | error | blocked | dry_run
+    detail: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (Index("ix_llm_usage_ts", "ts"),)

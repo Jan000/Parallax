@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+deploy/.env
+deploy/data/
+deploy/backups/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+.idea/

@@ -1,0 +1,193 @@
+"""Inkrementelles Online-Clustering von Artikeln zu Storys.
+
+Kandidatensuche über pgvector-kNN auf bereits geclusterten Artikeln im Zeitfenster.
+Score je Kandidaten-Story = Mischung aus max. Artikel-Ähnlichkeit, Centroid-Ähnlichkeit und Entitäts-Überlappung.
+"""
+
+import logging
+from collections import Counter
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+from sqlalchemy import select, text
+
+from app.core.config import get_settings
+from app.db.models import Article, Story
+from app.db.session import SessionLocal
+
+log = logging.getLogger(__name__)
+
+W_MAX, W_CENTROID, W_ENT = 0.55, 0.35, 0.10
+
+
+@dataclass
+class Candidate:
+    story_id: int
+    max_sim: float
+    centroid_sim: float
+    entities: list[str]
+
+
+def jaccard(a: list[str], b: list[str]) -> float:
+    sa, sb = set(a), set(b)
+    return len(sa & sb) / len(sa | sb) if sa and sb else 0.0
+
+
+def combined_score(c: Candidate, entities: list[str]) -> float:
+    return W_MAX * c.max_sim + W_CENTROID * c.centroid_sim + W_ENT * min(1.0, 2 * jaccard(entities, c.entities))
+
+
+async def _candidates(s, emb: list[float], ts: datetime, exclude_article: int) -> list[Candidate]:
+    window = timedelta(hours=get_settings().cluster_window_hours)
+    rows = (
+        await s.execute(
+            text(
+                """
+                WITH nn AS (
+                  SELECT a.story_id, 1 - (a.embedding <=> CAST(:emb AS vector)) AS sim
+                  FROM articles a
+                  WHERE a.story_id IS NOT NULL AND a.id <> :aid
+                    AND coalesce(a.published_at, a.fetched_at) BETWEEN :t0 AND :t1
+                  ORDER BY a.embedding <=> CAST(:emb AS vector)
+                  LIMIT 40
+                )
+                SELECT nn.story_id, max(nn.sim) AS max_sim,
+                       1 - (st.centroid <=> CAST(:emb AS vector)) AS centroid_sim,
+                       st.top_entities
+                FROM nn JOIN stories st ON st.id = nn.story_id AND st.status = 'active'
+                GROUP BY nn.story_id, st.centroid, st.top_entities
+                """
+            ),
+            {"emb": str(emb), "aid": exclude_article, "t0": ts - window, "t1": ts + window},
+        )
+    ).all()
+    return [Candidate(r.story_id, float(r.max_sim), float(r.centroid_sim), list(r.top_entities or [])) for r in rows]
+
+
+async def refresh_story(s, story_id: int) -> None:
+    """Aggregierte Felder einer Story aus ihren Artikeln neu berechnen."""
+    arts = (
+        await s.execute(
+            select(Article.id, Article.title, Article.embedding, Article.entities, Article.source_id, Article.published_at, Article.fetched_at).where(
+                Article.story_id == story_id
+            )
+        )
+    ).all()
+    st = await s.get(Story, story_id)
+    if not arts:
+        st.status = "archived"
+        st.article_count = 0
+        return
+    embs = np.array([a.embedding for a in arts], dtype=np.float32)
+    centroid = embs.mean(axis=0)
+    centroid /= np.linalg.norm(centroid) or 1.0
+    rep = int(np.argmax(embs @ centroid))  # repräsentativster Artikel
+    ent_counts = Counter(e for a in arts for e in (a.entities or [])[:10])
+    times = [a.published_at or a.fetched_at for a in arts]
+    st.centroid = centroid.tolist()
+    st.title = arts[rep].title
+    st.top_entities = [e for e, n in ent_counts.most_common(10) if n >= 2 or len(arts) <= 2][:10]
+    st.article_count = len(arts)
+    st.source_count = len({a.source_id for a in arts})
+    st.first_seen = min(times)
+    st.last_updated = max(times)
+
+
+async def cluster_pending(batch: int = 200) -> dict:
+    threshold = get_settings().cluster_threshold
+    assigned = created = 0
+    async with SessionLocal() as s:
+        # HNSW filtert erst nach der Nachbarsuche – iterativer Scan sorgt dafür, dass genug geclusterte Nachbarn übrig bleiben
+        await s.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+        await s.execute(text("SET LOCAL hnsw.ef_search = 100"))
+        arts = (
+            await s.scalars(
+                select(Article)
+                .where(Article.state == "enriched")
+                .order_by(Article.published_at.nulls_last(), Article.id)
+                .limit(batch)
+                .with_for_update(skip_locked=True, of=Article)
+            )
+        ).unique().all()
+        touched: set[int] = set()
+        for a in arts:
+            ts = a.published_at or a.fetched_at or datetime.now(UTC)
+            cands = await _candidates(s, a.embedding, ts, a.id)
+            best, best_score = None, 0.0
+            for c in cands:
+                sc = combined_score(c, a.entities or [])
+                if sc > best_score:
+                    best, best_score = c, sc
+            if best and best_score >= threshold:
+                a.story_id = best.story_id
+                assigned += 1
+            else:
+                st = Story(centroid=a.embedding, title=a.title, top_entities=(a.entities or [])[:10], article_count=1, source_count=1, first_seen=ts, last_updated=ts)
+                s.add(st)
+                await s.flush()
+                a.story_id = st.id
+                created += 1
+            a.state = "clustered"
+            await s.flush()
+            touched.add(a.story_id)
+            # Centroid sofort aktualisieren, damit Folgeartikel im selben Batch korrekt matchen
+            await refresh_story(s, a.story_id)
+        await s.commit()
+    if touched:
+        from app.scoring.scorer import score_stories
+
+        await score_stories(touched)
+    return {"assigned": assigned, "new_stories": created}
+
+
+async def merge_pass(hours: int = 72, candidate_sim: float = 0.90, link_threshold: float = 0.912) -> int:
+    """Nachträgliches Zusammenführen fragmentierter Storys (z. B. DE/EN-Berichte zum selben Ereignis).
+
+    Kandidaten über Centroid-Nähe, Entscheidung über Average-Linkage (mittlere Ähnlichkeit aller Artikelpaare):
+    Centroids großer Storys werden generisch, Average-Linkage bleibt trennscharf (kalibriert an echten Daten 12/2026).
+    """
+    since = datetime.now(UTC) - timedelta(hours=hours)
+    merged = 0
+    async with SessionLocal() as s:
+        pairs = (
+            await s.execute(
+                text(
+                    """
+                    WITH cand AS (
+                      SELECT a.id AS keep, b.id AS drop
+                      FROM stories a
+                      JOIN LATERAL (
+                        SELECT id, centroid FROM stories b
+                        WHERE b.status = 'active' AND b.id > a.id AND b.last_updated >= :since
+                        ORDER BY b.centroid <=> a.centroid LIMIT 5
+                      ) b ON 1 - (a.centroid <=> b.centroid) >= :cand
+                      WHERE a.status = 'active' AND a.last_updated >= :since
+                    )
+                    SELECT c.keep, c.drop,
+                           (SELECT avg(1 - (x.embedding <=> y.embedding)) FROM articles x, articles y
+                             WHERE x.story_id = c.keep AND y.story_id = c.drop) AS link
+                    FROM cand c
+                    """
+                ),
+                {"since": since, "cand": candidate_sim},
+            )
+        ).all()
+        gone: set[int] = set()
+        touched: set[int] = set()
+        for keep, drop, link in sorted(pairs, key=lambda p: -(p.link or 0)):
+            if link is None or link < link_threshold or keep in gone or drop in gone:
+                continue
+            await s.execute(text("UPDATE articles SET story_id = :k WHERE story_id = :d"), {"k": keep, "d": drop})
+            await s.execute(text("UPDATE stories SET status = 'merged', merged_into = :k WHERE id = :d"), {"k": keep, "d": drop})
+            gone.add(drop)
+            touched.add(keep)
+            merged += 1
+        for sid in touched:
+            await refresh_story(s, sid)
+        await s.commit()
+    if touched:
+        from app.scoring.scorer import score_stories
+
+        await score_stories(touched)
+    return merged

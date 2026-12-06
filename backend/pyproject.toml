@@ -1,0 +1,38 @@
+[project]
+name = "parallax"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "pydantic>=2.9",
+  "pydantic-settings>=2.6",
+  "sqlalchemy[asyncio]>=2.0.36",
+  "psycopg[binary,pool]>=3.2",
+  "pgvector>=0.3.6",
+  "alembic>=1.14",
+  "procrastinate>=2.15",
+  "httpx>=0.28",
+  "feedparser>=6.0.11",
+  "trafilatura>=2.0",
+  "pyyaml>=6.0",
+  "sse-starlette>=2.1",
+]
+
+[project.optional-dependencies]
+nlp = [
+  "sentence-transformers>=3.3",
+  "spacy>=3.8",
+]
+llm = ["litellm>=1.55"]
+dev = ["pytest>=8.3", "pytest-asyncio>=0.24"]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

@@ -1,0 +1,62 @@
+package net.jandev.parallax.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNamingStrategy
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+class ApiException(val code: Int, message: String) : IOException(message)
+
+@OptIn(ExperimentalSerializationApi::class)
+val ApiJson = Json {
+    ignoreUnknownKeys = true
+    explicitNulls = false
+    namingStrategy = JsonNamingStrategy.SnakeCase
+}
+
+/** Schlanker REST-Client für das Parallax-Backend (Bearer-Token, JSON). */
+class Api(private val baseUrl: String, private val token: String) {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private fun url(path: String, query: Map<String, String?> = emptyMap()): HttpUrl {
+        val b = (baseUrl.trimEnd('/') + path).toHttpUrl().newBuilder()
+        query.forEach { (k, v) -> if (v != null) b.addQueryParameter(k, v) }
+        return b.build()
+    }
+
+    private suspend fun call(req: Request): String = withContext(Dispatchers.IO) {
+        client.newCall(req.newBuilder().header("Authorization", "Bearer $token").build()).execute().use { r ->
+            val body = r.body.string()
+            if (!r.isSuccessful) throw ApiException(r.code, "HTTP ${r.code}: ${body.take(200)}")
+            body
+        }
+    }
+
+    private suspend inline fun <reified T> get(path: String, query: Map<String, String?> = emptyMap()): T =
+        ApiJson.decodeFromString(call(Request.Builder().url(url(path, query)).build()))
+
+    private suspend inline fun <reified B, reified T> patch(path: String, body: B): T {
+        val json = ApiJson.encodeToString(body).toRequestBody("application/json".toMediaType())
+        return ApiJson.decodeFromString(call(Request.Builder().url(url(path)).patch(json).build()))
+    }
+
+    suspend fun health(): Boolean = runCatching { call(Request.Builder().url(url("/health")).build()); true }.getOrDefault(false)
+    suspend fun bubbles(): List<Bubble> = get("/bubbles")
+    suspend fun stories(filter: String, cursor: String? = null, query: String? = null): StoryPage =
+        get("/stories", mapOf("filter" to filter, "cursor" to cursor, "q" to query?.ifBlank { null }))
+    suspend fun story(id: Long): StoryDetail = get("/stories/$id")
+    suspend fun sources(): List<Source> = get("/sources")
+    suspend fun setSourceActive(id: Int, active: Boolean): Source = patch("/sources/$id", mapOf("active" to active))
+}

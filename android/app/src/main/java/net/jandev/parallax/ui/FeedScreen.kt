@@ -1,0 +1,184 @@
+package net.jandev.parallax.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import net.jandev.parallax.data.Bubble
+import net.jandev.parallax.data.StoryCard
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit) {
+    val feed by vm.feed.collectAsStateWithLifecycle()
+    val bubbles by vm.bubbles.collectAsStateWithLifecycle()
+    val server by vm.server.collectAsStateWithLifecycle()
+    var searchOpen by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Parallax", style = MaterialTheme.typography.headlineSmall) },
+                actions = {
+                    IconButton(onClick = {
+                        if (searchOpen && feed.query.isNotEmpty()) {
+                            vm.setQuery(""); vm.refresh()
+                        }
+                        searchOpen = !searchOpen
+                    }) { Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, "Suche") }
+                    IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Einstellungen") }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            )
+        },
+    ) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            if (server != null && server?.isComplete == false) {
+                EmptyHint("Noch kein Server eingerichtet.", "Einstellungen öffnen", onSettings)
+                return@Column
+            }
+            if (searchOpen) {
+                OutlinedTextField(
+                    value = feed.query,
+                    onValueChange = vm::setQuery,
+                    placeholder = { Text("Stichwort, Person, Ort …") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { vm.refresh() }),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+            FilterRow(feed.filter, bubbles, vm::setFilter)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            PullToRefreshBox(isRefreshing = feed.loading && feed.items.isEmpty(), onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
+                StoryList(feed, bubbles, onOpen, vm::loadMore, vm::refresh)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterRow(current: String, bubbles: List<Bubble>, onSelect: (String) -> Unit) {
+    val fixed = listOf("all" to "Alle", "top" to "Top", "blindspot" to "Blindspots")
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(fixed) { (key, label) -> FilterChip(selected = current == key, onClick = { onSelect(key) }, label = { Text(label) }) }
+        items(bubbles) { b ->
+            val key = "bubble:${b.slug}"
+            FilterChip(selected = current == key, onClick = { onSelect(key) }, label = { Text(b.name) })
+        }
+    }
+}
+
+@Composable
+private fun StoryList(feed: FeedState, bubbles: List<Bubble>, onOpen: (Long) -> Unit, loadMore: () -> Unit, retry: () -> Unit) {
+    val listState = rememberLazyListState()
+    val nearEnd by remember {
+        derivedStateOf {
+            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            last >= listState.layoutInfo.totalItemsCount - 5
+        }
+    }
+    LaunchedEffect(nearEnd, feed.items.size) { if (nearEnd && feed.items.isNotEmpty()) loadMore() }
+
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+        items(feed.items, key = { it.id }) { s ->
+            StoryRow(s, bubbles) { onOpen(s.id) }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        item {
+            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                when {
+                    feed.error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(feed.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = retry) { Text("Erneut versuchen") }
+                    }
+                    feed.loading -> CircularProgressIndicator(Modifier.width(24.dp), strokeWidth = 2.dp)
+                    feed.endReached && feed.items.isEmpty() -> Text("Keine Storys für diesen Filter.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    feed.endReached -> Text("Das war alles.", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoryRow(s: StoryCard, bubbles: List<Bubble>, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (s.isTop) Tag("Top", MaterialTheme.colorScheme.primary)
+            if (s.blindspotScore > 0) Tag("Blindspot", MaterialTheme.colorScheme.error)
+            Text(
+                "${relativeTime(s.lastUpdated)} · ${s.sourceCount} Quellen",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(s.headline, style = MaterialTheme.typography.titleMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(10.dp))
+        BubbleBar(bubbles, s.coverage, s.blindBubbleIds)
+        if (s.topEntities.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                s.topEntities.take(4).joinToString(" · ") { it.replaceFirstChar(Char::uppercase) },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+fun EmptyHint(text: String, action: String, onAction: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(text, style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = onAction) { Text(action) }
+    }
+}

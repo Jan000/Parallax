@@ -1,0 +1,64 @@
+"""Periodische Jobs. queueing_lock verhindert, dass derselbe Job sich überlappt."""
+
+import logging
+
+from app.jobs.app import app
+
+log = logging.getLogger("parallax.jobs")
+
+
+@app.periodic(cron="*/2 * * * *")
+@app.task(queueing_lock="fetch_feeds", pass_context=False)
+async def fetch_feeds(timestamp: int) -> None:
+    from app.ingest.feeds import fetch_due_sources
+
+    log.info("fetch_feeds: %s", await fetch_due_sources())
+
+
+@app.periodic(cron="* * * * *")
+@app.task(queueing_lock="process_articles", pass_context=False)
+async def process_articles(timestamp: int) -> None:
+    from app.ingest.extract import extract_pending
+
+    import time
+
+    t0, total = time.monotonic(), 0
+    while time.monotonic() - t0 < 50:
+        n = await extract_pending()
+        total += n
+        if n == 0:
+            break
+    if total:
+        log.info("extracted %d articles", total)
+
+
+@app.periodic(cron="* * * * *")
+@app.task(queueing_lock="enrich_cluster", pass_context=False)
+async def enrich_cluster(timestamp: int) -> None:
+    from app.cluster.clusterer import cluster_pending
+    from app.nlp.enrich import enrich_pending
+
+    # mehrere Runden pro Minute, solange Rückstau besteht
+    for _ in range(5):
+        n = await enrich_pending()
+        res = await cluster_pending()
+        if n or res["assigned"] or res["new_stories"]:
+            log.info("enriched %d, clustered %s", n, res)
+        if n == 0 and res["assigned"] + res["new_stories"] == 0:
+            break
+
+
+@app.periodic(cron="*/15 * * * *")
+@app.task(queueing_lock="rank_top", pass_context=False)
+async def rank_top(timestamp: int) -> None:
+    from app.scoring.scorer import rank_top_stories
+
+    log.info("top stories: %d", await rank_top_stories())
+
+
+@app.periodic(cron="7 * * * *")
+@app.task(queueing_lock="merge_stories", pass_context=False)
+async def merge_stories(timestamp: int) -> None:
+    from app.cluster.clusterer import merge_pass
+
+    log.info("merged stories: %d", await merge_pass())

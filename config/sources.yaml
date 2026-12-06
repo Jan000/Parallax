@@ -1,0 +1,72 @@
+# Quellen-Startkatalog. Felder: slug, name, url, feeds[], bubble, type, country, language,
+# lean_lr (-2 links .. +2 rechts), establishment (0 alternativ .. 1 etabliert), paywall (none|soft|hard)
+# Bundesverfassungsgericht: kein RSS mehr verfügbar (Stand 12/2026) → ggf. später per Scraper.
+# Blick: blockt Bots (403) → ersetzt durch 20 Minuten.
+# Feeds, die dauerhaft fehlschlagen, tauchen im Health-Report (GET /sources) auf.
+
+# --- Öffentlich-rechtlich ---
+- {slug: tagesschau, name: tagesschau.de, url: https://www.tagesschau.de, feeds: ["https://www.tagesschau.de/index~rss2.xml"], bubble: oeffentlich_rechtlich, type: public, country: DE, language: de, lean_lr: -0.3, establishment: 1}
+- {slug: zdf, name: ZDFheute, url: https://www.zdf.de/nachrichten, feeds: ["https://www.zdf.de/rss/zdf/nachrichten"], bubble: oeffentlich_rechtlich, type: public, country: DE, language: de, lean_lr: -0.3, establishment: 1}
+- {slug: dlf, name: Deutschlandfunk, url: https://www.deutschlandfunk.de, feeds: ["https://www.deutschlandfunk.de/nachrichten-100.rss"], bubble: oeffentlich_rechtlich, type: public, country: DE, language: de, lean_lr: -0.2, establishment: 1}
+- {slug: orf, name: ORF.at, url: https://orf.at, feeds: ["https://rss.orf.at/news.xml"], bubble: oeffentlich_rechtlich, type: public, country: AT, language: de, lean_lr: -0.2, establishment: 1}
+- {slug: srf, name: SRF News, url: https://www.srf.ch/news, feeds: ["https://www.srf.ch/news/bnf/rss/1646"], bubble: oeffentlich_rechtlich, type: public, country: CH, language: de, lean_lr: -0.1, establishment: 1}
+- {slug: dw, name: Deutsche Welle, url: https://www.dw.com/de, feeds: ["https://rss.dw.com/xml/rss-de-all"], bubble: oeffentlich_rechtlich, type: public, country: DE, language: de, lean_lr: -0.2, establishment: 1}
+
+# --- Leitmedien Mitte-links ---
+- {slug: spiegel, name: DER SPIEGEL, url: https://www.spiegel.de, feeds: ["https://www.spiegel.de/schlagzeilen/index.rss"], bubble: leitmedien_links, type: mainstream, country: DE, language: de, lean_lr: -0.7, establishment: 1, paywall: soft}
+- {slug: zeit, name: ZEIT ONLINE, url: https://www.zeit.de, feeds: ["https://newsfeed.zeit.de/index"], bubble: leitmedien_links, type: mainstream, country: DE, language: de, lean_lr: -0.7, establishment: 1, paywall: soft}
+- {slug: sz, name: Süddeutsche Zeitung, url: https://www.sueddeutsche.de, feeds: ["https://rss.sueddeutsche.de/rss/Topthemen"], bubble: leitmedien_links, type: mainstream, country: DE, language: de, lean_lr: -0.7, establishment: 1, paywall: soft}
+- {slug: taz, name: taz, url: https://taz.de, feeds: ["https://taz.de/!p4608;rss/"], bubble: leitmedien_links, type: mainstream, country: DE, language: de, lean_lr: -1.3, establishment: 0.8}
+- {slug: stern, name: stern, url: https://www.stern.de, feeds: ["https://www.stern.de/feed/standard/alle-nachrichten/"], bubble: leitmedien_links, type: mainstream, country: DE, language: de, lean_lr: -0.6, establishment: 1}
+- {slug: derstandard, name: DER STANDARD, url: https://www.derstandard.at, feeds: ["https://www.derstandard.at/rss"], bubble: leitmedien_links, type: mainstream, country: AT, language: de, lean_lr: -0.8, establishment: 1}
+- {slug: tagesspiegel, name: Tagesspiegel, url: https://www.tagesspiegel.de, feeds: ["https://www.tagesspiegel.de/contentexport/feed/home"], bubble: leitmedien_links, type: mainstream, country: DE, language: de, lean_lr: -0.5, establishment: 1, paywall: soft}
+- {slug: fr, name: Frankfurter Rundschau, url: https://www.fr.de, feeds: ["https://www.fr.de/rssfeed.rdf"], bubble: leitmedien_links, type: mainstream, country: DE, language: de, lean_lr: -0.9, establishment: 0.9}
+
+# --- Leitmedien Mitte-rechts ---
+- {slug: faz, name: FAZ.NET, url: https://www.faz.net, feeds: ["https://www.faz.net/rss/aktuell/"], bubble: leitmedien_rechts, type: mainstream, country: DE, language: de, lean_lr: 0.6, establishment: 1, paywall: soft}
+- {slug: welt, name: WELT, url: https://www.welt.de, feeds: ["https://www.welt.de/feeds/latest.rss"], bubble: leitmedien_rechts, type: mainstream, country: DE, language: de, lean_lr: 0.9, establishment: 1, paywall: soft}
+- {slug: nzz, name: NZZ, url: https://www.nzz.ch, feeds: ["https://www.nzz.ch/recent.rss"], bubble: leitmedien_rechts, type: mainstream, country: CH, language: de, lean_lr: 0.7, establishment: 1, paywall: soft}
+- {slug: focus, name: FOCUS online, url: https://www.focus.de, feeds: ["https://www.focus.de/rss"], bubble: leitmedien_rechts, type: mainstream, country: DE, language: de, lean_lr: 0.5, establishment: 0.9}
+- {slug: diepresse, name: Die Presse, url: https://www.diepresse.com, feeds: ["https://www.diepresse.com/rss/"], bubble: leitmedien_rechts, type: mainstream, country: AT, language: de, lean_lr: 0.5, establishment: 1, paywall: soft}
+- {slug: cicero, name: Cicero, url: https://www.cicero.de, feeds: ["https://www.cicero.de/rss.xml"], bubble: leitmedien_rechts, type: mainstream, country: DE, language: de, lean_lr: 0.9, establishment: 0.8, paywall: soft}
+- {slug: handelsblatt, name: Handelsblatt, url: https://www.handelsblatt.com, feeds: ["https://www.handelsblatt.com/contentexport/feed/schlagzeilen"], bubble: leitmedien_rechts, type: mainstream, country: DE, language: de, lean_lr: 0.5, establishment: 1, paywall: hard}
+
+# --- Privat & Boulevard ---
+- {slug: bild, name: BILD, url: https://www.bild.de, feeds: ["https://www.bild.de/feed/alles.xml"], bubble: boulevard, type: mainstream, country: DE, language: de, lean_lr: 1.0, establishment: 0.8, paywall: soft}
+- {slug: tonline, name: t-online, url: https://www.t-online.de, feeds: ["https://www.t-online.de/feed.rss"], bubble: boulevard, type: mainstream, country: DE, language: de, lean_lr: -0.2, establishment: 0.8}
+- {slug: ntv, name: n-tv.de, url: https://www.n-tv.de, feeds: ["https://www.n-tv.de/rss"], bubble: boulevard, type: mainstream, country: DE, language: de, lean_lr: 0.0, establishment: 0.9}
+- {slug: 20min, name: 20 Minuten, url: https://www.20min.ch, feeds: ["https://partner-feeds.20min.ch/rss/20minuten"], bubble: boulevard, type: mainstream, country: CH, language: de, lean_lr: 0.0, establishment: 0.8}
+- {slug: krone, name: Kronen Zeitung, url: https://www.krone.at, feeds: ["https://api.krone.at/v1/rss/rssfeed-google.xml?id=2311992"], bubble: boulevard, type: mainstream, country: AT, language: de, lean_lr: 0.8, establishment: 0.8}
+
+# --- Alternativ links ---
+- {slug: nd, name: nd, url: https://www.nd-aktuell.de, feeds: ["https://www.nd-aktuell.de/rss/aktuell.php"], bubble: alternativ_links, type: alternative, country: DE, language: de, lean_lr: -1.6, establishment: 0.4}
+- {slug: jungewelt, name: junge Welt, url: https://www.jungewelt.de, feeds: ["https://www.jungewelt.de/feeds/newsticker.rss"], bubble: alternativ_links, type: alternative, country: DE, language: de, lean_lr: -2.0, establishment: 0.3, paywall: soft}
+- {slug: nachdenkseiten, name: NachDenkSeiten, url: https://www.nachdenkseiten.de, feeds: ["https://www.nachdenkseiten.de/?feed=rss2"], bubble: alternativ_links, type: alternative, country: DE, language: de, lean_lr: -1.3, establishment: 0.1}
+- {slug: telepolis, name: Telepolis, url: https://www.telepolis.de, feeds: ["https://www.telepolis.de/news-atom.xml"], bubble: alternativ_links, type: alternative, country: DE, language: de, lean_lr: -0.8, establishment: 0.3}
+- {slug: netzpolitik, name: netzpolitik.org, url: https://netzpolitik.org, feeds: ["https://netzpolitik.org/feed/"], bubble: alternativ_links, type: alternative, country: DE, language: de, lean_lr: -1.2, establishment: 0.4}
+- {slug: freitag, name: der Freitag, url: https://www.freitag.de, feeds: ["https://www.freitag.de/RSS"], bubble: alternativ_links, type: alternative, country: DE, language: de, lean_lr: -1.3, establishment: 0.5}
+
+# --- Alternativ rechts ---
+- {slug: jungefreiheit, name: Junge Freiheit, url: https://jungefreiheit.de, feeds: ["https://jungefreiheit.de/feed/"], bubble: alternativ_rechts, type: alternative, country: DE, language: de, lean_lr: 1.8, establishment: 0.3}
+- {slug: tichy, name: Tichys Einblick, url: https://www.tichyseinblick.de, feeds: ["https://www.tichyseinblick.de/feed/"], bubble: alternativ_rechts, type: alternative, country: DE, language: de, lean_lr: 1.5, establishment: 0.3}
+- {slug: achgut, name: Achse des Guten, url: https://www.achgut.com, feeds: ["https://www.achgut.com/rss"], bubble: alternativ_rechts, type: alternative, country: DE, language: de, lean_lr: 1.4, establishment: 0.2}
+- {slug: apollo, name: Apollo News, url: https://apollo-news.net, feeds: ["https://apollo-news.net/feed/"], bubble: alternativ_rechts, type: alternative, country: DE, language: de, lean_lr: 1.4, establishment: 0.2}
+- {slug: nius, name: NIUS, url: https://www.nius.de, feeds: ["https://www.nius.de/rss"], bubble: alternativ_rechts, type: alternative, country: DE, language: de, lean_lr: 1.6, establishment: 0.2}
+- {slug: weltwoche, name: Weltwoche, url: https://weltwoche.ch, feeds: ["https://weltwoche.ch/rss"], bubble: alternativ_rechts, type: alternative, country: CH, language: de, lean_lr: 1.4, establishment: 0.4, paywall: soft}
+
+# --- International ---
+- {slug: bbc, name: BBC News World, url: https://www.bbc.com/news, feeds: ["https://feeds.bbci.co.uk/news/world/rss.xml"], bubble: international, type: public, country: GB, language: en, lean_lr: -0.2, establishment: 1}
+- {slug: guardian, name: The Guardian World, url: https://www.theguardian.com, feeds: ["https://www.theguardian.com/world/rss"], bubble: international, type: mainstream, country: GB, language: en, lean_lr: -1.0, establishment: 1}
+- {slug: nyt, name: New York Times World, url: https://www.nytimes.com, feeds: ["https://rss.nytimes.com/services/xml/rss/nyt/World.xml"], bubble: international, type: mainstream, country: US, language: en, lean_lr: -0.8, establishment: 1, paywall: hard}
+- {slug: foxnews, name: Fox News World, url: https://www.foxnews.com, feeds: ["https://moxie.foxnews.com/google-publisher/world.xml"], bubble: international, type: mainstream, country: US, language: en, lean_lr: 1.5, establishment: 0.8}
+- {slug: aljazeera, name: Al Jazeera English, url: https://www.aljazeera.com, feeds: ["https://www.aljazeera.com/xml/rss/all.xml"], bubble: international, type: mainstream, country: QA, language: en, lean_lr: -0.5, establishment: 0.9}
+- {slug: france24, name: France 24 English, url: https://www.france24.com/en, feeds: ["https://www.france24.com/en/rss"], bubble: international, type: public, country: FR, language: en, lean_lr: -0.2, establishment: 1}
+- {slug: politicoeu, name: POLITICO Europe, url: https://www.politico.eu, feeds: ["https://www.politico.eu/feed/"], bubble: international, type: mainstream, country: EU, language: en, lean_lr: 0.0, establishment: 1}
+
+# --- Primärquellen ---
+- {slug: bundesregierung, name: Bundesregierung, url: https://www.bundesregierung.de, feeds: ["https://www.bundesregierung.de/service/rss/breg-de/1151242/feed.xml"], bubble: primaerquelle, type: primary, country: DE, language: de, establishment: 1}
+- {slug: bundestag_hib, name: Bundestag – heute im bundestag, url: https://www.bundestag.de, feeds: ["https://www.bundestag.de/static/appdata/includes/rss/hib.rss"], bubble: primaerquelle, type: primary, country: DE, language: de, establishment: 1}
+- {slug: destatis, name: Statistisches Bundesamt, url: https://www.destatis.de, feeds: ["https://www.destatis.de/SiteGlobals/Functions/RSSFeed/DE/RSSNewsfeed/Aktuell.xml"], bubble: primaerquelle, type: primary, country: DE, language: de, establishment: 1}
+- {slug: un_news, name: UN News, url: https://news.un.org, feeds: ["https://news.un.org/feed/subscribe/en/news/all/rss.xml"], bubble: primaerquelle, type: primary, country: UN, language: en, establishment: 1}
+- {slug: who, name: WHO News, url: https://www.who.int, feeds: ["https://www.who.int/rss-feeds/news-english.xml"], bubble: primaerquelle, type: primary, country: UN, language: en, establishment: 1}
+- {slug: eu_commission, name: EU-Kommission Presse, url: https://ec.europa.eu/commission/presscorner, feeds: ["https://ec.europa.eu/commission/presscorner/api/rss?language=de"], bubble: primaerquelle, type: primary, country: EU, language: de, establishment: 1}
