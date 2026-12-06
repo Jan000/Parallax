@@ -139,7 +139,7 @@ async def progress(purpose: Literal["story_analysis", "topic_analysis"], ref_id:
         "status": p.status,
         "section": p.section,
         "section_label": SECTION_LABEL.get(p.section or "", p.section),
-        "counts": [{"label": SECTION_LABEL.get(k, k), "count": v} for k, v in p.counts.items()],
+        "counts": [{"label": SECTION_LABEL.get(k, k), "count": v} for k, v in (p.counts.items() if isinstance(p.counts, dict) else p.counts)],
         "headline": p.headline,
         "thinking": p.thinking,
         "output_chars": p.output_chars,

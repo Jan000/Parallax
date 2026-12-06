@@ -167,6 +167,7 @@ async def structured_call(
     tracker = Tracker(purpose, ref_id, model)
     await tracker.start()
     resp = None
+    req_id = None
     seen_in = seen_out = 0  # vom Stream gemeldete Tokens – für die Abrechnung, falls der Aufruf mittendrin scheitert
     try:
         # immer streamen: Live-Fortschritt (Denk-Zusammenfassung, bereits geschriebene Abschnitte), keine HTTP-Timeouts
@@ -183,6 +184,7 @@ async def structured_call(
                     elif d.type == "text_delta":
                         await tracker.on_text(d.text)
             resp = await stream.get_final_message()
+            req_id = getattr(stream, "request_id", None)
     except anthropic.APIStatusError as e:
         row.detail = f"HTTP {e.status_code}: {e.message}"[:500]
         if CREDIT_ERROR_MARKER in str(e.message).lower():
@@ -214,24 +216,30 @@ async def structured_call(
         usd = cost_usd(price, u.input_tokens, u.output_tokens, cr, cw) if price else 0.0
         row.cost_usd = Decimal(str(usd)).quantize(Decimal("0.000001"))
         row.cost_eur = to_eur(usd, cfg.usd_eur_rate)
-        parsed = getattr(resp, "parsed_output", None)
-        if resp.stop_reason == "refusal":
-            cat = getattr(resp.stop_details, "category", None) if resp.stop_details else None
-            row.status, row.detail = "refused", f"Abgelehnt (Kategorie: {cat})"
-        elif resp.stop_reason == "max_tokens":
-            thinking_only = not tracker.text
-            row.status = "truncated"
-            row.detail = (
-                f"Ausgabegrenze ({max_tokens} Tokens) erreicht"
-                + (" – vollständig im Denkprozess verbraucht" if thinking_only else f" nach {len(tracker.text)} Zeichen Antwort")
-            )
-        elif parsed is None:
-            row.status, row.detail = "error", "Antwort nicht parsebar"
-        else:
-            row.status = "ok"
-            if served != model:
-                row.detail = f"Refusal-Fallback: beantwortet von {served}"
-        row.detail = row.detail or f"request_id={resp._request_id}"
+        try:
+            parsed = getattr(resp, "parsed_output", None)
+            if resp.stop_reason == "refusal":
+                cat = getattr(resp.stop_details, "category", None) if resp.stop_details else None
+                row.status, row.detail = "refused", f"Abgelehnt (Kategorie: {cat})"
+            elif resp.stop_reason == "max_tokens":
+                thinking_only = not tracker.text
+                row.status = "truncated"
+                row.detail = (
+                    f"Ausgabegrenze ({max_tokens} Tokens) erreicht"
+                    + (" – vollständig im Denkprozess verbraucht" if thinking_only else f" nach {len(tracker.text)} Zeichen Antwort")
+                )
+            elif parsed is None:
+                row.status, row.detail = "error", "Antwort nicht parsebar"
+            else:
+                row.status = "ok"
+                if served != model:
+                    row.detail = f"Refusal-Fallback: beantwortet von {served}"
+            row.detail = row.detail or f"request_id={req_id or getattr(resp, '_request_id', None)}"
+        except Exception as e:  # Auswertung darf nie die Abrechnung verhindern
+            log.exception("Auswertung der LLM-Antwort fehlgeschlagen")
+            parsed = None
+            row.status, row.detail = "error", f"Auswertung fehlgeschlagen: {type(e).__name__}: {e}"[:500]
+
     row.duration_ms = int((time.monotonic() - t0) * 1000)
     s.add(row)
     await s.flush()

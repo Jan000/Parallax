@@ -81,5 +81,18 @@ async def analyze_stories(timestamp: int) -> None:
 async def run_topic_analysis(topic_id: int) -> None:
     from app.llm.topics import run
 
-    await run(topic_id)
+    try:
+        await run(topic_id)
+    except Exception as e:
+        # nie in "running" hängen bleiben: Fehler sichtbar machen (Kosten verbucht structured_call selbst)
+        log.exception("topic analysis %s failed", topic_id)
+        from app.db.models import TopicAnalysis
+        from app.db.session import SessionLocal
+
+        async with SessionLocal() as s:
+            ta = await s.get(TopicAnalysis, topic_id)
+            if ta and ta.status in ("queued", "running"):
+                ta.status, ta.error = "error", f"Interner Fehler: {type(e).__name__}"
+                await s.commit()
+        return
     log.info("topic analysis %s finished", topic_id)

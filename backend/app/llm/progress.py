@@ -102,8 +102,24 @@ def salvage_json(text_: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-async def expected_duration_ms(purpose: str, model: str) -> int | None:
+async def expected_duration_ms(purpose: str, model: str, ref_id: int | None = None) -> int | None:
+    """Median der Dauer bisheriger erfolgreicher Aufrufe (Themen-Analysen: nur gleicher Umfang)."""
     async with SessionLocal() as s:
+        if purpose == "topic_analysis" and ref_id:
+            med = (
+                await s.execute(
+                    text(
+                        """SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) FROM (
+                             SELECT u.duration_ms FROM llm_usage u JOIN topic_analyses t ON t.id = u.ref_id
+                             WHERE u.purpose = 'topic_analysis' AND coalesce(u.served_model, u.model) = :m AND u.status = 'ok'
+                               AND u.duration_ms IS NOT NULL
+                               AND t.depth = (SELECT depth FROM topic_analyses WHERE id = :rid)
+                             ORDER BY u.ts DESC LIMIT 20) x"""
+                    ),
+                    {"m": model, "rid": ref_id},
+                )
+            ).scalar()
+            return int(med) if med else None
         med = (
             await s.execute(
                 text(
@@ -130,7 +146,7 @@ class Tracker:
 
     async def start(self) -> None:
         try:
-            self.expected_ms = self.expected_ms or await expected_duration_ms(self.purpose, self.model)
+            self.expected_ms = self.expected_ms or await expected_duration_ms(self.purpose, self.model, self.ref_id)
             async with SessionLocal() as s:
                 await s.execute(delete(LlmProgress).where(LlmProgress.started_at < datetime.now(UTC) - timedelta(days=2)))
                 row = LlmProgress(purpose=self.purpose, ref_id=self.ref_id, model=self.model, expected_ms=self.expected_ms)
@@ -163,7 +179,8 @@ class Tracker:
                 if row is None:
                     return
                 row.phase = "done" if status else self.phase
-                row.section, row.counts, row.headline = section, counts, headline
+                # als Liste speichern: JSONB sortiert Objekt-Schlüssel um, die Schreibreihenfolge soll erhalten bleiben
+                row.section, row.counts, row.headline = section, [[k, v] for k, v in counts.items()], headline
                 row.thinking = self.thinking[-THINKING_KEEP:]
                 row.output_chars = len(self.text)
                 row.updated_at = datetime.now(UTC)

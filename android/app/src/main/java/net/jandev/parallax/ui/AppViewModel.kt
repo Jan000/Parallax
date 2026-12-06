@@ -433,7 +433,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val st = res.getOrNull()?.status
                 if (st in setOf("queued", "running") && progressJob?.isActive != true) {
                     val created = res.getOrNull()?.createdAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant() }.getOrNull() }
-                    pollProgress("topic_analysis", id, created, 1500) {
+                    pollProgress("topic_analysis", id, created, 1000) {
                         ((_topic.value as? Load.Ok)?.value?.status ?: "running") in setOf("queued", "running")
                     }
                 }
