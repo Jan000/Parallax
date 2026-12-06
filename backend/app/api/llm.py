@@ -98,12 +98,12 @@ async def update_llm_settings(body: LlmSettingsUpdate, s: AsyncSession = Depends
 
 @router.get("/llm/models", response_model=list[ModelInfo])
 async def list_models(s: AsyncSession = Depends(get_session)):
-    """Wählbare Modelle mit Preis und grober Kostenschätzung je Story-Analyse (~6k Input, ~4k Output inkl. Thinking)."""
+    """Wählbare Modelle mit Preis und Kostenschätzung je Story-Analyse (~11,5k Input inkl. Schema, ~3k Output; gemessen 12/2026)."""
     cfg = await s.get(LlmSettings, 1)
     out = []
     for m in DEFAULT_PRICES:
         p = price_for(m, cfg.price_overrides)
-        est = Decimal(str((6000 * p.inp + 4000 * p.out) / 1_000_000)) * cfg.usd_eur_rate
+        est = Decimal(str((11500 * p.inp + 3000 * p.out) / 1_000_000)) * cfg.usd_eur_rate
         out.append(ModelInfo(id=m, input_usd_mtok=p.inp, output_usd_mtok=p.out, est_eur_per_analysis=est.quantize(Decimal("0.0001"))))
     return out
 

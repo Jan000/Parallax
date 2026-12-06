@@ -26,7 +26,9 @@ log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 EXPECTED_OUTPUT_TOKENS = 4000  # Story-Analyse inkl. Thinking; nur für die Vorab-Schätzung
-CHARS_PER_TOKEN = 3.2  # konservativ für Deutsch
+# Fallback-Schätzung ohne Token-Zählung (gemessen 12/2026, Tokenizer der 5.x-Modelle, deutscher Text)
+CHARS_PER_TOKEN = 2.0
+SCHEMA_OVERHEAD_TOKENS = 1800  # Structured Outputs: das JSON-Schema wird als Input mitberechnet
 
 _client: anthropic.AsyncAnthropic | None = None
 
@@ -58,16 +60,30 @@ def estimate_usd(cfg: LlmSettings, model: str, input_tokens: int, output_tokens:
 
 
 def estimate_eur(cfg: LlmSettings, model: str, prompt_chars: int, output_tokens: int = EXPECTED_OUTPUT_TOKENS) -> Decimal:
-    return (estimate_usd(cfg, model, int(prompt_chars / CHARS_PER_TOKEN), output_tokens) * cfg.usd_eur_rate).quantize(Decimal("0.000001"))
+    tokens = int(prompt_chars / CHARS_PER_TOKEN) + SCHEMA_OVERHEAD_TOKENS
+    return (estimate_usd(cfg, model, tokens, output_tokens) * cfg.usd_eur_rate).quantize(Decimal("0.000001"))
 
 
-async def count_input_tokens(model: str, system: str, user: str) -> int | None:
-    """Exakte Input-Tokenzahl über die (kostenlose) Token-Counting-API; None ohne Key oder bei Fehler."""
+def rough_input_tokens(system: str, user: str) -> int:
+    return int((len(system) + len(user)) / CHARS_PER_TOKEN) + SCHEMA_OVERHEAD_TOKENS
+
+
+async def count_input_tokens(model: str, system: str, user: str, schema: type[BaseModel] | None = None) -> int | None:
+    """Exakte Input-Tokenzahl inkl. Ausgabeschema über die (kostenlose) Token-Counting-API; None ohne Key/bei Fehler."""
     if not api_key_configured():
         return None
+    kwargs: dict = dict(model=model, system=system, messages=[{"role": "user", "content": user}])
+    if schema is not None:
+        try:
+            from anthropic.lib._parse._transform import to_json_output_format  # dieselbe Umwandlung wie parse()
+
+            kwargs["output_config"] = {"format": to_json_output_format(schema)}
+        except ImportError:
+            pass
     try:
-        res = await get_client().messages.count_tokens(model=model, system=system, messages=[{"role": "user", "content": user}])
-        return res.input_tokens
+        res = await get_client().beta.messages.count_tokens(**kwargs)
+        n = res.input_tokens
+        return n if "output_config" in kwargs or schema is None else n + SCHEMA_OVERHEAD_TOKENS
     except anthropic.APIError as e:
         log.info("count_tokens fehlgeschlagen: %s", e)
         return None
@@ -98,7 +114,8 @@ async def structured_call(
 ) -> CallResult[T]:
     """budget_mode: auto = Modellwahl per Budget-Guard (Hintergrundjobs); enforce = gewähltes Modell, Budget-Cap gilt;
     ignore = gewähltes Modell, nur das Guthaben wird geprüft (bewusst bestätigte manuelle Analysen)."""
-    in_tokens = int((len(system) + len(user)) / CHARS_PER_TOKEN)
+    exact = None if dry_run else await count_input_tokens(model or cfg.primary_model, system, user, schema)
+    in_tokens = exact or rough_input_tokens(system, user)
     state = await budget_state(s, cfg)
 
     if model is None:
@@ -132,7 +149,8 @@ async def structured_call(
         messages=[{"role": "user", "content": user}],
         output_format=schema,
         output_config={"effort": effort or cfg.effort},
-        cache_control={"type": "ephemeral"},
+        # kein cache_control: jeder Prompt ist einmalig (andere Artikel), ein Cache-Schreibvorgang
+        # kostet 1,25 × Input und würde nie wieder gelesen
     )
     if model in SERVER_FALLBACK_MODELS:
         kwargs |= dict(betas=["server-side-fallback-2026-07-01"], fallbacks="default")

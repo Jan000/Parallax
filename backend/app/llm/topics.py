@@ -19,7 +19,7 @@ from app.db.models import Article, Bubble, LlmSettings, Source, TopicAnalysis
 from app.db.session import SessionLocal
 from app.llm.analysis import Claim, Fact, Opinion, _map_refs
 from app.llm.budget import budget_state
-from app.llm.client import CHARS_PER_TOKEN, api_key_configured, count_input_tokens, estimate_usd, structured_call
+from app.llm.client import api_key_configured, count_input_tokens, estimate_usd, rough_input_tokens, structured_call
 from app.llm.credit import credit_state
 from app.llm.pricing import DEFAULT_PRICES
 
@@ -267,8 +267,8 @@ async def preview(query: str, days: int, depth_key: str, model: str) -> dict:
         found = await find_articles(s, query, days)
         picked = balanced_selection(found, depth)
         user, _ = build_prompt(query, days, picked, bubbles, depth)
-        exact = await count_input_tokens(model, SYSTEM_PROMPT, user) if picked else None
-        in_tokens = exact or int((len(SYSTEM_PROMPT) + len(user)) / CHARS_PER_TOKEN)
+        exact = await count_input_tokens(model, SYSTEM_PROMPT, user, TopicAnalysisOut) if picked else None
+        in_tokens = exact or rough_input_tokens(SYSTEM_PROMPT, user)
         per_model = {
             m: float((estimate_usd(cfg, m, in_tokens, depth.expected_output) * cfg.usd_eur_rate).quantize(Decimal("0.0001"))) for m in DEFAULT_PRICES
         }
@@ -332,7 +332,7 @@ async def run(topic_id: int) -> None:
         user, ref_map = build_prompt(ta.query, ta.days, picked, bubbles, depth)
         ta.article_ids = list(ref_map.values())
         ta.stats = {**ta.stats, "selected_articles": len(picked), "sources": len({r[0].source_id for r in picked})}
-        ta.est_cost_eur = estimate_usd(cfg, ta.model, int((len(SYSTEM_PROMPT) + len(user)) / CHARS_PER_TOKEN), depth.expected_output) * cfg.usd_eur_rate
+        ta.est_cost_eur = estimate_usd(cfg, ta.model, rough_input_tokens(SYSTEM_PROMPT, user), depth.expected_output) * cfg.usd_eur_rate
         res = await structured_call(
             s,
             cfg,
