@@ -36,3 +36,18 @@ def test_study_oa_candidates_pdf_first():
     w = {"best_oa_location": {"landing_page_url": "https://a/page"}, "open_access": {"oa_url": "https://a/page"},
          "locations": [{"is_oa": True, "pdf_url": "https://repo/x.pdf", "landing_page_url": "https://repo/x"}, {"is_oa": False, "pdf_url": "https://paywall.pdf"}]}
     assert _oa_candidates(w) == ["https://repo/x.pdf", "https://a/page", "https://repo/x"]
+
+
+def test_primary_helpers():
+    from app.research.primary import _aw_url, _strip
+
+    assert _aw_url("https://api.abgeordnetenwatch.de/profile/x") == "https://www.abgeordnetenwatch.de/profile/x"
+    assert _strip("<p>Hallo&nbsp;<b>Welt</b></p>") == "Hallo Welt"
+
+
+def test_tool_labels():
+    from app.chat.tools import label_for
+
+    assert label_for("read_url", {"url": "https://correctiv.org/x"}) == "Lese Webseite: correctiv.org"
+    assert label_for("parliament_votes", {"query": "Mindestlohn"}) == "Suche Abstimmungen: Mindestlohn"
+    assert label_for("topic_overview", {}) == "Lese Themenübersicht"

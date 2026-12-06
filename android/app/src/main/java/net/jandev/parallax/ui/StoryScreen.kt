@@ -53,7 +53,7 @@ import net.jandev.parallax.data.StoryPreview
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StoryScreen(vm: AppViewModel, onBack: () -> Unit, onAsk: (id: Long, title: String) -> Unit = { _, _ -> }, onListen: (Long) -> Unit = {}) {
+fun StoryScreen(vm: AppViewModel, onBack: () -> Unit, onAsk: (id: Long, title: String) -> Unit = { _, _ -> }, onListen: (Long) -> Unit = {}, onCheckClaim: (String) -> Unit = {}) {
     val story by vm.story.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
     Scaffold(
@@ -85,14 +85,14 @@ fun StoryScreen(vm: AppViewModel, onBack: () -> Unit, onAsk: (id: Long, title: S
             when (val s = story) {
                 Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 is Load.Err -> Text(s.message, Modifier.align(Alignment.Center).padding(24.dp), color = MaterialTheme.colorScheme.error)
-                is Load.Ok -> StoryBody(s.value, bubbles, vm)
+                is Load.Ok -> StoryBody(s.value, bubbles, vm, onCheckClaim)
             }
         }
     }
 }
 
 @Composable
-private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
+private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, onCheckClaim: (String) -> Unit = {}) {
     val ctx = LocalContext.current
     val analyzing by vm.analyzing.collectAsStateWithLifecycle()
     val bubbleById = bubbles.associateBy { it.id }
@@ -150,7 +150,7 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
                 val byId = s.articles.associateBy { it.id }
                 val checks = a.verification?.items.orEmpty()
                 JsonSection("Gesicherte Fakten", a.facts, byId, checks["facts"])
-                JsonSection("Unbestätigte Behauptungen", a.claims, byId, checks["claims"])
+                JsonSection("Unbestätigte Behauptungen", a.claims, byId, checks["claims"], onCheck = onCheckClaim)
                 JsonSection("Meinungen & Wertungen", a.opinions, byId, checks["opinions"])
                 if (a.framing.isNotEmpty()) {
                     SectionLabel("Framing je Bubble")
@@ -266,7 +266,10 @@ private fun SourceLinks(el: JsonElement, articles: Map<Long, ArticleOut>) {
 }
 
 @Composable
-private fun JsonSection(title: String, items: List<JsonElement>, articles: Map<Long, ArticleOut>, checks: List<net.jandev.parallax.data.EvidenceCheck>? = null) {
+private fun JsonSection(
+    title: String, items: List<JsonElement>, articles: Map<Long, ArticleOut>, checks: List<net.jandev.parallax.data.EvidenceCheck>? = null,
+    onCheck: ((String) -> Unit)? = null,
+) {
     if (items.isEmpty()) return
     SectionLabel(title)
     items.forEachIndexed { i, el ->
@@ -277,6 +280,13 @@ private fun JsonSection(title: String, items: List<JsonElement>, articles: Map<L
                 el.field("by")?.let { Text("laut $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 SourceLinks(el, articles)
                 EvidenceBadge(checks?.getOrNull(i)) { id -> articles[id]?.let { it.sourceName to it.url } }
+                onCheck?.let { check ->
+                    // Behauptung selbst prüfen lassen (Belegprüfung prüft nur die Wiedergabe, nicht den Wahrheitsgehalt)
+                    Text(
+                        "Wahrheitsgehalt prüfen →", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 2.dp).clickable { check(el.asText() + (el.field("by")?.let { " (laut $it)" } ?: "")) },
+                    )
+                }
             }
         }
     }

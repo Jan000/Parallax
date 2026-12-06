@@ -8,6 +8,9 @@ Alle Links in Ergebnissen stammen aus der DB. Interne Verweise: parallax://story
 """
 
 import json
+from urllib.parse import urlparse
+
+import httpx
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -71,6 +74,47 @@ class StudyId(BaseModel):
     fulltext: bool = Field(False, description="Open-Access-Volltext laden (PDF/HTML), sonst nur Metadaten und Abstract")
     max_chars: int = Field(12000, ge=2000, le=40000)
     offset: int = Field(0, ge=0, description="Ab welchem Zeichen weiterlesen (fulltext_next_offset aus dem letzten Ergebnis)")
+
+
+class VotesIn(BaseModel):
+    query: str = Field(min_length=3, description="Stichwort im Titel der Abstimmung, z. B. Mindestlohn, Bürgergeld")
+    parliament: str | None = Field(None, description="z. B. Bundestag, EU-Parlament, Bayern; leer = alle")
+    limit: int = Field(4, ge=1, le=8)
+
+
+class PoliticianIn(BaseModel):
+    name: str = Field(min_length=3)
+
+
+class QueryIn(BaseModel):
+    query: str = Field(min_length=2)
+
+
+class WikiIn(BaseModel):
+    query: str = Field(min_length=2)
+    lang: Literal["de", "en"] = "de"
+
+
+class EurostatData(BaseModel):
+    code: str = Field(description="Datensatz-Code aus eurostat_search, z. B. earn_mw_cur")
+    filters: dict[str, list[str]] | None = Field(None, description="Dimension → Codes, z. B. {'geo': ['DE','FR'], 'currency': ['EUR']}")
+    since: str | None = Field(None, description="Zeitraum ab, z. B. 2020 oder 2020-S1")
+    rank: bool = Field(False, description="Werte absteigend sortieren und Platz angeben (für Ranglisten: geo-Filter weglassen, genau einen Zeitraum wählen)")
+
+
+class DestatisTable(BaseModel):
+    code: str = Field(description="Tabellen-Code aus destatis_search, z. B. 12411-0001")
+    startyear: str | None = None
+
+
+class DipIn(BaseModel):
+    query: str = Field(min_length=3)
+    kind: Literal["drucksache", "plenarprotokoll", "vorgang"] = "drucksache"
+
+
+class UrlIn(BaseModel):
+    url: str = Field(description="Link aus einem Werkzeug-Ergebnis (Faktencheck, Primärquelle, Studie)")
+    max_chars: int = Field(10000, ge=2000, le=30000)
 
 
 class ArchiveSearch(BaseModel):
@@ -246,6 +290,82 @@ async def search_study_archive(s: AsyncSession, a: ArchiveSearch, ctx: dict) -> 
     from app.research.archive import search_archive
 
     return {"studies": await search_archive(s, a.query, a.limit), "hint": "Bereits archivierte Studien; Details/Volltext mit get_study (ohne erneuten Abruf)."}
+
+
+async def _primary(call):
+    from app.research.primary import SourceError
+
+    try:
+        return await call
+    except (SourceError, httpx.HTTPError, ValueError, KeyError) as e:
+        return {"error": f"Quelle nicht erreichbar oder Antwort unerwartet ({e if isinstance(e, SourceError) else type(e).__name__})"}
+
+
+async def parliament_votes(s: AsyncSession, a: VotesIn, ctx: dict) -> dict:
+    from app.research import primary
+
+    return await _primary(primary.votes(a.query, a.parliament, a.limit))
+
+
+async def politician_profile(s: AsyncSession, a: PoliticianIn, ctx: dict) -> dict:
+    from app.research import primary
+
+    return await _primary(primary.politician(a.name))
+
+
+async def search_factchecks(s: AsyncSession, a: QueryIn, ctx: dict) -> dict:
+    from app.research import primary
+
+    return await _primary(primary.factchecks(s, a.query))
+
+
+async def wikipedia(s: AsyncSession, a: WikiIn, ctx: dict) -> dict:
+    from app.research import primary
+
+    return await _primary(primary.wikipedia(a.query, a.lang))
+
+
+async def eurostat_search(s: AsyncSession, a: QueryIn, ctx: dict) -> dict:
+    from app.research import primary
+
+    return await _primary(primary.eurostat_search(a.query))
+
+
+async def eurostat_data(s: AsyncSession, a: EurostatData, ctx: dict) -> dict:
+    from app.research import primary
+
+    return await _primary(primary.eurostat_data(a.code, a.filters, a.since, rank=a.rank))
+
+
+async def destatis_search(s: AsyncSession, a: QueryIn, ctx: dict) -> dict:
+    from app.research import primary
+
+    return await _primary(primary.destatis_search(a.query))
+
+
+async def destatis_table(s: AsyncSession, a: DestatisTable, ctx: dict) -> dict:
+    from app.research import primary
+
+    return await _primary(primary.destatis_table(a.code, a.startyear))
+
+
+async def bundestag_documents(s: AsyncSession, a: DipIn, ctx: dict) -> dict:
+    from app.research import primary
+
+    return await _primary(primary.dip_search(a.query, a.kind))
+
+
+async def read_url(s: AsyncSession, a: UrlIn, ctx: dict) -> dict:
+    """Webseite/PDF im Volltext lesen (öffentliche Adressen, Bot-Sperren werden respektiert)."""
+    from app.research.studies import _fulltext
+
+    try:
+        text, kind, _data = await _fulltext(a.url.strip())
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"Abruf fehlgeschlagen ({type(e).__name__})"}
+    if not text:
+        return {"error": f"Kein Text abrufbar: {kind}", "url": a.url}
+    return {"url": a.url, "kind": kind, "text": text[: a.max_chars], "truncated": len(text) > a.max_chars}
 
 
 async def topic_overview(s: AsyncSession, a: Empty, ctx: dict) -> dict:
@@ -430,6 +550,16 @@ TOOLS: list[Tool] = [
     Tool("search_studies", "read", SearchStudies, "Wissenschaftliche Studien suchen (OpenAlex: Zeitschriftenartikel, Preprints, Reviews). Liefert Art, Studiendesign, Zitationen, Geldgeber, Rückzüge, Abstract-Auszug, DOI-Link.", "Suche Studien", search_studies),
     Tool("get_study", "read", StudyId, "Eine Studie im Detail: vollständiger Abstract, optional frei zugänglicher Volltext (wird dauerhaft archiviert; lange Texte abschnittsweise über offset).", "Lese Studie", get_study),
     Tool("search_study_archive", "read", ArchiveSearch, "Im eigenen Studien-Archiv suchen (alle früher gefundenen/gelesenen Studien, inkl. Volltext; kostenlos, ohne Kontingent).", "Suche im Studien-Archiv", search_study_archive),
+    Tool("search_factchecks", "read", QueryIn, "Faktenchecks zu einer Behauptung suchen (tagesschau Faktenfinder, BR Faktenfuchs, CORRECTIV, Mimikama u. a.).", "Suche Faktenchecks", search_factchecks),
+    Tool("parliament_votes", "read", VotesIn, "Namentliche Abstimmungen in Bundestag, Landtagen und EU-Parlament (abgeordnetenwatch): Ergebnis und Stimmen je Fraktion.", "Suche Abstimmungen", parliament_votes),
+    Tool("politician_profile", "read", PoliticianIn, "Profil einer/eines Abgeordneten: Partei, Mandate, Nebentätigkeiten (abgeordnetenwatch).", "Lese Abgeordnetenprofil", politician_profile),
+    Tool("eurostat_search", "read", QueryIn, "Amtliche EU-Statistiken (Eurostat) finden: Suche im Datensatz-Verzeichnis (deutsche Titel).", "Suche Eurostat", eurostat_search),
+    Tool("eurostat_data", "read", EurostatData, "Werte eines Eurostat-Datensatzes abrufen, gefiltert nach Dimensionen (z. B. Land, Zeitraum). Für Vergleiche wie „höchste in Europa“ alle Länder eines Zeitraums mit rank=true abrufen statt einer Auswahl.", "Lese Eurostat-Daten", eurostat_data),
+    Tool("destatis_search", "read", QueryIn, "Tabellen des Statistischen Bundesamts (Destatis/GENESIS) finden.", "Suche Destatis", destatis_search),
+    Tool("destatis_table", "read", DestatisTable, "Werte einer Destatis-Tabelle abrufen (nur mit Destatis-Konto, sonst Link).", "Lese Destatis-Tabelle", destatis_table),
+    Tool("bundestag_documents", "read", DipIn, "Bundestag-Dokumente (DIP): Drucksachen (Gesetzentwürfe, Anträge, Anfragen), Plenarprotokolle, Vorgänge.", "Suche Bundestag-Dokumente", bundestag_documents),
+    Tool("read_url", "read", UrlIn, "Eine verlinkte Seite oder ein PDF aus einem Werkzeug-Ergebnis im Volltext lesen (z. B. Faktencheck, Pressemitteilung, Gesetzestext).", "Lese Webseite", read_url),
+    Tool("wikipedia", "read", WikiIn, "Hintergrund aus Wikipedia (Begriffe, Vorgeschichte, Personen) – Tertiärquelle, nicht als Beleg für Strittiges.", "Lese Wikipedia", wikipedia),
     Tool("topic_overview", "read", Empty, "Alle aktuellen Dachthemen je Ressort (Überblick über die Nachrichtenlage).", "Lese Themenübersicht", topic_overview),
     Tool("get_topic_group", "read", GroupId, "Storys eines Dachthemas.", "Lese Dachthema", get_topic_group),
     Tool("list_analyses", "read", ListAnalyses, "Zuletzt erstellte Story- oder Themen-Analysen auflisten.", "Liste Analysen", list_analyses),
@@ -454,7 +584,9 @@ def definitions() -> list[dict]:
 def label_for(name: str, inp: dict) -> str:
     t = BY_NAME.get(name)
     base = t.label if t else name
-    hint = inp.get("query") or inp.get("study_id") or inp.get("story_id") or inp.get("article_id") or inp.get("dossier_id") or inp.get("topic_id") or inp.get("group_id")
+    host = urlparse(inp["url"]).hostname if isinstance(inp.get("url"), str) else None
+    hint = next((v for v in (inp.get("query"), inp.get("name"), host, inp.get("code"), inp.get("study_id"), inp.get("story_id"),
+                             inp.get("article_id"), inp.get("dossier_id"), inp.get("topic_id"), inp.get("group_id")) if v), None)
     return f"{base}: {hint}" if hint else base
 
 

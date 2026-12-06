@@ -5,7 +5,7 @@
 # Feeds, die dauerhaft fehlschlagen, tauchen im Health-Report (GET /sources) auf.
 
 # --- Öffentlich-rechtlich ---
-- {slug: tagesschau, name: tagesschau.de, url: https://www.tagesschau.de, feeds: ["https://www.tagesschau.de/index~rss2.xml"], bubble: oeffentlich_rechtlich, type: public, country: DE, language: de, lean_lr: -0.3, establishment: 1}
+- {slug: tagesschau, name: tagesschau.de, url: https://www.tagesschau.de, feeds: ["https://www.tagesschau.de/index~rss2.xml", "https://www.tagesschau.de/faktenfinder/index~rss2.xml"], bubble: oeffentlich_rechtlich, type: public, country: DE, language: de, lean_lr: -0.3, establishment: 1}
 - {slug: zdf, name: ZDFheute, url: https://www.zdf.de/nachrichten, feeds: ["https://www.zdf.de/rss/zdf/nachrichten"], bubble: oeffentlich_rechtlich, type: public, country: DE, language: de, lean_lr: -0.3, establishment: 1}
 - {slug: dlf, name: Deutschlandfunk, url: https://www.deutschlandfunk.de, feeds: ["https://www.deutschlandfunk.de/nachrichten-100.rss"], bubble: oeffentlich_rechtlich, type: public, country: DE, language: de, lean_lr: -0.2, establishment: 1}
 - {slug: orf, name: ORF.at, url: https://orf.at, feeds: ["https://rss.orf.at/news.xml"], bubble: oeffentlich_rechtlich, type: public, country: AT, language: de, lean_lr: -0.2, establishment: 1}

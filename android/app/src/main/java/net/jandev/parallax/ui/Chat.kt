@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Settings
@@ -92,14 +93,20 @@ val ChatIcon = androidx.compose.ui.graphics.vector.ImageVector.Builder("Chat", 2
 // ---------------------------------------------------------------- Gesprächsliste
 
 @Composable
-fun ChatListScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (Long) -> Unit, onNew: () -> Unit, onSettings: () -> Unit) {
+fun ChatListScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (Long) -> Unit, onNew: () -> Unit, onSettings: () -> Unit, onClaim: () -> Unit = {}) {
     val state by vm.chats.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(Unit) { vm.loadChats() }
     Scaffold(
         topBar = { SimpleTopBar("Recherche", onBack) { IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Einstellungen") } } },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = onNew, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Neue Frage") })
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ExtendedFloatingActionButton(
+                    onClick = onClaim, icon = { Icon(Icons.Filled.Check, null) }, text = { Text("Behauptung prüfen") },
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                )
+                ExtendedFloatingActionButton(onClick = onNew, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Neue Frage") })
+            }
         },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {

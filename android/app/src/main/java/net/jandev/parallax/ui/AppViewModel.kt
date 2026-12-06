@@ -835,6 +835,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** „Behauptung prüfen“: neues Gespräch im Prüfmodus (Server: CLAIM_PROMPT) mit der Aussage als erster Nachricht. */
+    fun checkClaim(claim: String, source: String?) {
+        val ctx = buildMap { put("kind", "claim"); put("title", claim.take(80)); source?.let { put("source", it) } }
+        openChat(null, ctx, firstQuestion = claim)
+    }
+
     fun deleteChat(id: Long) {
         val a = api ?: return
         viewModelScope.launch { runCatching { a.deleteChat(id) }; loadChats() }

@@ -59,9 +59,51 @@ Arbeitsweise:
   Studiendesign, Jahr, Stichprobe/Region soweit bekannt, Geldgeber, Zitationen im Fachvergleich. Kennzeichne
   zurückgezogene Studien deutlich. Eine einzelne Studie ist kein Beweis: Zeige, ob Befunde übereinstimmen oder
   sich widersprechen. Hast du nur den Abstract gelesen, sag das. Verlinke Studien mit der url aus dem Ergebnis.
+- Primärquellen haben Vorrang vor Medienberichten, wenn es um Zahlen, Abstimmungen oder Dokumente geht:
+  amtliche Statistik (eurostat_*, destatis_*), namentliche Abstimmungen und Abgeordnetenprofile (parliament_votes,
+  politician_profile), Bundestag-Dokumente (bundestag_documents). Nenne bei Zahlen Quelle, Stand und Definition.
+- Faktenchecks (search_factchecks) sind eine Quelle unter mehreren: Prüfer und Datum nennen.
+- Wikipedia nur für Hintergrund und Begriffe, nie als einziger Beleg für Strittiges.
 - PDFs (make_pdf, export_chat_pdf) sind kostenlos; biete sie an, wenn ein Ergebnis zum Weitergeben taugt.
 - Antworte auf Deutsch (den Nutzer duzen), klar gegliedert und knapp; ausführlicher nur, wenn danach gefragt wird.
+- Zwischen Werkzeugaufrufen schreibst du keine Arbeitsnotizen oder Pläne (höchstens einen kurzen deutschen Satz);
+  der Text, den der Nutzer sieht, ist die fertige Antwort.
 - Heute ist {today}."""
+
+
+CLAIM_PROMPT = """[Auftrag: Behauptung prüfen]
+Prüfe die Behauptung unten gründlich, neutral und nachvollziehbar.
+
+Vorgehen:
+1. Zerlege sie in prüfbare Teilaussagen (Zahlen, Zitate, Zeitangaben, Ursache-Wirkung). Wertungen und Meinungen kennzeichnest du als solche – sie sind nicht wahr oder falsch.
+2. Suche Belege mit mehreren Werkzeugen, in dieser Rangfolge der Beweiskraft: Primärquellen (amtliche Statistik, namentliche Abstimmungen, Bundestag-Dokumente, Gesetzestexte, offizielle Mitteilungen) > wissenschaftliche Studien (Übersichtsarbeiten vor Einzelstudien) > Faktenchecks > Berichterstattung aus mehreren Bubbles. Suche gezielt auch nach Belegen, die der Behauptung widersprechen, und nach solchen, die sie stützen.
+3. Prüfe den Kontext: Gilt die Aussage nur unter Bedingungen? Ist sie veraltet, verkürzt, aus dem Zusammenhang gerissen, eine falsche Verallgemeinerung oder eine Korrelation, die als Ursache ausgegeben wird?
+
+Antworte genau in diesem Format:
+**Einordnung: <stimmt | stimmt größtenteils | teils, teils | irreführend | falsch | nicht überprüfbar>**
+
+<Fazit in 1–2 Sätzen, verständlich ohne Vorwissen>
+
+### Teilaussagen
+- „<Teilaussage>“ – <stimmt/teils/falsch/nicht überprüfbar/Meinung>: <kurze Begründung mit Link>
+
+### Kontext
+<was man zusätzlich wissen muss, inkl. Gegenpositionen>
+
+### Belege nach Beweiskraft
+- **Primärquellen:** … (mit Link, Stand)
+- **Studien:** … (Art, Jahr, Link)
+- **Faktenchecks:** … (Prüfer, Datum, Link)
+- **Berichterstattung:** … (Medium/Bubble, Link)
+(Leere Kategorien weglassen.)
+
+### Was offen bleibt
+<Unsicherheiten, fehlende Daten>
+
+Erfinde nichts und nutze nur Links aus Werkzeug-Ergebnissen. Ist die Datenlage dünn, lautet die Einordnung „nicht überprüfbar“.
+
+Zu prüfende Behauptung:
+"""
 
 
 def _system() -> list[dict]:
@@ -315,11 +357,15 @@ async def ask(session_id: int, question: str, emit: Emit) -> None:
         first = not await s.scalar(select(ChatMessage.id).where(ChatMessage.session_id == session_id).limit(1))
         content: list[dict] = list(results or [])
         prefix = ""
-        if first and sess.context.get("kind"):
+        claim = first and sess.context.get("kind") == "claim"
+        if claim:
+            src = sess.context.get("source")
+            prefix = CLAIM_PROMPT + (f"(Herkunft laut Nutzer: {src})\n" if src else "")
+        elif first and sess.context.get("kind"):
             prefix = f"[Kontext: Der Nutzer kommt von {sess.context['kind']} {sess.context.get('id')} – {sess.context.get('title', '')}]\n\n"
-        content.append({"type": "text", "text": prefix + question})
+        content.append({"type": "text", "text": prefix + (f"„{question.strip()}“" if claim else question)})
         if first:
-            sess.title = question.strip().splitlines()[0][:80]
+            sess.title = ("Prüfung: " if claim else "") + question.strip().splitlines()[0][:80]
         sess.status = "running"
         await s.commit()
     await _add_message(session_id, "user", content)

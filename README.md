@@ -70,6 +70,12 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 - **Einstieg:** über das Sprechblasen-Symbol auf der Startseite oder mit „Fragen“ in Story, Themen-Analyse, Dossier und Dachthema (das Gespräch kennt dann den Bezug).
 - **Kosten:** eigenes Tagesbudget (Standard 0,50 €). Prompt-Caching ist aktiv. Mit Sonnet kostet eine Frage etwa 3–8 Cent, mit Haiku unter 1 Cent.
 
+### Behauptung prüfen
+- Aussage eingeben, aus einer Story-Behauptung übernehmen („Wahrheitsgehalt prüfen →“) oder aus einer anderen App teilen („Teilen → Parallax“, z. B. aus TikTok oder dem Browser; ein enthaltener Link wird als Herkunft erkannt).
+- Der Recherche-Assistent arbeitet im Prüfmodus (`CLAIM_PROMPT` in `app/chat/agent.py`): Teilaussagen, Belege nach Beweiskraft (Primärquellen > Studien > Faktenchecks > Berichterstattung), Kontext und Gegenpositionen, offene Fragen. Einordnung: stimmt, stimmt größtenteils, teils/teils, irreführend, falsch, nicht überprüfbar.
+- Werkzeuge dafür (`app/research/primary.py`): Eurostat (Suche, Daten, Ranglisten), abgeordnetenwatch (Abstimmungen je Fraktion, Abgeordnetenprofile mit Nebentätigkeiten), Faktenchecks, Wikipedia, Webseiten/PDFs lesen (`read_url`), Destatis und Bundestag-DIP mit Zugangsdaten.
+- Kosten mit Sonnet etwa 5–10 Cent je Prüfung.
+
 ### Belegprüfung
 - Nach jeder Story- und Themen-Analyse prüft ein günstiges Modell (Standard Haiku, eigenes Tagesbudget 0,30 €) jede Aussage gegen die verlinkten Artikel: belegt, teilweise, nicht belegt oder widersprochen, jeweils mit wörtlichem Beleg-Zitat.
 - Der Server kontrolliert, dass das Zitat tatsächlich im Artikel steht (leichte Abweichungen wie Beugungen ab 90 % Übereinstimmung). Erfundene Belege werden als „Beleg nicht auffindbar“ markiert.
@@ -486,9 +492,9 @@ Zielgruppen: Studierende, Privatnutzer, Creator, die über Politik aufklären. R
 
 **Stufe 1: Recherche-Qualität**
 - [x] A4 **Belegprüfung:** Jede Aussage einer Analyse wird im verlinkten Quelltext gesucht; nicht belegte Aussagen werden markiert.
-- [ ] A1 **„Behauptung prüfen“:** Aussage eingeben → Artikel, Studien, amtliche Zahlen und Faktenchecks durchsuchen → Einstufung (belegt / teilweise / umstritten / widerlegt / unklar) mit Belegen und Evidenzstärke.
-- [ ] A2 **Primärquellen:** Destatis/GENESIS, Eurostat, Bundesagentur für Arbeit, Bundestag (DIP: Drucksachen, Plenarprotokolle, Abstimmungen), abgeordnetenwatch, Gesetzestexte, Wahlergebnisse, Parteiprogramme.
-- [ ] A3 **Faktencheck-Datenbank:** Google Fact Check Tools (Correctiv, dpa, AFP …).
+- [x] A1 **„Behauptung prüfen“:** Aussage eingeben → Artikel, Studien, amtliche Zahlen und Faktenchecks durchsuchen → Einstufung (belegt / teilweise / umstritten / widerlegt / unklar) mit Belegen und Evidenzstärke.
+- [x] A2 **Primärquellen:** Eurostat, abgeordnetenwatch (Abstimmungen, Abgeordnete), Wikipedia (Hintergrund), Webseiten/PDFs lesen. Destatis-Werte und Bundestag-DIP sind eingebaut, brauchen aber Zugangsdaten (`DESTATIS_USER`/`DESTATIS_PASSWORD`, `DIP_API_KEY`). Offen: Bundesagentur für Arbeit, Wahlergebnisse, Parteiprogramme.
+- [x] A3 **Faktenchecks:** tagesschau Faktenfinder (eigener Feed), CORRECTIV und Mimikama (Suche), optional Google Fact Check Tools (`GOOGLE_FACTCHECK_API_KEY`).
 - [ ] A5 **Evidenzstufen** bei Studien (Meta-Analyse > Experiment > Beobachtung > Meinung) und Werkzeug „Forschungsstand“ (Konsens/Widersprüche).
 - [ ] A6 **Studien in Story-Analysen:** Wird in Artikeln „eine Studie“ zitiert, das Original suchen und die Wiedergabe prüfen.
 - [ ] A7 **Akteursprofile:** Wer hat wann was gesagt (Personen, Parteien), belegt mit Zitaten.

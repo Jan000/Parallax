@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -43,7 +44,17 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
+    private val shared = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
     private fun handle(intent: android.content.Intent?) {
+        if (intent?.action == android.content.Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            // „Teilen → Parallax“ aus anderen Apps: Text als zu prüfende Behauptung
+            val text = listOfNotNull(intent.getStringExtra(android.content.Intent.EXTRA_SUBJECT), intent.getStringExtra(android.content.Intent.EXTRA_TEXT))
+                .distinct().joinToString(" ").trim()
+            if (text.isNotEmpty()) shared.value = text
+            intent.action = null
+            return
+        }
         val open = intent?.getStringExtra(EXTRA_OPEN) ?: return
         pending.value = open to intent.getLongExtra(EXTRA_ID, -1L)
         intent.removeExtra(EXTRA_OPEN)
@@ -79,6 +90,16 @@ class MainActivity : ComponentActivity() {
                         "dossier" -> if (id > 0) { vm.openDossier(id); nav.navigate("dossier") }
                     }
                 }
+                val claimDraftState = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+                var claimDraft by claimDraftState
+                val sharedText by shared.collectAsState()
+                androidx.compose.runtime.LaunchedEffect(sharedText) {
+                    val txt = sharedText ?: return@LaunchedEffect
+                    shared.value = null
+                    claimDraft = txt
+                    nav.navigate("claim") { launchSingleTop = true }
+                }
+                fun checkClaim(text: String) { claimDraft = text; nav.navigate("claim") }
                 val speechError by vm.speechError.collectAsState()
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 androidx.compose.runtime.LaunchedEffect(speechError) {
@@ -142,7 +163,7 @@ class MainActivity : ComponentActivity() {
                             onDeleted = { vm.closeDossier(); nav.popBackStack("dossiers", inclusive = false) },
                         )
                     }
-                    composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }, onAsk = { id, t -> ask("story", id, t) }, onListen = { id -> vm.listen("story", id) }) }
+                    composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }, onAsk = { id, t -> ask("story", id, t) }, onListen = { id -> vm.listen("story", id) }, onCheckClaim = { checkClaim(it) }) }
                     composable("settings") {
                         SettingsScreen(
                             vm,
@@ -210,9 +231,14 @@ class MainActivity : ComponentActivity() {
                     }
                     composable("system") { net.jandev.parallax.ui.SystemScreen(vm, onBack = { nav.popBackStack() }) }
                     composable("media") { net.jandev.parallax.ui.MediaSettingsScreen(vm, onBack = { nav.popBackStack() }, onYoutube = { nav.navigate("youtube_login") }) }
+                    composable("claim") {
+                        net.jandev.parallax.ui.ClaimScreen(vm, claimDraft, onBack = { nav.popBackStack() }, onStarted = {
+                            nav.navigate("chat") { popUpTo("claim") { inclusive = true } }
+                        })
+                    }
                     composable("chats") {
                         net.jandev.parallax.ui.ChatListScreen(
-                            vm, onBack = { nav.popBackStack() },
+                            vm, onBack = { nav.popBackStack() }, onClaim = { checkClaim("") },
                             onOpen = { id -> vm.openChat(id); nav.navigate("chat") },
                             onNew = { vm.openChat(null); nav.navigate("chat") },
                             onSettings = { nav.navigate("chat_settings") },
