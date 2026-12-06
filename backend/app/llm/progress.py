@@ -19,7 +19,7 @@ from app.db.session import SessionLocal
 log = logging.getLogger(__name__)
 
 FLUSH_SECONDS = 1.0
-THINKING_KEEP = 6000  # Zeichen der Denk-Zusammenfassung, die gespeichert werden (neueste)
+THINKING_KEEP = 60000  # Zeichen der Denk-Zusammenfassung, die gespeichert werden (neueste)
 
 
 def scan_partial(text_: str) -> tuple[str | None, dict[str, int], str | None]:
