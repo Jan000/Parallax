@@ -1,0 +1,187 @@
+package net.jandev.parallax.ui
+
+import android.content.ClipData
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
+import net.jandev.parallax.data.CreatorIn
+import net.jandev.parallax.data.CreatorOut
+import net.jandev.parallax.data.CreatorPreview
+import net.jandev.parallax.data.ServerAuth
+
+private val STATUS_COLOR = mapOf("belegt" to Color(0xFF5DAE6B), "umstritten" to Color(0xFFE0A23A), "unklar" to Color(0xFF9696A0), "meinung" to Color(0xFF788CDC))
+
+/** Creator-Modus: Sprechskript 30/60/90 s, Faktenkarten als Bilder, Quellenblock, Neutralitätscheck eines eigenen Skripts. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var seconds by rememberSaveable { mutableStateOf(60) }
+    var tone by rememberSaveable { mutableStateOf("sachlich") }
+    var own by rememberSaveable { mutableStateOf("") }
+    var checkOwn by rememberSaveable { mutableStateOf(false) }
+    var preview by remember { mutableStateOf<CreatorPreview?>(null) }
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var out by remember { mutableStateOf<CreatorOut?>(null) }
+    var withSources by rememberSaveable { mutableStateOf(false) }
+    fun req(model: String?, override: Boolean) = CreatorIn(kind, refId, seconds, tone, own.trim().takeIf { checkOwn && it.isNotEmpty() }, model, override)
+    LaunchedEffect(kind, refId) { vm.creatorHistory(kind, refId).onSuccess { h -> if (out == null) out = h.firstOrNull() } }
+    LaunchedEffect(seconds, tone, checkOwn) {
+        preview = null; error = null
+        vm.creatorPreview(req(null, false)).onSuccess { preview = it }.onFailure { error = it.message }
+    }
+    fun copy(label: String, text: String) = scope.launch {
+        clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(ClipData.newPlainText(label, text)))
+        android.widget.Toast.makeText(ctx, "$label kopiert", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Scaffold(topBar = { SimpleTopBar("Für Video aufbereiten", onBack) }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            Text("Skript, Faktenkarten und Quellen für TikTok, Reels oder Shorts – nur aus belegtem Material, neutral formuliert.",
+                style = MaterialTheme.typography.bodySmall, color = muted)
+            Text("Länge", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(30, 60, 90).forEach { s -> FilterChip(seconds == s, { seconds = s }, label = { Text("$s s") }) }
+            }
+            Text("Ton", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("sachlich" to "Sachlich", "locker" to "Locker", "jung" to "Jung").forEach { (k, l) -> FilterChip(tone == k, { tone = k }, label = { Text(l) }) }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Eigenes Skript prüfen", style = MaterialTheme.typography.bodyMedium)
+                    Text("Neutralitäts- und Belegcheck mit Verbesserungsvorschlägen", style = MaterialTheme.typography.bodySmall, color = muted)
+                }
+                Switch(checkOwn, { checkOwn = it })
+            }
+            if (checkOwn) OutlinedTextField(own, { own = it }, Modifier.fillMaxWidth(), label = { Text("Dein Skript") }, minLines = 4)
+
+            Spacer(Modifier.height(8.dp))
+            val p = preview
+            when {
+                error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
+                p == null -> CircularProgressIndicator(Modifier.padding(8.dp))
+                else -> {
+                    val sel = selected ?: p.defaultModel
+                    Text("Material: ${p.title} · ${p.sources} Quellen", style = MaterialTheme.typography.bodySmall, color = muted)
+                    ModelQuotePicker(p.quotes, sel, p.defaultModel) { selected = it }
+                    StartAnalysisButton(p.quotes.firstOrNull { it.model == sel }, p.apiKeyConfigured, busy = busy) { override ->
+                        busy = true; error = null
+                        scope.launch {
+                            vm.creatorCreate(req(sel, override)).onSuccess { out = it }.onFailure { error = it.message }
+                            busy = false
+                        }
+                    }
+                }
+            }
+            if (busy) Text("Erstelle Skript und Karten … (ca. 30 Sekunden)", style = MaterialTheme.typography.bodySmall, color = muted)
+
+            val r = out?.result ?: return@Column
+            val o = out!!
+            Text(r.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 20.dp))
+            Text("${r.words} Wörter · ca. ${r.secondsEst} s · ${modelName(o.model ?: "")} · ${euro(o.costEur, 3)}", style = MaterialTheme.typography.bodySmall, color = muted)
+
+            if (r.neutrality.isNotEmpty()) {
+                SectionLabel("Dein Skript – Hinweise")
+                r.neutrality.forEach { i ->
+                    Column(Modifier.padding(vertical = 6.dp)) {
+                        Text("„${i.quote}“", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE5675C))
+                        Text(i.problem, style = MaterialTheme.typography.bodySmall)
+                        Text("Besser: ${i.suggestion}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF5DAE6B))
+                    }
+                }
+            }
+
+            SectionLabel("Sprechskript")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Quellen im Text", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                Switch(withSources, { withSources = it })
+            }
+            val script = if (withSources) r.scriptWithSources else r.script
+            SelectionContainer { Text(script, style = MaterialTheme.typography.bodyLarge) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                OutlinedButton(onClick = { copy("Skript", script) }) { Text("Kopieren") }
+                OutlinedButton(onClick = { shareText(ctx, r.title, script) }) { Text("Teilen") }
+            }
+            if (r.caveat.isNotBlank()) {
+                Text("Vorsicht: ${r.caveat}", style = MaterialTheme.typography.bodySmall, color = Color(0xFFE0A23A), modifier = Modifier.padding(top = 8.dp))
+            }
+
+            SectionLabel("Faktenkarten")
+            Text("Tippen zum Teilen (1080 × 1350, mit Status und Quelle)", style = MaterialTheme.typography.bodySmall, color = muted)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                itemsIndexed(r.cards) { i, c ->
+                    Column(Modifier.width(150.dp)) {
+                        AsyncImage(
+                            model = ServerAuth.url("/creator/${o.id}/card/${i + 1}.png"), contentDescription = c.text, contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxWidth().aspectRatio(1080f / 1350f).clip(RoundedCornerShape(8.dp)).clickable {
+                                scope.launch {
+                                    runCatching { vm.exportPdf("/creator/${o.id}/card/${i + 1}.png") }
+                                        .onSuccess { (n, b) -> shareImage(ctx, n, b, r.title) }
+                                        .onFailure { e -> android.widget.Toast.makeText(ctx, e.message, android.widget.Toast.LENGTH_LONG).show() }
+                                }
+                            },
+                        )
+                        Text(c.status, style = MaterialTheme.typography.labelSmall, color = STATUS_COLOR[c.status] ?: muted)
+                    }
+                }
+            }
+
+            SectionLabel("Videobeschreibung mit Quellen")
+            SelectionContainer { Text(r.description, style = MaterialTheme.typography.bodySmall) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                OutlinedButton(onClick = { copy("Beschreibung", r.description) }) { Text("Kopieren") }
+                TextButton(onClick = { copy("Hashtags", r.hashtags.joinToString(" ") { "#" + it.trimStart('#') }) }) { Text("Nur Hashtags") }
+            }
+            Text("KI-gestützt aus geprüftem Material erstellt – vor dem Veröffentlichen gegenlesen.", style = MaterialTheme.typography.labelSmall, color = muted,
+                modifier = Modifier.padding(vertical = 16.dp))
+        }
+    }
+}

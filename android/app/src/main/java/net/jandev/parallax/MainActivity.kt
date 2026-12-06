@@ -163,7 +163,7 @@ class MainActivity : ComponentActivity() {
                             onDeleted = { vm.closeDossier(); nav.popBackStack("dossiers", inclusive = false) },
                         )
                     }
-                    composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }, onAsk = { id, t -> ask("story", id, t) }, onListen = { id -> vm.listen("story", id) }, onCheckClaim = { checkClaim(it) }, onOpenStudy = { nav.navigate("study/$it") }, onOpenActor = { nav.navigate("actor/" + android.net.Uri.encode(it)) }) }
+                    composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }, onAsk = { id, t -> ask("story", id, t) }, onListen = { id -> vm.listen("story", id) }, onCheckClaim = { checkClaim(it) }, onOpenStudy = { nav.navigate("study/$it") }, onOpenActor = { nav.navigate("actor/" + android.net.Uri.encode(it)) }, onCreator = { nav.navigate("creator/story/$it") }) }
                     composable("settings") {
                         SettingsScreen(
                             vm,
@@ -188,7 +188,7 @@ class MainActivity : ComponentActivity() {
                         TopicDetailScreen(vm, onBack = { vm.closeTopic(); nav.popBackStack() }, onReanalyze = { q, d ->
                             vm.topicDraft = q to d
                             nav.navigate("topic_new")
-                        }, onAsk = { id, t -> ask("topic", id, t) })
+                        }, onAsk = { id, t -> ask("topic", id, t) }, onCreator = { id -> nav.navigate("creator/topic/$id") })
                     }
                     composable("llm") { LlmSettingsScreen(vm, onBack = { nav.popBackStack() }) }
                     composable("usage") { UsageScreen(vm, onBack = { nav.popBackStack() }, onHistory = { nav.navigate("history") }) }
@@ -227,6 +227,10 @@ class MainActivity : ComponentActivity() {
                     composable("source_login/{id}") { e ->
                         net.jandev.parallax.ui.SourceLoginScreen(vm, e.arguments?.getString("id")?.toIntOrNull() ?: -1, onBack = { nav.popBackStack() })
                     }
+                    composable("creator/{kind}/{id}") { e ->
+                        net.jandev.parallax.ui.CreatorScreen(vm, e.arguments?.getString("kind") ?: "story", e.arguments?.getString("id")?.toLongOrNull() ?: -1L,
+                            onBack = { nav.popBackStack() })
+                    }
                     composable("project/{id}") { e ->
                         net.jandev.parallax.ui.ProjectScreen(
                             vm, e.arguments?.getString("id")?.toLongOrNull() ?: -1L,
@@ -237,6 +241,7 @@ class MainActivity : ComponentActivity() {
                                 chat = { id -> vm.openChat(id); nav.navigate("chat") },
                                 study = { id -> nav.navigate("study/$id") },
                                 actor = { n -> nav.navigate("actor/" + android.net.Uri.encode(n)) },
+                                creator = { id -> nav.navigate("creator/project/$id") },
                             ),
                             onBack = { nav.popBackStack() },
                         )
@@ -275,7 +280,7 @@ class MainActivity : ComponentActivity() {
                                 "dossier" -> { vm.openDossier(id); nav.navigate("dossier") }
                                 "group" -> { vm.openGroup(id); nav.navigate("group/Thema") }
                             }
-                        }, onActor = { n -> nav.navigate("actor/" + android.net.Uri.encode(n)) })
+                        }, onActor = { n -> nav.navigate("actor/" + android.net.Uri.encode(n)) }, onCreator = { id -> nav.navigate("creator/chat/$id") })
                     }
                     composable("chat_settings") { net.jandev.parallax.ui.ChatSettingsScreen(vm, onBack = { nav.popBackStack() }) }
                     composable("youtube_login") { net.jandev.parallax.ui.YoutubeLoginScreen(vm, onBack = { nav.popBackStack() }) }

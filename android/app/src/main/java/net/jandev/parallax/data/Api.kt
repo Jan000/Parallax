@@ -104,6 +104,9 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun translateThinking(kind: String, id: Long): TranslateResult =
         ApiJson.decodeFromString(call(Request.Builder().url(url("/thinking/translate", mapOf("kind" to kind, "id" to id.toString()))).post(ByteArray(0).toRequestBody()).build()))
 
+    suspend fun creatorPreview(b: CreatorIn): CreatorPreview = post("/creator/preview", b)
+    suspend fun creatorCreate(b: CreatorIn): CreatorOut = post("/creator", b)
+    suspend fun creatorHistory(kind: String, refId: Long): List<CreatorOut> = get("/creator", mapOf("kind" to kind, "ref_id" to refId.toString()))
     suspend fun projects(): List<ProjectSummary> = get("/projects")
     suspend fun project(id: Long): ProjectDetail = get("/projects/$id")
     suspend fun createProject(p: ProjectIn): ProjectSummary = post("/projects", p)

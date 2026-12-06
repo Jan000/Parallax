@@ -71,7 +71,7 @@ private val STYLES = listOf("apa" to "APA", "harvard" to "Harvard", "din" to "DI
 /** Navigationsziele für Projekteinträge. */
 class ProjectNav(
     val story: (Long) -> Unit, val topic: (Long) -> Unit, val dossier: (Long) -> Unit, val chat: (Long) -> Unit,
-    val study: (Long) -> Unit, val actor: (String) -> Unit,
+    val study: (Long) -> Unit, val actor: (String) -> Unit, val creator: (Long) -> Unit = {},
 )
 
 /** Tab „Projekte“ in der Bibliothek. */
@@ -202,6 +202,7 @@ fun ProjectScreen(vm: AppViewModel, id: Long, nav: ProjectNav, onBack: () -> Uni
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { newNote = true }) { Text("Notiz") }
                     OutlinedButton(onClick = { newLink = true }) { Text("Link") }
+                    OutlinedButton(onClick = { nav.creator(id) }, enabled = d.items.isNotEmpty()) { Text("Video") }
                 }
                 if (d.items.isEmpty()) Text("Noch leer. Füge Material über das Ordner-Symbol in Story, Analyse, Studie, Akteur oder Chat hinzu.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))

@@ -175,7 +175,7 @@ private fun turns(items: List<ChatItem>): List<Turn> {
 }
 
 @Composable
-fun ChatScreen(vm: AppViewModel, onBack: () -> Unit, onInternalLink: (kind: String, id: Long) -> Unit, onActor: (String) -> Unit = {}) {
+fun ChatScreen(vm: AppViewModel, onBack: () -> Unit, onInternalLink: (kind: String, id: Long) -> Unit, onActor: (String) -> Unit = {}, onCreator: (Long) -> Unit = {}) {
     val st by vm.chat.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     var input by rememberSaveable { mutableStateOf("") }
@@ -196,7 +196,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit, onInternalLink: (kind: Stri
     Scaffold(topBar = {
         SimpleTopBar(d?.title ?: st.context["title"]?.let { "Fragen: $it" } ?: "Neue Frage", onBack) {
             if (d != null && d.items.isNotEmpty()) AddToProjectButton(vm, "chat", refId = d.id)
-            if (d != null && d.items.isNotEmpty()) ShareMenu(d.title ?: "Recherche", pdf = { vm.chatPdf("/chat/sessions/${d.id}/export.pdf") }) { _ ->
+            if (d != null && d.items.isNotEmpty()) ShareMenu(d.title ?: "Recherche", pdf = { vm.chatPdf("/chat/sessions/${d.id}/export.pdf") }, onCreator = { onCreator(d.id) }) { _ ->
                 all.joinToString("\n\n") { t -> listOfNotNull(t.user?.let { "Frage: $it" }, t.text.ifBlank { null }).joinToString("\n\n") }
             }
         }

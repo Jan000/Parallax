@@ -53,7 +53,7 @@ import net.jandev.parallax.data.StoryPreview
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StoryScreen(vm: AppViewModel, onBack: () -> Unit, onAsk: (id: Long, title: String) -> Unit = { _, _ -> }, onListen: (Long) -> Unit = {}, onCheckClaim: (String) -> Unit = {}, onOpenStudy: (Long) -> Unit = {}, onOpenActor: (String) -> Unit = {}) {
+fun StoryScreen(vm: AppViewModel, onBack: () -> Unit, onAsk: (id: Long, title: String) -> Unit = { _, _ -> }, onListen: (Long) -> Unit = {}, onCheckClaim: (String) -> Unit = {}, onOpenStudy: (Long) -> Unit = {}, onOpenActor: (String) -> Unit = {}, onCreator: (Long) -> Unit = {}) {
     val story by vm.story.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
     Scaffold(
@@ -66,7 +66,8 @@ fun StoryScreen(vm: AppViewModel, onBack: () -> Unit, onAsk: (id: Long, title: S
                         ListenButton { onListen(st.id) }
                         IconButton(onClick = { onAsk(st.id, st.analysis?.neutralHeadline ?: st.headline) }) { Icon(ChatIcon, "Fragen") }
                         AddToProjectButton(vm, "story", refId = st.id)
-                        ShareMenu(st.analysis?.neutralHeadline ?: st.headline, pdf = { vm.exportPdf("/stories/${st.id}/export.pdf") }) { level ->
+                        ShareMenu(st.analysis?.neutralHeadline ?: st.headline, pdf = { vm.exportPdf("/stories/${st.id}/export.pdf") },
+                            onCreator = if (st.analysis != null) ({ onCreator(st.id) }) else null) { level ->
                             storyShareText(st, bubbles, level)
                         }
                         IconButton(onClick = { vm.toggleSaved(st.id, st.isSaved) }) {

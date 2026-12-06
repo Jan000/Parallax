@@ -553,3 +553,17 @@ class ProjectItem(Base):
     title: Mapped[str | None] = mapped_column(Text)
     note: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _now()
+
+
+class CreatorOutput(Base):
+    """Creator-Modus: Sprechskript, Faktenkarten und Quellenblock zu einer Story/Analyse/Prüfung/Projekt."""
+
+    __tablename__ = "creator_outputs"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    ref_id: Mapped[int] = mapped_column(BigInteger)
+    params: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    result: Mapped[dict | None] = mapped_column(JSONB)
+    model: Mapped[str | None] = mapped_column(String(64))
+    cost_eur: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    created_at: Mapped[datetime] = _now()

@@ -76,6 +76,13 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 - Werkzeuge dafür (`app/research/primary.py`): Eurostat (Suche, Daten, Ranglisten), abgeordnetenwatch (Abstimmungen je Fraktion, Abgeordnetenprofile mit Nebentätigkeiten), Faktenchecks, Wikipedia, Webseiten/PDFs lesen (`read_url`), Destatis und Bundestag-DIP mit Zugangsdaten.
 - Kosten mit Sonnet etwa 5–10 Cent je Prüfung.
 
+### Creator-Modus (Video aufbereiten)
+- Teilen-Menü in Story, Themen-Analyse und Recherche-Chat (auch Behauptungsprüfungen) sowie „Video“ im Projekt → **Für Video aufbereiten**.
+- Ergebnis: Sprechskript für 30/60/90 Sekunden (Ton sachlich, locker oder jung; optional mit Quellen im Text), 3–6 **Faktenkarten** als Bilder (1080 × 1350, Status belegt/umstritten/unklar/Meinung, Quelle) zum direkten Teilen, Hinweise, was nicht als Tatsache dargestellt werden darf, und eine **Videobeschreibung** mit Quellenliste (Links ohne Tracking-Parameter) und Hashtags.
+- Nur belegtes Material wird als Tatsache verwendet (Ergebnis der Belegprüfung fließt ein); Behauptungen und Meinungen immer mit Urheber.
+- **Neutralitätscheck:** Eigenes Skript einfügen → markierte Stellen (wertend, zugespitzt, unbelegt, Gegenposition fehlt) mit belegtem Formulierungsvorschlag.
+- Kostenangebot mit Modellwahl wie bei Analysen; mit Sonnet etwa 2–3 Cent. Code: `app/creator/`, API `/creator`.
+
 ### Recherche-Projekte & Quellenverzeichnis
 - Bibliothek → Projekte: Ein Projekt bündelt Storys, Themen-Analysen, Dossiers, Gespräche, Studien, Akteure, Links und eigene Notizen. Hinzufügen über das Ordner-Symbol in Story, Themen-Analyse, Studie, Akteursprofil und Chat; der Recherche-Assistent kann nach Bestätigung ebenfalls Material und Notizen ablegen (`add_to_project`).
 - Quellenverzeichnis auf Knopfdruck in APA 7, Harvard, DIN ISO 690, BibTeX oder RIS (Zotero/Citavi), zum Kopieren oder Teilen. Es enthält die Artikel, auf die sich die Analysen stützen, Studien (Autoren, Zeitschrift, DOI) und Links; eigene KI-Analysen sind keine zitierfähigen Quellen. Code: `app/projects/service.py`, API `/projects`.
@@ -511,7 +518,7 @@ Zielgruppen: Studierende, Privatnutzer, Creator, die über Politik aufklären. R
 **Stufe 2: Themenaufarbeitung und Ausgaben**
 - [x] B8 **Recherche-Projekte:** Chats, Storys, Studien, Zahlen und Notizen je Thema bündeln.
 - [x] B9 **Für Studierende:** Quellenverzeichnis (APA, Harvard, DIN), Export für Zotero (BibTeX/RIS). Offen: Gliederungshilfe, Medienkompetenz-Erklärungen.
-- [ ] B10 **Creator-Modus:** Sprechskript 30/60/90 s aus belegten Fakten, teilbare Karten (belegt/umstritten) mit Quellen, Quellenblatt für die Videobeschreibung, Neutralitätscheck des eigenen Skripts.
+- [x] B10 **Creator-Modus:** Sprechskript 30/60/90 s aus belegten Fakten, teilbare Karten (belegt/umstritten) mit Quellen, Quellenblatt für die Videobeschreibung, Neutralitätscheck des eigenen Skripts.
 - [ ] B11 **Erklärstufen** (einfach / Standard / Experte), Begriffsglossar, „Was bisher geschah“.
 - [ ] B12 **Grafiken:** Bubble-Abdeckung, Zeitachsen, Statistik-Diagramme als Bild exportierbar.
 

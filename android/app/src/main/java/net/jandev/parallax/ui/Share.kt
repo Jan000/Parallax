@@ -280,6 +280,14 @@ fun sharePdf(ctx: Context, name: String, bytes: ByteArray, subject: String, what
     launch(ctx, send, whatsapp)
 }
 
+/** Bild (z. B. Faktenkarte) teilen – an TikTok, Instagram, Galerie … */
+fun shareImage(ctx: Context, name: String, bytes: ByteArray, subject: String) {
+    val uri = pdfUri(ctx, name, bytes)
+    val send = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, subject)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    launch(ctx, send, whatsapp = false)
+}
+
 fun openPdf(ctx: Context, name: String, bytes: ByteArray) {
     val view = Intent(Intent.ACTION_VIEW).setDataAndType(pdfUri(ctx, name, bytes), "application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     try {
@@ -294,7 +302,7 @@ fun openPdf(ctx: Context, name: String, bytes: ByteArray) {
  * jeweils direkt an WhatsApp oder über die Systemauswahl; PDF zusätzlich öffnen (zum Ansehen/Speichern).
  */
 @Composable
-fun ShareMenu(subject: String, pdf: (suspend () -> Pair<String, ByteArray>)?, build: (ShareLevel) -> String) {
+fun ShareMenu(subject: String, pdf: (suspend () -> Pair<String, ByteArray>)?, onCreator: (() -> Unit)? = null, build: (ShareLevel) -> String) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
@@ -311,6 +319,10 @@ fun ShareMenu(subject: String, pdf: (suspend () -> Pair<String, ByteArray>)?, bu
                 modifier = androidx.compose.ui.Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             @Composable
             fun item(t: String, f: () -> Unit) = DropdownMenuItem(text = { Text(t) }, onClick = { open = false; f() })
+            if (onCreator != null) {
+                item("Für Video aufbereiten (Skript & Karten)") { onCreator() }
+                HorizontalDivider()
+            }
             header("An WhatsApp")
             item("Kurzfassung") { shareText(ctx, subject, build(ShareLevel.SHORT), whatsapp = true) }
             item("Vollständig (wie in der App)") { shareText(ctx, subject, build(ShareLevel.FULL), whatsapp = true) }

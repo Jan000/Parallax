@@ -913,6 +913,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun chatPdf(path: String): Pair<String, ByteArray> = (api ?: error("Kein Server")).downloadPdf(path)
 
+    // ---------- Creator-Modus ----------
+    suspend fun creatorPreview(b: net.jandev.parallax.data.CreatorIn) = runCatching { req().creatorPreview(b) }
+    suspend fun creatorCreate(b: net.jandev.parallax.data.CreatorIn) = runCatching { req().creatorCreate(b) }.also { refreshCreditBanner() }
+    suspend fun creatorHistory(kind: String, refId: Long) = runCatching { req().creatorHistory(kind, refId) }
+
     // ---------- Recherche-Projekte ----------
     private fun req(): net.jandev.parallax.data.Api = api ?: error("Kein Server")
     suspend fun projects() = runCatching { req().projects() }
