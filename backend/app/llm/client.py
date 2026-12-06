@@ -129,9 +129,11 @@ async def structured_call(
             return await _blocked(s, model, purpose, ref_id, "Budget erschöpft bzw. Schätzung übersteigt Restbudget")
 
     est_usd = estimate_usd(cfg, model, in_tokens, expected_output_tokens)
+    # Guthaben gegen die garantierte Obergrenze prüfen (Ausgabe ist durch max_tokens hart begrenzt)
+    max_usd = estimate_usd(cfg, model, in_tokens, max_tokens)
     credit = await credit_state(s, cfg)
-    if not dry_run and not credit.allows(est_usd):
-        why = "Anthropic-Guthaben erschöpft" if credit.exhausted else f"Restguthaben {credit.remaining_usd:.2f} $ reicht nicht (Schätzung {est_usd:.2f} $)"
+    if not dry_run and not credit.allows(max_usd):
+        why = "Anthropic-Guthaben erschöpft" if credit.exhausted else f"Restguthaben {credit.remaining_usd:.2f} $ reicht nicht (höchstens {max_usd:.2f} $)"
         return await _blocked(s, model, purpose, ref_id, why)
 
     if dry_run or not api_key_configured():

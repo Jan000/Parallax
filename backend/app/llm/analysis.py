@@ -5,6 +5,7 @@ Links zu Originalquellen entstehen ausschließlich aus der DB – das LLM erzeug
 """
 
 import logging
+from decimal import Decimal
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
@@ -117,23 +118,68 @@ def _map_refs(items: list[BaseModel], ref_map: dict[str, int]) -> list[dict]:
     return out
 
 
-async def analyze_story(story_id: int, *, model: str | None = None, dry_run: bool = False) -> CallResult:
+STORY_MAX_TOKENS = 8000  # gemessen ~3k Ausgabe inkl. Denkprozess; harte Obergrenze für die Kosten
+STORY_DEFAULT_OUTPUT = 3000
+
+
+async def _story_prompt(s, story_id: int):
+    story = await s.get(Story, story_id)
+    bubbles = (await s.scalars(select(Bubble).order_by(Bubble.sort))).all()
+    rows = (
+        await s.execute(
+            select(Article, Source.name, Bubble.name, Bubble.slug)
+            .join(Source, Source.id == Article.source_id)
+            .join(Bubble, Bubble.id == Source.bubble_id)
+            .where(Article.story_id == story_id)
+        )
+    ).all()
+    picked = select_articles([tuple(r) for r in rows])
+    user, ref_map = build_prompt(story, picked, list(bubbles))
+    return story, list(bubbles), user, ref_map
+
+
+async def preview_story(story_id: int) -> dict:
+    """Kostenangebot je Modell für eine Story-Analyse + Guthaben-/Budgetprüfung (keine Kosten)."""
+    from app.llm.budget import budget_state
+    from app.llm.credit import credit_state
+    from app.llm.pricing import DEFAULT_PRICES
+    from app.llm.quote import quote_models
+
     async with SessionLocal() as s:
         cfg = await s.get(LlmSettings, 1)
-        story = await s.get(Story, story_id)
-        bubbles = (await s.scalars(select(Bubble).order_by(Bubble.sort))).all()
-        rows = (
-            await s.execute(
-                select(Article, Source.name, Bubble.name, Bubble.slug)
-                .join(Source, Source.id == Article.source_id)
-                .join(Bubble, Bubble.id == Source.bubble_id)
-                .where(Article.story_id == story_id)
-            )
-        ).all()
-        picked = select_articles([tuple(r) for r in rows])
-        user, ref_map = build_prompt(story, picked, list(bubbles))
+        _story, _bubbles, user, ref_map = await _story_prompt(s, story_id)
+        quotes = await quote_models(
+            s, cfg, list(DEFAULT_PRICES), system=SYSTEM_PROMPT, user=user, schema=StoryAnalysisOut,
+            purpose="story_analysis", default_output=STORY_DEFAULT_OUTPUT, max_tokens=STORY_MAX_TOKENS,
+        )
+        credit = await credit_state(s, cfg)
+        budget = await budget_state(s, cfg)
+        rest = float(max(min(budget.daily_budget - budget.spent_day, budget.monthly_budget - budget.spent_month), Decimal(0)))
+        return {
+            "articles": len(ref_map),
+            "default_model": cfg.primary_model,
+            "quotes": [
+                {**q.dict(), "credit_ok": credit.allows(Decimal(str(q.max_usd))), "within_budget": budget.level != "blocked" and q.expected_eur <= rest}
+                for q in quotes
+            ],
+            "credit_configured": credit.configured,
+            "credit_remaining_usd": float(credit.remaining_usd) if credit.remaining_usd is not None else None,
+            "budget_remaining_eur": rest,
+            "api_key_configured": api_key_configured(),
+        }
+
+
+async def analyze_story(story_id: int, *, model: str | None = None, dry_run: bool = False, override_budget: bool = False) -> CallResult:
+    from app.llm.quote import expected_output
+
+    async with SessionLocal() as s:
+        cfg = await s.get(LlmSettings, 1)
+        story, bubbles, user, ref_map = await _story_prompt(s, story_id)
+        exp_out, _ = await expected_output(s, "story_analysis", model or cfg.primary_model, None, STORY_DEFAULT_OUTPUT)
         res = await structured_call(
-            s, cfg, system=SYSTEM_PROMPT, user=user, schema=StoryAnalysisOut, purpose="story_analysis", ref_id=story_id, model=model, dry_run=dry_run
+            s, cfg, system=SYSTEM_PROMPT, user=user, schema=StoryAnalysisOut, purpose="story_analysis", ref_id=story_id,
+            model=model, dry_run=dry_run, max_tokens=STORY_MAX_TOKENS, expected_output_tokens=exp_out,
+            budget_mode="ignore" if (override_budget and model) else "auto",
         )
         if res.status == "ok" and res.parsed:
             out: StoryAnalysisOut = res.parsed

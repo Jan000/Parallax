@@ -103,7 +103,7 @@ async def list_models(s: AsyncSession = Depends(get_session)):
     out = []
     for m in DEFAULT_PRICES:
         p = price_for(m, cfg.price_overrides)
-        est = Decimal(str((11500 * p.inp + 3000 * p.out) / 1_000_000)) * cfg.usd_eur_rate
+        est = Decimal(str((11500 * p.inp + 3000 * p.out) / 1_000_000)) * cfg.usd_eur_rate  # Richtwert; exakt je Story: /analyze/preview
         out.append(ModelInfo(id=m, input_usd_mtok=p.inp, output_usd_mtok=p.out, est_eur_per_analysis=est.quantize(Decimal("0.0001"))))
     return out
 
@@ -164,18 +164,29 @@ async def usage(s: AsyncSession = Depends(get_session)):
     }
 
 
+@router.get("/stories/{story_id}/analyze/preview")
+async def analyze_preview(story_id: int, s: AsyncSession = Depends(get_session)):
+    """Kostenangebot je Modell (keine Kosten): Eingabe exakt gezählt, Ausgabe aus bisherigen Aufrufen, Obergrenze."""
+    if await s.get(Story, story_id) is None:
+        raise HTTPException(404)
+    from app.llm.analysis import preview_story
+
+    return await preview_story(story_id)
+
+
 @router.post("/stories/{story_id}/analyze")
 async def analyze(
     story_id: int,
-    model: str | None = Query(None, description="Modell erzwingen (z. B. für Vergleiche); sonst Budget-Guard"),
+    model: str | None = Query(None, description="Modell wählen; ohne Angabe Standardmodell mit Budget-Guard"),
     dry_run: bool = False,
+    override_budget: bool = Query(False, description="Budget bewusst überschreiten (Guthaben wird trotzdem geprüft)"),
     s: AsyncSession = Depends(get_session),
 ):
     if await s.get(Story, story_id) is None:
         raise HTTPException(404)
-    if model and not model.startswith("claude-"):
+    if model and model not in DEFAULT_PRICES:
         raise HTTPException(400, "Unbekanntes Modell")
     from app.llm.analysis import analyze_story
 
-    res = await analyze_story(story_id, model=model, dry_run=dry_run)
+    res = await analyze_story(story_id, model=model, dry_run=dry_run, override_budget=override_budget)
     return {"status": res.status, "model": res.model, "cost_eur": res.cost_eur, "detail": res.detail}

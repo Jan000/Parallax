@@ -20,10 +20,10 @@ class TopicRequest(BaseModel):
     query: str = Field(min_length=2, max_length=300)
     days: int = Field(7, ge=1, le=365)
     depth: DepthKey = "standard"
-    model: str
 
 
 class TopicCreate(TopicRequest):
+    model: str
     override_budget: bool = Field(False, description="Tages-/Monatsbudget bewusst überschreiten (Guthaben wird trotzdem geprüft)")
 
 
@@ -40,29 +40,34 @@ async def depths():
     ]
 
 
+@router.get("/topics/suggestions")
+async def suggestions():
+    return await topics.suggestions()
+
+
 @router.post("/topics/preview")
 async def preview(body: TopicRequest):
-    _check_model(body.model)
-    return await topics.preview(body.query.strip(), body.days, body.depth, body.model)
+    return await topics.preview(body.query.strip(), body.days, body.depth)
 
 
 @router.post("/topics", status_code=202)
 async def create(body: TopicCreate):
     _check_model(body.model)
-    p = await topics.preview(body.query.strip(), body.days, body.depth, body.model)
+    p = await topics.preview(body.query.strip(), body.days, body.depth)
     if not p["api_key_configured"]:
         raise HTTPException(409, "Auf dem Server ist kein ANTHROPIC_API_KEY gesetzt")
     if p["selected_articles"] == 0:
         raise HTTPException(422, "Keine passenden Artikel im Zeitraum gefunden")
-    if not p["credit_ok"]:
-        raise HTTPException(402, "Anthropic-Guthaben reicht für diese Analyse nicht")
-    if not p["within_budget"] and not body.override_budget:
+    q = next(x for x in p["quotes"] if x["model"] == body.model)
+    if not q["credit_ok"]:
+        raise HTTPException(402, "Anthropic-Guthaben reicht für diese Analyse nicht (Obergrenze)")
+    if not q["within_budget"] and not body.override_budget:
         raise HTTPException(409, "Analyse übersteigt das Restbudget – mit override_budget bestätigen")
     ta = await topics.create(body.query.strip(), body.days, body.depth, body.model, body.override_budget)
     from app.jobs.tasks import run_topic_analysis
 
     await run_topic_analysis.defer_async(topic_id=ta.id)
-    return {"id": ta.id, "status": ta.status, "est_cost_eur": p["est_cost_eur"]}
+    return {"id": ta.id, "status": ta.status, "est_cost_eur": q["expected_eur"]}
 
 
 class TopicSummary(BaseModel):

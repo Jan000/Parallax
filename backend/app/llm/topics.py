@@ -19,7 +19,7 @@ from app.db.models import Article, Bubble, LlmSettings, Source, TopicAnalysis
 from app.db.session import SessionLocal
 from app.llm.analysis import Claim, Fact, Opinion, _map_refs
 from app.llm.budget import budget_state
-from app.llm.client import api_key_configured, count_input_tokens, estimate_usd, rough_input_tokens, structured_call
+from app.llm.client import api_key_configured, estimate_usd, rough_input_tokens, structured_call
 from app.llm.credit import credit_state
 from app.llm.pricing import DEFAULT_PRICES
 
@@ -259,7 +259,10 @@ def build_prompt(query: str, days: int, picked: list[tuple], bubbles: list[Bubbl
     return "\n".join(parts), ref_map
 
 
-async def preview(query: str, days: int, depth_key: str, model: str) -> dict:
+async def preview(query: str, days: int, depth_key: str) -> dict:
+    """Artikelauswahl + Kostenangebot je Modell (Eingabe exakt, Ausgabe aus Historie, Obergrenze per max_tokens)."""
+    from app.llm.quote import quote_models
+
     depth = DEPTHS[depth_key]
     async with SessionLocal() as s:
         cfg = await s.get(LlmSettings, 1)
@@ -267,16 +270,17 @@ async def preview(query: str, days: int, depth_key: str, model: str) -> dict:
         found = await find_articles(s, query, days)
         picked = balanced_selection(found, depth)
         user, _ = build_prompt(query, days, picked, bubbles, depth)
-        exact = await count_input_tokens(model, SYSTEM_PROMPT, user, TopicAnalysisOut) if picked else None
-        in_tokens = exact or rough_input_tokens(SYSTEM_PROMPT, user)
-        per_model = {
-            m: float((estimate_usd(cfg, m, in_tokens, depth.expected_output) * cfg.usd_eur_rate).quantize(Decimal("0.0001"))) for m in DEFAULT_PRICES
-        }
-        est_usd = estimate_usd(cfg, model, in_tokens, depth.expected_output)
-        est_eur = est_usd * cfg.usd_eur_rate
+        quotes = (
+            await quote_models(
+                s, cfg, list(DEFAULT_PRICES), system=SYSTEM_PROMPT, user=user, schema=TopicAnalysisOut, purpose="topic_analysis",
+                default_output=depth.expected_output, max_tokens=depth.max_tokens, depth=depth_key,
+            )
+            if picked
+            else []
+        )
         credit = await credit_state(s, cfg)
         budget = await budget_state(s, cfg)
-        rest_budget = min(budget.daily_budget - budget.spent_day, budget.monthly_budget - budget.spent_month)
+        rest = max(min(budget.daily_budget - budget.spent_day, budget.monthly_budget - budget.spent_month), Decimal(0))
         bubble_counts: dict[str, int] = defaultdict(int)
         for r in picked:
             bubble_counts[r[3]] += 1
@@ -284,23 +288,19 @@ async def preview(query: str, days: int, depth_key: str, model: str) -> dict:
             "query": query,
             "days": days,
             "depth": depth_key,
-            "model": model,
+            "default_model": cfg.primary_model,
             "found_articles": len(found),
             "selected_articles": len(picked),
             "sources": len({r[0].source_id for r in picked}),
             "bubbles": dict(bubble_counts),
             "teaser_only": sum(1 for r in picked if r[0].is_teaser_only),
-            "input_tokens": in_tokens,
-            "input_tokens_exact": exact is not None,
-            "expected_output_tokens": depth.expected_output,
-            "est_cost_eur": float(est_eur.quantize(Decimal("0.0001"))),
-            "est_cost_usd": float(est_usd.quantize(Decimal("0.0001"))),
-            "cost_per_model_eur": per_model,
-            "credit_ok": credit.allows(est_usd),
+            "quotes": [
+                {**q.dict(), "credit_ok": credit.allows(Decimal(str(q.max_usd))), "within_budget": budget.level != "blocked" and Decimal(str(q.expected_eur)) <= rest}
+                for q in quotes
+            ],
             "credit_remaining_usd": float(credit.remaining_usd) if credit.remaining_usd is not None else None,
             "credit_configured": credit.configured,
-            "within_budget": budget.level != "blocked" and est_eur <= rest_budget,
-            "budget_remaining_eur": float(max(rest_budget, Decimal(0))),
+            "budget_remaining_eur": float(rest),
             "api_key_configured": api_key_configured(),
         }
 
@@ -332,7 +332,10 @@ async def run(topic_id: int) -> None:
         user, ref_map = build_prompt(ta.query, ta.days, picked, bubbles, depth)
         ta.article_ids = list(ref_map.values())
         ta.stats = {**ta.stats, "selected_articles": len(picked), "sources": len({r[0].source_id for r in picked})}
-        ta.est_cost_eur = estimate_usd(cfg, ta.model, rough_input_tokens(SYSTEM_PROMPT, user), depth.expected_output) * cfg.usd_eur_rate
+        from app.llm.quote import expected_output
+
+        exp_out, _ = await expected_output(s, "topic_analysis", ta.model, ta.depth, depth.expected_output)
+        ta.est_cost_eur = estimate_usd(cfg, ta.model, rough_input_tokens(SYSTEM_PROMPT, user), exp_out) * cfg.usd_eur_rate
         res = await structured_call(
             s,
             cfg,
@@ -344,7 +347,7 @@ async def run(topic_id: int) -> None:
             model=ta.model,
             max_tokens=depth.max_tokens,
             effort=depth.effort,
-            expected_output_tokens=depth.expected_output,
+            expected_output_tokens=exp_out,
             budget_mode="ignore" if ta.stats.get("override_budget") else "enforce",
         )
         ta.usage_id, ta.cost_eur, ta.finished_at = res.usage_id, res.cost_eur, datetime.now(UTC)
@@ -370,3 +373,128 @@ async def run(topic_id: int) -> None:
             ta.status = "blocked" if res.status == "blocked" else "error"
             ta.error = res.detail
         await s.commit()
+
+
+# ---------- Vorschläge ----------
+_LONGRUN_STOP = {"deutschland", "germany", "österreich", "schweiz", "partei", "parteien", "regierung", "bundesregierung", "land",
+                 "staat", "stadt", "polizei", "welt", "europa", "bund", "länder", "bundesländer"}
+
+
+def _dedupe_entities(ents: list[str]) -> list[str]:
+    """Artikel abschneiden ('die Grünen' → 'Grünen'), Wortformen zusammenfassen ('Grüne'/'Grünen'),
+    Teilnamen entfernen ('Huang' bei 'Jensen Huang')."""
+    import re
+
+    cleaned = [re.sub(r"^(die|der|das|den|dem|the)\s+", "", e, flags=re.I).strip() for e in ents]
+    keep: list[str] = []
+    for e in cleaned:
+        l = e.lower()
+        if any(l != o.lower() and l in o.lower().split() for o in cleaned):
+            continue
+        if any(k.lower().startswith(l) or l.startswith(k.lower()) for k in keep if abs(len(k) - len(l)) <= 2):
+            continue
+        keep.append(e)
+    return keep
+
+
+async def _best_query(s, st, generic: set[str]) -> str | None:
+    """Wählt aus den Top-Entitäten der Story die Kombination (Paar oder einzeln), die den größten Anteil
+    ihrer Artikel per Volltext trifft – so ist der Suchbegriff garantiert repräsentativ."""
+    from itertools import combinations
+
+    ents = _dedupe_entities([e for e in st.top_entities if e.lower() not in generic and len(e) > 2])[:5]
+    if not ents:
+        return None
+    import math
+
+    cands = [" ".join(p) for p in combinations(ents, 2)] + ents
+    since = datetime.now(UTC) - timedelta(days=7)
+    total = await s.scalar(text("SELECT count(*) FROM articles WHERE fetched_at >= :since"), {"since": since}) or 1
+    best, best_score = None, 0.0
+    for c in cands:
+        tsq = prefix_tsquery(c)
+        if not tsq:
+            continue
+        row = (
+            await s.execute(
+                text(
+                    """SELECT avg((tsv @@ to_tsquery('simple', :q))::int) FILTER (WHERE story_id = :sid) AS cov,
+                              count(*) FILTER (WHERE tsv @@ to_tsquery('simple', :q)) AS df
+                       FROM articles WHERE fetched_at >= :since OR story_id = :sid"""
+                ),
+                {"q": tsq, "sid": st.id, "since": since},
+            )
+        ).one()
+        cov, df = float(row.cov or 0), int(row.df or 0)
+        if cov < 0.35 or df == 0:
+            continue
+        # repräsentativ für die Story (cov) UND spezifisch im Gesamtbestand (idf)
+        score = cov * math.log(1 + total / df)
+        if score > best_score:
+            best, best_score = c, score
+    return best
+_SUGGEST_CACHE: dict[str, tuple[float, list[dict]]] = {}
+SUGGEST_TTL = 600.0
+
+
+async def suggestions(limit_current: int = 8, limit_longrun: int = 6) -> list[dict]:
+    """Analyse-Vorschläge: aktuelle Top-Storys (3 Tage) und Dauerthemen (30 Tage, meistgenannte Namen/Orte)."""
+    import time
+
+    cached = _SUGGEST_CACHE.get("all")
+    if cached and time.monotonic() - cached[0] < SUGGEST_TTL:
+        return cached[1]
+    from app.db.models import Story, StoryAnalysis
+
+    now = datetime.now(UTC)
+    out: list[dict] = []
+    seen: set[str] = set()
+    async with SessionLocal() as s:
+        # Entitäten, die in sehr vielen Storys vorkommen (z. B. "Deutschland"), taugen nicht als Suchbegriff
+        ent_rows = (
+            await s.execute(
+                text(
+                    """SELECT lower(e) AS e, count(*) AS n, sum(source_count) AS w,
+                              min(e) AS surface
+                       FROM stories, unnest(top_entities) e
+                       WHERE status = 'active' AND last_updated >= :since GROUP BY lower(e)"""
+                ),
+                {"since": now - timedelta(days=30)},
+            )
+        ).all()
+        n_stories = await s.scalar(text("SELECT count(*) FROM stories WHERE status='active' AND last_updated >= :since"), {"since": now - timedelta(days=30)})
+        generic = {r.e for r in ent_rows if r.n > max(8, 0.03 * (n_stories or 1))}
+
+        top = (
+            await s.execute(
+                select(Story)
+                .where(Story.status == "active", Story.last_updated >= now - timedelta(days=3), Story.source_count >= 4)
+                .order_by(Story.relevance_score.desc())
+                .limit(limit_current * 3)
+            )
+        ).scalars().all()
+        for st in top:
+            q = await _best_query(s, st, generic)
+            if not q or q.lower() in seen:
+                continue
+            headline = await s.scalar(
+                select(StoryAnalysis.neutral_headline).where(StoryAnalysis.story_id == st.id).order_by(StoryAnalysis.version.desc()).limit(1)
+            )
+            seen.add(q.lower())
+            out.append({"kind": "aktuell", "label": headline or st.title, "query": q, "days": 7, "sources": st.source_count})
+            if len(out) >= limit_current:
+                break
+
+        # Dauerthemen: generische Großthemen sind hier gerade erwünscht (über 30 Tage)
+        longrun = sorted(ent_rows, key=lambda r: -(r.w or 0))
+        added = 0
+        for r in longrun:
+            if r.e in seen or r.e in _LONGRUN_STOP or len(r.e) < 3 or r.n < 5 or not r.surface[:1].isupper():
+                continue
+            seen.add(r.e)
+            out.append({"kind": "dauerthema", "label": r.surface, "query": r.surface, "days": 30, "sources": int(r.w or 0)})
+            added += 1
+            if added >= limit_longrun:
+                break
+    _SUGGEST_CACHE["all"] = (time.monotonic(), out)
+    return out
