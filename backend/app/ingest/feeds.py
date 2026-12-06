@@ -20,6 +20,19 @@ from app.db.session import SessionLocal
 log = logging.getLogger(__name__)
 BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+
+async def _curl_get(url: str) -> httpx.Response:
+    """Feed per curl abrufen (eigene TLS-Signatur) und als httpx.Response zurückgeben."""
+    proc = await asyncio.create_subprocess_exec(
+        "curl", "-sSL", "--max-time", "30", "--max-filesize", "20000000", "-A", BROWSER_UA, "-w", "\n%{http_code}", url,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    out, err = await proc.communicate()
+    if proc.returncode != 0:
+        raise httpx.ConnectError(f"curl: {err.decode(errors='replace').strip()[:200]}")
+    body, _, code = out.rpartition(b"\n")
+    return httpx.Response(int(code or 0), content=body, request=httpx.Request("GET", url))
+
 _TRACKING = re.compile(r"^(utm_|wt_|at_|ref$|ref_|xtor$|fbclid$|gclid$|mc_|cmp$|r$|source$|ns_)", re.I)
 _TAGS = re.compile(r"<[^>]+>")
 _WS = re.compile(r"\s+")
@@ -166,15 +179,16 @@ async def fetch_source(client: httpx.AsyncClient, source_id: int) -> int:
 
         for feed_url in src.feed_urls:
             headers = {}
-            if (src.media_config or {}).get("browser_ua"):  # manche Server lehnen Nicht-Browser ab (z. B. UN News)
-                headers["User-Agent"] = BROWSER_UA
             v = validators.get(feed_url, {})
             if v.get("etag"):
                 headers["If-None-Match"] = v["etag"]
             if v.get("modified"):
                 headers["If-Modified-Since"] = v["modified"]
             try:
-                r = await client.get(feed_url, headers=headers)
+                if (src.media_config or {}).get("via_curl"):
+                    r = await _curl_get(feed_url)  # manche Server sperren Pythons TLS-Signatur (z. B. UN News)
+                else:
+                    r = await client.get(feed_url, headers=headers)
                 if r.status_code == 304:
                     continue
                 r.raise_for_status()

@@ -67,7 +67,7 @@
 - {slug: bundesregierung, name: Bundesregierung, url: https://www.bundesregierung.de, feeds: ["https://www.bundesregierung.de/service/rss/breg-de/1151242/feed.xml"], bubble: primaerquelle, type: primary, country: DE, language: de, establishment: 1}
 - {slug: bundestag_hib, name: Bundestag – heute im bundestag, url: https://www.bundestag.de, feeds: ["https://www.bundestag.de/static/appdata/includes/rss/hib.rss"], bubble: primaerquelle, type: primary, country: DE, language: de, establishment: 1}
 - {slug: destatis, name: Statistisches Bundesamt, url: https://www.destatis.de, feeds: ["https://www.destatis.de/SiteGlobals/Functions/RSSFeed/DE/RSSNewsfeed/Aktuell.xml"], bubble: primaerquelle, type: primary, country: DE, language: de, establishment: 1}
-- {slug: un_news, name: UN News, url: https://news.un.org, feeds: ["https://news.un.org/feed/subscribe/en/news/all/rss.xml"], bubble: primaerquelle, type: primary, country: UN, language: en, establishment: 1, media_config: {browser_ua: true}}
+- {slug: un_news, name: UN News, url: https://news.un.org, feeds: ["https://news.un.org/feed/subscribe/en/news/all/rss.xml"], bubble: primaerquelle, type: primary, country: UN, language: en, establishment: 1, media_config: {via_curl: true}}
 - {slug: who, name: WHO News, url: https://www.who.int, feeds: ["https://www.who.int/rss-feeds/news-english.xml"], bubble: primaerquelle, type: primary, country: UN, language: en, establishment: 1}
 - {slug: eu_commission, name: EU-Kommission Presse, url: https://ec.europa.eu/commission/presscorner, feeds: ["https://ec.europa.eu/commission/presscorner/api/rss?language=de"], bubble: primaerquelle, type: primary, country: EU, language: de, establishment: 1}
 
