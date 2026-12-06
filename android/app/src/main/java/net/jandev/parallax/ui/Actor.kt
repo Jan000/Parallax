@@ -1,0 +1,144 @@
+package net.jandev.parallax.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import net.jandev.parallax.data.ActorProfile
+
+/** Akteursprofil: Aussagen (wer hat wann was gesagt), Berichterstattung je Bubble, Storys, Hintergrund. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ActorScreen(
+    vm: AppViewModel, name: String, onBack: () -> Unit,
+    onOpenStory: (Long) -> Unit, onOpenActor: (String) -> Unit, onCheckClaim: (String) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val bubbles by vm.bubbles.collectAsStateWithLifecycle()
+    var days by rememberSaveable(name) { mutableStateOf(30) }
+    var p by remember(name) { mutableStateOf<ActorProfile?>(null) }
+    var error by remember(name) { mutableStateOf<String?>(null) }
+    var loading by remember(name) { mutableStateOf(true) }
+    LaunchedEffect(name, days) {
+        loading = true
+        vm.actor(name, days).onSuccess { p = it; error = null }.onFailure { error = it.message }
+        loading = false
+    }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Scaffold(topBar = { SimpleTopBar(name, onBack) }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(7 to "7 Tage", 30 to "30 Tage", 90 to "90 Tage").forEach { (d, l) -> FilterChip(days == d, { days = d }, label = { Text(l) }) }
+            }
+            if (loading && p == null) Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            val a = p ?: return@Column
+            if (loading) Text("Aktualisiere …", style = MaterialTheme.typography.labelSmall, color = muted)
+
+            a.politician?.let { pol ->
+                Text(listOfNotNull(pol.party, pol.born?.let { "geb. $it" }, pol.occupation).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+                pol.mandates.firstOrNull()?.label?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted) }
+                if (pol.sidejobs.isNotEmpty()) Text("${pol.sidejobs.size} gemeldete Nebentätigkeiten", style = MaterialTheme.typography.bodySmall, color = muted)
+                pol.url?.let { u -> Text("Profil bei abgeordnetenwatch.de", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.clickable { openUrl(ctx, u) }) }
+            }
+            a.wikipedia?.text?.takeIf { it.isNotBlank() }?.let { w ->
+                Text(w.take(400) + if (w.length > 400) " …" else "", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                a.wikipedia.url?.let { u -> Text("Wikipedia (Hintergrund)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.clickable { openUrl(ctx, u) }) }
+            }
+
+            SectionTitle2("Berichterstattung")
+            Text("${a.mentions} Artikel in den letzten ${a.days} Tagen", style = MaterialTheme.typography.bodyMedium)
+            val max = (a.byBubble.values.maxOrNull() ?: 1).coerceAtLeast(1)
+            a.byBubble.forEach { (bn, n) ->
+                val b = bubbles.firstOrNull { it.name == bn }
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(bn, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(150.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(Modifier.weight(1f).height(10.dp)) {
+                        Box(Modifier.fillMaxWidth(n.toFloat() / max).fillMaxHeight().clip(RoundedCornerShape(3.dp))
+                            .background(b?.let { bubbleColor(it.color) } ?: MaterialTheme.colorScheme.outline))
+                    }
+                    Text("$n", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(36.dp).padding(start = 6.dp))
+                }
+            }
+
+            SectionTitle2("Aussagen")
+            if (a.statements.isEmpty()) Text("Keine eindeutig zugeordneten Aussagen im Zeitraum.", style = MaterialTheme.typography.bodySmall, color = muted)
+            a.statements.forEach { st ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Text(
+                        listOfNotNull(if (st.kind == "direkt") "Zitat" else "sinngemäß", st.topic).joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall, color = muted,
+                    )
+                    Text(st.text, style = MaterialTheme.typography.bodyMedium, fontStyle = if (st.kind == "direkt") FontStyle.Italic else null)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            "${st.source}${st.date?.let { " · " + absoluteTime(it) } ?: ""}",
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.clickable { st.url?.let { openUrl(ctx, it) } },
+                        )
+                        Text("prüfen →", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { onCheckClaim("${a.name}: ${st.text}") })
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            a.note?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = muted, modifier = Modifier.padding(top = 4.dp)) }
+
+            if (a.stories.isNotEmpty()) {
+                SectionTitle2("Storys")
+                a.stories.forEach { s ->
+                    Text(s.title ?: "Story ${s.id}", style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().clickable { onOpenStory(s.id) }.padding(vertical = 6.dp))
+                }
+            }
+            if (a.related.isNotEmpty()) {
+                SectionTitle2("Oft genannt mit")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    a.related.forEach { r -> AssistChip(onClick = { onOpenActor(r) }, label = { Text(r) }) }
+                }
+            }
+            Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle2(t: String) {
+    Text(t.uppercase(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 20.dp, bottom = 6.dp))
+}

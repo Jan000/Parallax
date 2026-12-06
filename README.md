@@ -76,6 +76,10 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 - Werkzeuge dafür (`app/research/primary.py`): Eurostat (Suche, Daten, Ranglisten), abgeordnetenwatch (Abstimmungen je Fraktion, Abgeordnetenprofile mit Nebentätigkeiten), Faktenchecks, Wikipedia, Webseiten/PDFs lesen (`read_url`), Destatis und Bundestag-DIP mit Zugangsdaten.
 - Kosten mit Sonnet etwa 5–10 Cent je Prüfung.
 
+### Akteursprofile
+- Tippen auf einen Akteur in der Story (oder ein `parallax://actor/…`-Link im Chat) öffnet sein Profil für 7, 30 oder 90 Tage: Artikelzahl und Berichterstattung je Bubble, **Aussagen** (direkt und sinngemäß, mit Quelle, Datum und „prüfen →“), zugehörige Storys, oft gemeinsam genannte Akteure, dazu abgeordnetenwatch-Profil und Wikipedia-Kurzinfo.
+- Aussagen bestimmt Haiku aus den Textstellen mit dem Namen; der Server prüft, dass jede Aussage wörtlich im Artikel steht. ≈ 0,2 Cent je Profil, 6 Stunden zwischengespeichert (`app/research/actors.py`, Tabelle `actor_profiles`). Chat-Werkzeug `actor_profile`.
+
 ### Belegprüfung
 - Nach jeder Story- und Themen-Analyse prüft ein günstiges Modell (Standard Haiku, eigenes Tagesbudget 0,30 €) jede Aussage gegen die verlinkten Artikel: belegt, teilweise, nicht belegt oder widersprochen, jeweils mit wörtlichem Beleg-Zitat.
 - Der Server kontrolliert, dass das Zitat tatsächlich im Artikel steht (leichte Abweichungen wie Beugungen ab 90 % Übereinstimmung). Erfundene Belege werden als „Beleg nicht auffindbar“ markiert.
@@ -498,7 +502,7 @@ Zielgruppen: Studierende, Privatnutzer, Creator, die über Politik aufklären. R
 - [x] A3 **Faktenchecks:** tagesschau Faktenfinder (eigener Feed), CORRECTIV und Mimikama (Suche), optional Google Fact Check Tools (`GOOGLE_FACTCHECK_API_KEY`).
 - [x] A5 **Evidenzstufen** bei Studien (Meta-Analyse > Experiment > Beobachtung > Meinung) und Werkzeug „Forschungsstand“ (Konsens/Widersprüche).
 - [x] A6 **Studien in Story-Analysen:** Wird in Artikeln „eine Studie“ zitiert, das Original suchen und die Wiedergabe prüfen.
-- [ ] A7 **Akteursprofile:** Wer hat wann was gesagt (Personen, Parteien), belegt mit Zitaten.
+- [x] A7 **Akteursprofile:** Wer hat wann was gesagt (Personen, Parteien), belegt mit Zitaten.
 
 **Stufe 2: Themenaufarbeitung und Ausgaben**
 - [ ] B8 **Recherche-Projekte:** Chats, Storys, Studien, Zahlen und Notizen je Thema bündeln.

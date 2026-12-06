@@ -175,7 +175,7 @@ private fun turns(items: List<ChatItem>): List<Turn> {
 }
 
 @Composable
-fun ChatScreen(vm: AppViewModel, onBack: () -> Unit, onInternalLink: (kind: String, id: Long) -> Unit) {
+fun ChatScreen(vm: AppViewModel, onBack: () -> Unit, onInternalLink: (kind: String, id: Long) -> Unit, onActor: (String) -> Unit = {}) {
     val st by vm.chat.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     var input by rememberSaveable { mutableStateOf("") }
@@ -184,7 +184,11 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit, onInternalLink: (kind: Stri
     val all = remember(d?.items) { turns(d?.items.orEmpty()) }
     val onLink: (String) -> Unit = { url ->
         val m = Regex("^parallax://(story|topic|dossier|group)/(\\d+)").find(url)
-        if (m != null) onInternalLink(m.groupValues[1], m.groupValues[2].toLong()) else openUrl(ctx, url)
+        when {
+            m != null -> onInternalLink(m.groupValues[1], m.groupValues[2].toLong())
+            url.startsWith("parallax://actor/") -> onActor(android.net.Uri.decode(url.removePrefix("parallax://actor/")))
+            else -> openUrl(ctx, url)
+        }
     }
     val count = all.size + (if (st.live != null) 1 else 0)
     LaunchedEffect(count, st.live?.text?.length, st.live?.actions?.size) { if (count > 0) list.animateScrollToItem(count - 1, scrollOffset = Int.MAX_VALUE / 2) }

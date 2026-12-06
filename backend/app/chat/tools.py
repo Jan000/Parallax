@@ -122,6 +122,11 @@ class UrlIn(BaseModel):
     max_chars: int = Field(10000, ge=2000, le=30000)
 
 
+class ActorIn(BaseModel):
+    name: str = Field(min_length=2, description="Person, Partei oder Organisation, wie in Artikeln genannt, z. B. 'Friedrich Merz'")
+    days: int = Field(30, ge=1, le=365)
+
+
 class ArchiveSearch(BaseModel):
     query: str | None = Field(None, description="Suchbegriffe in Titel/Abstract/Volltext; leer = zuletzt genutzte")
     limit: int = Field(10, ge=1, le=30)
@@ -369,6 +374,15 @@ async def bundestag_documents(s: AsyncSession, a: DipIn, ctx: dict) -> dict:
     return await _primary(primary.dip_search(a.query, a.kind))
 
 
+async def actor_profile(s: AsyncSession, a: ActorIn, ctx: dict) -> dict:
+    from app.research import actors
+
+    p = dict(await actors.profile(s, a.name, a.days))
+    p["link"] = f"parallax://actor/{a.name}"
+    p.pop("by_day", None)
+    return p
+
+
 async def read_url(s: AsyncSession, a: UrlIn, ctx: dict) -> dict:
     """Webseite/PDF im Volltext lesen (öffentliche Adressen, Bot-Sperren werden respektiert)."""
     from app.research.studies import _fulltext
@@ -567,6 +581,7 @@ TOOLS: list[Tool] = [
     Tool("search_study_archive", "read", ArchiveSearch, "Im eigenen Studien-Archiv suchen (alle früher gefundenen/gelesenen Studien, inkl. Volltext; kostenlos, ohne Kontingent).", "Suche im Studien-Archiv", search_study_archive),
     Tool("search_factchecks", "read", QueryIn, "Faktenchecks zu einer Behauptung suchen (tagesschau Faktenfinder, BR Faktenfuchs, CORRECTIV, Mimikama u. a.).", "Suche Faktenchecks", search_factchecks),
     Tool("parliament_votes", "read", VotesIn, "Namentliche Abstimmungen in Bundestag, Landtagen und EU-Parlament (abgeordnetenwatch): Ergebnis und Stimmen je Fraktion.", "Suche Abstimmungen", parliament_votes),
+    Tool("actor_profile", "read", ActorIn, "Akteursprofil aus den eigenen Artikeln: wörtliche Zitate mit Quelle/Datum (wer hat wann was gesagt), Erwähnungen je Bubble, zugehörige Storys, oft gemeinsam genannte Akteure.", "Lese Akteursprofil", actor_profile),
     Tool("politician_profile", "read", PoliticianIn, "Profil einer/eines Abgeordneten: Partei, Mandate, Nebentätigkeiten (abgeordnetenwatch).", "Lese Abgeordnetenprofil", politician_profile),
     Tool("eurostat_search", "read", QueryIn, "Amtliche EU-Statistiken (Eurostat) finden: Suche im Datensatz-Verzeichnis (deutsche Titel).", "Suche Eurostat", eurostat_search),
     Tool("eurostat_data", "read", EurostatData, "Werte eines Eurostat-Datensatzes abrufen, gefiltert nach Dimensionen (z. B. Land, Zeitraum). Für Vergleiche wie „höchste in Europa“ alle Länder eines Zeitraums mit rank=true abrufen statt einer Auswahl.", "Lese Eurostat-Daten", eurostat_data),

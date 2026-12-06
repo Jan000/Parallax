@@ -104,6 +104,7 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun translateThinking(kind: String, id: Long): TranslateResult =
         ApiJson.decodeFromString(call(Request.Builder().url(url("/thinking/translate", mapOf("kind" to kind, "id" to id.toString()))).post(ByteArray(0).toRequestBody()).build()))
 
+    suspend fun actor(name: String, days: Int): ActorProfile = get("/actors/profile", mapOf("name" to name, "days" to days.toString()))
     suspend fun verify(kind: String, analysisId: Long) = send("POST", "/verify/$kind/$analysisId")
     suspend fun studies(q: String?, offset: Int): StudyPage = get("/studies", mapOf("q" to q?.ifBlank { null }, "offset" to offset.toString()))
     suspend fun study(id: Long): StudyDetail = get("/studies/$id")

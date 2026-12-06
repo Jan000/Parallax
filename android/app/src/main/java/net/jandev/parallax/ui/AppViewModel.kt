@@ -913,6 +913,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun chatPdf(path: String): Pair<String, ByteArray> = (api ?: error("Kein Server")).downloadPdf(path)
 
+    // ---------- Akteure ----------
+    suspend fun actor(name: String, days: Int): Result<net.jandev.parallax.data.ActorProfile> =
+        runCatching { (api ?: error("Kein Server")).actor(name, days) }
+
     // ---------- Studien-Archiv ----------
     suspend fun studies(q: String?, offset: Int = 0): Result<net.jandev.parallax.data.StudyPage> =
         runCatching { (api ?: error("Kein Server")).studies(q, offset) }

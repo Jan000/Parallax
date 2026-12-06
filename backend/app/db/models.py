@@ -521,3 +521,12 @@ class Study(Base):
     first_seen_at: Mapped[datetime] = _now()
     last_used_at: Mapped[datetime] = _now()
     use_count: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+
+
+class ActorProfile(Base):
+    """Zwischenspeicher für Akteursprofile (app/research/actors.py), einige Stunden gültig."""
+
+    __tablename__ = "actor_profiles"
+    key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    data: Mapped[dict] = mapped_column(JSONB)
+    built_at: Mapped[datetime] = _now()

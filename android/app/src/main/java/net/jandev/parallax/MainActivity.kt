@@ -163,7 +163,7 @@ class MainActivity : ComponentActivity() {
                             onDeleted = { vm.closeDossier(); nav.popBackStack("dossiers", inclusive = false) },
                         )
                     }
-                    composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }, onAsk = { id, t -> ask("story", id, t) }, onListen = { id -> vm.listen("story", id) }, onCheckClaim = { checkClaim(it) }, onOpenStudy = { nav.navigate("study/$it") }) }
+                    composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }, onAsk = { id, t -> ask("story", id, t) }, onListen = { id -> vm.listen("story", id) }, onCheckClaim = { checkClaim(it) }, onOpenStudy = { nav.navigate("study/$it") }, onOpenActor = { nav.navigate("actor/" + android.net.Uri.encode(it)) }) }
                     composable("settings") {
                         SettingsScreen(
                             vm,
@@ -226,6 +226,14 @@ class MainActivity : ComponentActivity() {
                     composable("source_login/{id}") { e ->
                         net.jandev.parallax.ui.SourceLoginScreen(vm, e.arguments?.getString("id")?.toIntOrNull() ?: -1, onBack = { nav.popBackStack() })
                     }
+                    composable("actor/{name}") { e ->
+                        net.jandev.parallax.ui.ActorScreen(
+                            vm, android.net.Uri.decode(e.arguments?.getString("name") ?: ""), onBack = { nav.popBackStack() },
+                            onOpenStory = { id -> vm.openStory(id); nav.navigate("story") },
+                            onOpenActor = { n -> nav.navigate("actor/" + android.net.Uri.encode(n)) },
+                            onCheckClaim = { checkClaim(it) },
+                        )
+                    }
                     composable("study/{id}") { e ->
                         net.jandev.parallax.ui.StudyScreen(vm, e.arguments?.getString("id")?.toLongOrNull() ?: -1L, onBack = { nav.popBackStack() })
                     }
@@ -252,7 +260,7 @@ class MainActivity : ComponentActivity() {
                                 "dossier" -> { vm.openDossier(id); nav.navigate("dossier") }
                                 "group" -> { vm.openGroup(id); nav.navigate("group/Thema") }
                             }
-                        })
+                        }, onActor = { n -> nav.navigate("actor/" + android.net.Uri.encode(n)) })
                     }
                     composable("chat_settings") { net.jandev.parallax.ui.ChatSettingsScreen(vm, onBack = { nav.popBackStack() }) }
                     composable("youtube_login") { net.jandev.parallax.ui.YoutubeLoginScreen(vm, onBack = { nav.popBackStack() }) }

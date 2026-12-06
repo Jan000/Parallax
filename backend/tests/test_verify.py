@@ -38,3 +38,12 @@ def test_study_mentions():
             (2, "R", "Forscher der Universität Mannheim haben in einer Umfrage 2.000 Menschen befragt und Erstaunliches festgestellt.")]
     m = mentions(arts)
     assert [x[0] for x in m] == ["M1", "M2"] and m[0][1] == 1 and "IW Köln" in m[0][3]
+
+
+def test_actor_quotes():
+    from app.research.actors import extract_quotes
+
+    t = ("„Wir werden die Wahl gewinnen und regieren“, sagte Siegmund am Abend. Später erklärte Ulrich Siegmund: „Die CDU muss sich entscheiden, mit wem sie arbeitet.“ "
+         "„Das ist ein ganz anderes Zitat von jemand anderem“, sagte Schulze.")
+    q = extract_quotes("Ulrich Siegmund", t)
+    assert q == ["Wir werden die Wahl gewinnen und regieren", "Die CDU muss sich entscheiden, mit wem sie arbeitet."]

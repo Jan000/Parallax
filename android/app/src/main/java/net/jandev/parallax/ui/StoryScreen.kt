@@ -53,7 +53,7 @@ import net.jandev.parallax.data.StoryPreview
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StoryScreen(vm: AppViewModel, onBack: () -> Unit, onAsk: (id: Long, title: String) -> Unit = { _, _ -> }, onListen: (Long) -> Unit = {}, onCheckClaim: (String) -> Unit = {}, onOpenStudy: (Long) -> Unit = {}) {
+fun StoryScreen(vm: AppViewModel, onBack: () -> Unit, onAsk: (id: Long, title: String) -> Unit = { _, _ -> }, onListen: (Long) -> Unit = {}, onCheckClaim: (String) -> Unit = {}, onOpenStudy: (Long) -> Unit = {}, onOpenActor: (String) -> Unit = {}) {
     val story by vm.story.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
     Scaffold(
@@ -85,14 +85,14 @@ fun StoryScreen(vm: AppViewModel, onBack: () -> Unit, onAsk: (id: Long, title: S
             when (val s = story) {
                 Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 is Load.Err -> Text(s.message, Modifier.align(Alignment.Center).padding(24.dp), color = MaterialTheme.colorScheme.error)
-                is Load.Ok -> StoryBody(s.value, bubbles, vm, onCheckClaim, onOpenStudy)
+                is Load.Ok -> StoryBody(s.value, bubbles, vm, onCheckClaim, onOpenStudy, onOpenActor)
             }
         }
     }
 }
 
 @Composable
-private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, onCheckClaim: (String) -> Unit = {}, onOpenStudy: (Long) -> Unit = {}) {
+private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, onCheckClaim: (String) -> Unit = {}, onOpenStudy: (Long) -> Unit = {}, onOpenActor: (String) -> Unit = {}) {
     val ctx = LocalContext.current
     val analyzing by vm.analyzing.collectAsStateWithLifecycle()
     val bubbleById = bubbles.associateBy { it.id }
@@ -120,6 +120,12 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, o
             }
             Spacer(Modifier.height(14.dp))
             BubbleBar(bubbles, s.coverage, s.blindBubbleIds, height = 10)
+            if (s.topEntities.isNotEmpty()) {
+                // Akteure der Story → Profil (wer hat wann was gesagt)
+                androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                    s.topEntities.take(6).forEach { e -> androidx.compose.material3.AssistChip(onClick = { onOpenActor(e) }, label = { Text(e) }) }
+                }
+            }
 
             SectionLabel("Abdeckung nach Bubble")
             bubbles.forEach { b -> BubbleLegendRow(b, covById[b.id], b.id in s.blindBubbleIds) }
