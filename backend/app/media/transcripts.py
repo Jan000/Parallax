@@ -111,16 +111,46 @@ def _yt_call(url: str, opts: dict) -> dict:
         raise
 
 
+class RateLimited(Exception):
+    pass
+
+
+def pick_track(info: dict, lang: str | None) -> tuple[str, str] | None:
+    """Genau eine Untertitelspur wählen: manuell (Quellsprache, dann de/en) vor automatisch (nur Originalspur, keine Übersetzungen)."""
+    langs = list(dict.fromkeys([lang or "de", "de", "en"]))
+    manual, auto = info.get("subtitles") or {}, info.get("automatic_captions") or {}
+    for kind, pool, keys in (("manual", manual, langs), ("auto", auto, [f"{x}-orig" for x in langs] + langs)):
+        for k in keys:
+            vtt = next((f["url"] for f in pool.get(k) or [] if f.get("ext") == "vtt"), None)
+            if vtt:
+                return k, vtt
+    return None
+
+
 def youtube_subtitles(url: str, lang: str | None) -> tuple[str | None, int | None]:
-    """Untertitel (manuell vor automatisch, Quellsprache zuerst) → (Text, Dauer in s)."""
-    langs = [lang or "de", "de", "en"]
-    with tempfile.TemporaryDirectory(dir=WORK_DIR) as d:
-        tmp = Path(d)
-        info = _yt_call(url, _yt_opts(tmp, skip_download=True, writesubtitles=True, writeautomaticsub=True,
-                                      subtitleslangs=[f"{x}.*" for x in dict.fromkeys(langs)] + list(dict.fromkeys(langs)), subtitlesformat="vtt"))
-        files = sorted(tmp.glob("*.vtt"), key=lambda f: (0 if ".orig" not in f.name and f".{langs[0]}" in f.name else 1, f.name))
-        text = parse_vtt(files[0].read_text(errors="ignore")) if files else None
-        return (text or None), info.get("duration")
+    """Untertitel → (Text, Dauer in s). Nur eine einzige Untertitel-Anfrage je Video (sonst 429)."""
+    import yt_dlp
+
+    opts = _yt_opts(WORK_DIR, skip_download=True, ignore_no_formats_error=True)
+    try:
+        with yt_dlp.YoutubeDL(opts) as y:
+            info = y.extract_info(url, download=False)
+            track = pick_track(info, lang)
+            if not track:
+                return None, info.get("duration")
+            body = y.urlopen(track[1]).read().decode("utf-8", "ignore")
+    except yt_dlp.utils.DownloadError as e:
+        msg = str(e)
+        if "Sign in to confirm" in msg:
+            raise CookiesExpired(msg[:200]) from e
+        if "429" in msg:
+            raise RateLimited(msg[:200]) from e
+        raise
+    except yt_dlp.networking.exceptions.HTTPError as e:
+        if e.status == 429:
+            raise RateLimited("HTTP 429") from e
+        raise
+    return (parse_vtt(body) or None), info.get("duration")
 
 
 def youtube_audio(url: str, dest: Path) -> Path:
@@ -281,6 +311,9 @@ async def transcribe_pending() -> dict:
             else:
                 await _set_state(r.id, "skipped")
                 done["skipped"] += 1
+        except RateLimited as e:
+            log.warning("YouTube drosselt (429), Pause bis zum nächsten Lauf: %s", e)
+            yt_ok = False
         except CookiesExpired as e:
             log.warning("YouTube-Cookies ungültig: %s", e)
             await set_youtube_status("expired", str(e)[:200])

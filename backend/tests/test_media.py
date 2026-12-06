@@ -64,3 +64,13 @@ def test_mediathek_entries_prefer_subtitles():
     ]
     e = to_entries(res, min_duration=300)
     assert len(e) == 1 and e[0]["media_url"] == "https://ard/ut.xml" and e[0]["title"] == "tagesschau: 20:00 Uhr"
+
+
+def test_pick_track_prefers_manual_then_orig():
+    from app.media.transcripts import pick_track
+
+    info = {"subtitles": {"de": [{"ext": "json3", "url": "j"}, {"ext": "vtt", "url": "m"}]},
+            "automatic_captions": {"de-orig": [{"ext": "vtt", "url": "a"}], "fr": [{"ext": "vtt", "url": "x"}]}}
+    assert pick_track(info, "de") == ("de", "m")
+    assert pick_track({"automatic_captions": info["automatic_captions"]}, "de") == ("de-orig", "a")
+    assert pick_track({"automatic_captions": {"fr": [{"ext": "vtt", "url": "x"}]}}, "de") is None

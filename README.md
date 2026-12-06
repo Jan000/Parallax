@@ -1,0 +1,442 @@
+# Parallax
+
+**Selbst gehosteter, neutraler Nachrichten-Aggregator mit Bubble-Analyse.**
+Parallax sammelt Meldungen aus über 100 Quellen aus dem gesamten Meinungsspektrum: öffentlich-rechtliche Sender, Leitmedien, Boulevard, alternative Medien von links bis rechts, internationale Medien und Primärquellen, außerdem YouTube-Kanäle, Mediathek-Sendungen und Podcasts. Es fasst gleiche Ereignisse zu **Storys** zusammen und zeigt, **welche „Bubble“ worüber berichtet, wie sie es tut und worüber sie schweigt** (Blindspots).
+
+Alles ohne LLM läuft lokal und kostenlos: Abruf, Volltext, Embeddings, Clustering, Abdeckung, Ticker, Vorschaubilder und Transkripte. Ein LLM (Claude) kommt nur gezielt und budgetiert zum Einsatz, nämlich für Analysen, Dossier-Updates und die Themen-Gruppierung. Jeder Aufruf wird verbucht, vorher gibt es ein Kostenangebot.
+
+Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Android-App greift über Tailscale darauf zu.
+
+---
+
+## Inhalt
+
+1. [Funktionen](#funktionen)
+2. [Architektur](#architektur)
+3. [Repository-Struktur](#repository-struktur)
+4. [Installation (Server)](#installation-server)
+5. [Android-App](#android-app)
+6. [Konfiguration](#konfiguration)
+7. [Quellen & Bubbles](#quellen--bubbles)
+8. [Medien: Bilder, Videos, Transkripte](#medien-bilder-videos-transkripte)
+9. [LLM, Kosten & Budget](#llm-kosten--budget)
+10. [Hintergrund-Jobs](#hintergrund-jobs)
+11. [API-Referenz](#api-referenz)
+12. [Betrieb & Wartung](#betrieb--wartung)
+13. [Entwicklung & Tests](#entwicklung--tests)
+14. [Datenschutz & Sicherheit](#datenschutz--sicherheit)
+15. [Roadmap](#roadmap)
+
+---
+
+## Funktionen
+
+### Nachrichten & Storys
+- **Automatisches Clustering:** Artikel zum selben Ereignis werden zu einer Story zusammengefasst, auch über Sprachgrenzen hinweg (DE/EN in einem gemeinsamen Vektorraum).
+- **Bubble-Abdeckung je Story:** Ein Farbbalken zeigt, welche der 8 Bubbles berichten. Ein **Blindspot** liegt vor, wenn eine Seite ein relevantes Thema ignoriert.
+- **Startseite „Überblick“:** die wichtigsten Meldungen, danach Ressorts (Politik, Wirtschaft, Sport …) → **Dachthemen** (langlebige Handlungsstränge, vom LLM gebildet) → Storys; Einzelmeldungen kompakt.
+- **Tab „Themen“:** knapper Index aller Dachthemen je Ressort (● = neu in 24 h).
+- **Tab „Meldungen“:** chronologische Liste ab 3 Quellen, mit Volltextsuche.
+- **Dubletten-Zusammenführung** innerhalb von Dachthemen.
+- **Vorschaubilder** für Storys und Artikel, **Video-/Audio-Kennzeichnung** (▶ Dauer, 🎧), Transkript per langem Druck.
+
+### Analysen (LLM, optional)
+- **Story-Analyse:** neutrale Überschrift, Zusammenfassung, belegte Fakten, umstrittene Behauptungen (wer behauptet was), Meinungen, **Framing je Bubble** (Tonfall, Schwerpunkt, Wortwahl) und fehlender Kontext. **Alle Links stammen aus der Datenbank**, nie vom LLM.
+- **Themen-Analysen** über mehrere Storys hinweg (eigene Suchanfrage, wählbare Tiefe).
+- **Analyse-Stand überall sichtbar:** Datum, Modell, Datenbasis (Artikel/Quellen/Zeitraum), Zahl der neueren Artikel seither, Hinweis auf eine neuere Analyse; in der Story ist markiert, welche Artikel verwendet wurden (✓) und welche danach eingingen (NEU).
+- **Kostenangebot vor jedem Start** mit Modellwahl; Fortschrittsanzeige mit (übersetzbarem) Denkprozess.
+
+### Dossiers
+- **Live-Ticker** (SSE): Neue Artikel, die auf ein Dossier passen (Stichwörter, Entitäten, semantische Ähnlichkeit), erscheinen sofort. Kostenlos.
+- **Lebende Dossiers:** Das LLM schreibt den Lagebericht regelmäßig oder manuell als Delta fort (bestätigte Fakten, umstrittene Narrative je Bubble, Zeitachse, offene Fragen). Alle Stände bleiben als Versionen erhalten.
+
+### Bibliothek, Export & Teilen
+- Gespeicherte Storys, Favoriten, Verlauf aller Analysen samt Kosten.
+- **PDF-Export** von Story-, Themen- und Dossier-Analysen (jeder Abschnitt auf eigener Seite, mit Analyse-Stand).
+- Teilen als formatierter Text (Messenger) inklusive Stand und Quellen.
+
+### Quellen & Medien
+- **112 Quellen im Katalog**, davon 61 geprüfte **Vorschläge** zum Aktivieren in der App.
+- **Quelle per URL hinzufügen:** Webseite (RSS-Autodiscovery), Feed, YouTube-Kanal (auch `@Name` oder Video-Link) oder Podcast, mit Vorschau der letzten Einträge.
+- **Transkripte:** Mediathek-Untertitel, YouTube-Untertitel (nach Google-Anmeldung über das Handy) und lokales **Whisper** für Podcasts/Videos ohne Untertitel.
+
+---
+
+## Architektur
+
+```
+ Quellen: RSS/Atom · YouTube-Kanal-Feeds · MediathekViewWeb · Podcast-Feeds
+        │  fetch_feeds (alle 2 Min., ETag/If-Modified-Since, je Quelle eigenes Intervall)
+        ▼
+ articles ─► Extraktion (trafilatura, og:image) ── Video/Audio: Titel + Beschreibung sofort
+        ▼                                          └─► Transkript-Job (Container „media“)
+ Anreicherung: Embedding (multilingual-e5-small), Entitäten (spaCy), SimHash-Dubletten
+        ▼
+ Clustering (pgvector-kNN + Entitäts-Jaccard + Zeitnähe) ─► stories
+        ▼
+ Scoring: Bubble-Abdeckung, Relevanz, Blindspots, Top-Storys      ─► Dossier-Matcher ─► Ticker (SSE)
+        ▼
+ LLM-Gateway (Budget-Guard, Kostenangebot, Verbrauchsprotokoll)
+   ├─ Story-/Themen-Analysen   ├─ Dossier-Updates   └─ Dachthemen-Gruppierung
+        ▼
+ FastAPI (REST + SSE, Bearer-Token)  ◄──  Android-App (Kotlin/Compose) über Tailscale
+```
+
+| Schicht | Technik |
+|---|---|
+| Backend | Python 3.13, FastAPI, SQLAlchemy (async), Alembic |
+| Datenbank | PostgreSQL 17 + pgvector (Vektorsuche, deutsche/englische Volltextsuche) |
+| Jobs | Procrastinate (Postgres-basierte Queue + Cron), Queues `default`, `llm`, `media` |
+| NLP | sentence-transformers (`intfloat/multilingual-e5-small`, CPU), spaCy `de_core_news_md` / `en_core_web_md` |
+| Ingestion | feedparser, httpx, trafilatura |
+| Medien | Pillow (WebP-Thumbnails), yt-dlp (+ yt-dlp-ejs/deno), ffmpeg, faster-whisper (`small`, int8) |
+| LLM | Anthropic SDK (Claude), strukturierte JSON-Ausgaben, adaptives Denken |
+| PDF | reportlab (DejaVu-Schriften) |
+| App | Kotlin, Jetpack Compose (Material 3), OkHttp, kotlinx.serialization, DataStore, Coil 3, AndroidX WebKit |
+| Betrieb | Docker Compose; API nur auf dem Tailscale-Interface |
+
+Details zu Entwurfsentscheidungen: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+---
+
+## Repository-Struktur
+
+```
+Parallax/
+├── backend/
+│   ├── app/
+│   │   ├── api/        REST-Endpunkte (stories, topics, dossiers, groups, sources, media, llm, library)
+│   │   ├── cluster/    Clustering, Story-Merge, Dachthemen-Gruppierung (LLM)
+│   │   ├── core/       Einstellungen (Umgebungsvariablen), Auth
+│   │   ├── db/         Modelle, Session, Katalog-Import (seed)
+│   │   ├── dossier/    Matcher (Ticker), lebende Dossier-Updates
+│   │   ├── export/     PDF-Erzeugung
+│   │   ├── ingest/     Feeds, Volltext, Mediathek, Feed-Erkennung
+│   │   ├── jobs/       Procrastinate-App, periodische Tasks, Worker
+│   │   ├── llm/        Client, Budget, Preise, Kostenangebot, Zeitpläne, Analysen
+│   │   ├── media/      Vorschaubilder, Transkripte (Untertitel/yt-dlp/Whisper)
+│   │   ├── nlp/        Embeddings, Entitäten, Anreicherung
+│   │   └── scoring/    Abdeckung, Relevanz, Blindspots
+│   ├── alembic/        Datenbank-Migrationen
+│   ├── scripts/        Hilfsskripte (z. B. Quellen-Kandidaten prüfen)
+│   ├── tests/          pytest
+│   ├── Dockerfile
+│   └── pyproject.toml
+├── android/            Android-App (Gradle, Kotlin/Compose)
+├── config/
+│   ├── bubbles.yaml    Bubble-Definitionen (Name, Farbe, Seite)
+│   └── sources.yaml    Quellenkatalog
+├── deploy/
+│   ├── docker-compose.yml
+│   └── .env.example
+└── docs/ARCHITECTURE.md
+```
+
+---
+
+## Installation (Server)
+
+### Voraussetzungen
+- Linux-Server mit Docker + Docker Compose. Empfohlen: 8 vCPU und **mindestens 8 GB freier RAM**, wenn Whisper genutzt wird. Keine GPU nötig.
+- [Tailscale](https://tailscale.com/) auf Server und Handy (die API ist nicht öffentlich erreichbar).
+- Optional ein Anthropic-API-Key (ohne ihn läuft alles außer den LLM-Funktionen).
+
+### Schritte
+
+```bash
+git clone git@github.com:Jan000/Parallax.git
+cd Parallax/deploy
+cp .env.example .env
+# .env anpassen: POSTGRES_PASSWORD, PARALLAX_API_TOKEN (langes Zufallstoken), BIND_IP (Tailscale-IP),
+#                optional ANTHROPIC_API_KEY
+openssl rand -hex 32   # z. B. als API-Token
+
+sudo docker compose build
+sudo docker compose up -d
+```
+
+Beim Start führt der Dienst `migrate` die Alembic-Migrationen aus und importiert `config/*.yaml` in die Datenbank. Danach starten `api`, `worker` und `media`.
+
+```bash
+sudo docker compose ps
+curl http://<BIND_IP>:8100/health
+T=$(grep PARALLAX_API_TOKEN .env | cut -d= -f2)
+curl -H "Authorization: Bearer $T" http://<BIND_IP>:8100/stats
+```
+
+Die ersten Storys erscheinen nach wenigen Minuten. Beim ersten Start lädt der Worker die Embedding- und spaCy-Modelle; Whisper lädt sein Modell (~500 MB) erst bei der ersten Transkription, gespeichert im Volume `models`.
+
+### Dienste
+
+| Dienst | Aufgabe | Ressourcen |
+|---|---|---|
+| `db` | PostgreSQL 17 + pgvector, nur `127.0.0.1:5433` | Volume `pgdata` |
+| `migrate` | Migrationen + Katalog-Import, beendet sich danach | – |
+| `api` | FastAPI auf `${BIND_IP}:8100` | – |
+| `worker` | Queues `default` + `llm` (Abruf, NLP, Clustering, LLM-Jobs, Vorschaubilder) | Volume `models`, `media` |
+| `media` | Queue `media` (yt-dlp, ffmpeg, Whisper), genau ein Job gleichzeitig | `mem_limit 2500m`, 3 CPUs |
+
+---
+
+## Android-App
+
+- **Voraussetzungen:** Android Studio bzw. Android SDK, JDK 21; Gerät ab Android 10 (minSdk 29).
+- **Bauen:**
+  ```bash
+  cd android
+  ./gradlew assembleDebug
+  adb install -r app/build/outputs/apk/debug/app-debug.apk
+  ```
+- **Einrichten:** In der App unter **Einstellungen → Server** die URL (z. B. `http://100.x.y.z:8100`) und das API-Token eintragen, dann „Testen“ und „Speichern“ tippen. Das Handy muss im selben Tailnet sein.
+
+### Aufbau der App
+| Bereich | Inhalt |
+|---|---|
+| **Überblick / Themen / Meldungen** | Startseite mit Ressorts, Dachthemen und Storys; Themen-Index; chronologische Liste + Suche |
+| **Story** | Bubble-Abdeckung, Analyse (mit Stand), Originalquellen je Bubble mit Bildern und Medienkennzeichnung |
+| **Dossiers** | Liste, Editor mit Trefferprobe, Lagebericht / Zeitachse / Live-Ticker |
+| **Bibliothek** | Gespeichertes, Favoriten, alle Analysen, Kostenverlauf |
+| **Einstellungen** | Server, Quellen, Bilder/Videos/Transkripte, Modelle & Budget, Themen-Gruppierung, Verbrauch |
+
+---
+
+## Konfiguration
+
+### Umgebungsvariablen (`deploy/.env`)
+| Variable | Bedeutung |
+|---|---|
+| `POSTGRES_PASSWORD` | Datenbank-Passwort |
+| `PARALLAX_API_TOKEN` | Bearer-Token für alle API-Aufrufe (außer `/health`) |
+| `BIND_IP` | IP, auf der die API lauscht (Tailscale-IP; Standard `127.0.0.1`) |
+| `ANTHROPIC_API_KEY` | Optional; ohne Key bleiben LLM-Funktionen aus |
+| `PARALLAX_CLUSTER_THRESHOLD` | Ähnlichkeitsschwelle fürs Clustering (Standard 0,84) |
+| `PARALLAX_CLUSTER_WINDOW_HOURS` | Zeitfenster für Story-Kandidaten (Standard 72 h) |
+| `PARALLAX_FETCH_CONCURRENCY` | Parallele Abrufe (Standard 8) |
+| `PARALLAX_EXTRACT_FULLTEXT` | Volltext-Extraktion an/aus |
+
+Alle `PARALLAX_*`-Variablen entsprechen den Feldern in `backend/app/core/config.py`.
+
+### Einstellungen in der App (in der Datenbank gespeichert)
+- **Modelle & Budget:** Haupt- und Fallback-Modell, Denkaufwand, Tages- und Monatsbudget in €, Warnschwelle, automatischer Analyse-Zeitplan.
+- **Themen-Gruppierung:** an/aus, Modell, Zeitfenster und Takt, maximale Storys je Lauf, eigenes Tagesbudget, Dubletten-Zusammenführung und Schwelle.
+- **Bilder, Videos & Transkripte:** Bilder anzeigen (je Handy), Vorschaubilder auf dem Server, YouTube-Anmeldung, YouTube-Transkripte, Whisper an/aus, Tageslimit (Minuten Audio).
+- **Quellen:** aktivieren/deaktivieren, Vorschläge annehmen, hinzufügen, löschen, Whisper je Quelle.
+
+---
+
+## Quellen & Bubbles
+
+### Bubbles (`config/bubbles.yaml`)
+| Slug | Name |
+|---|---|
+| `oeffentlich_rechtlich` | Öffentlich-rechtlich |
+| `leitmedien_links` | Leitmedien Mitte-links |
+| `leitmedien_rechts` | Leitmedien Mitte-rechts |
+| `boulevard` | Privat & Boulevard |
+| `alternativ_links` | Alternativ links |
+| `alternativ_rechts` | Alternativ rechts |
+| `international` | International |
+| `primaerquelle` | Primärquellen |
+
+Die Zuordnung ist eine frei editierbare Arbeitshypothese, keine Wertung. Zusätzlich hat jede Quelle Achsenwerte `lean_lr` (−2 … +2) und `establishment` (0 … 1).
+
+### Quellenkatalog (`config/sources.yaml`)
+```yaml
+- slug: tagesschau
+  name: tagesschau.de
+  url: https://www.tagesschau.de
+  feeds: [https://www.tagesschau.de/xml/rss2/]
+  bubble: oeffentlich_rechtlich
+  type: public            # public | mainstream | alternative | primary | agency
+  country: DE
+  language: de
+  lean_lr: -0.3
+  establishment: 1
+  paywall: none           # none | soft | hard
+
+# Video-/Audio-Quellen
+- {slug: yt_tagesschau, kind: youtube, feeds: ["https://www.youtube.com/feeds/videos.xml?channel_id=UC5NOEUbkLheQcaaRldYW5GA"], ...}
+- {slug: mt_tagesthemen, kind: mediathek, transcribe: true,
+   media_config: {queries: [{topic: tagesthemen, channel: ARD}], min_duration: 900}, ...}
+- {slug: pod_lage, kind: podcast, transcribe: true, feeds: [...], ...}
+
+# suggest: true → startet inaktiv als Vorschlag in der App
+```
+
+- `kind`: `rss` (Standard), `youtube`, `mediathek` (MediathekViewWeb-Abfrage), `podcast`.
+- `transcribe: true` erlaubt Whisper, wenn keine Untertitel vorliegen.
+- Der Import legt nur **fehlende** Quellen an, in der App gemachte Änderungen bleiben erhalten. `python -m app.db.seed --sync` überschreibt die Metadaten mit dem YAML-Stand.
+- Neue Kandidaten prüfen (Erreichbarkeit, aktuelle Einträge, Bilder/Medien):
+  ```bash
+  sudo docker compose run --rm --no-deps -T -v $PWD/../backend:/srv api python -m scripts.check_candidates > ok.json
+  ```
+
+Staatsmedien unter EU-Sanktionen (RT, Sputnik) werden nicht aufgenommen.
+
+---
+
+## Medien: Bilder, Videos, Transkripte
+
+### Vorschaubilder
+- Die Bildquelle ist entweder der Feed (`media:content`, `media:thumbnail`, `enclosure`) oder das `og:image` der Artikelseite.
+- Der Job `media_thumbs` lädt jedes Bild einmal, verkleinert es auf 480 px (WebP, ~30 KB) und legt es unter `/data/media/thumbs` ab.
+- Ausgeliefert wird über `GET /media/thumb/{article_id}` (mit Token). Nach 30 Tagen räumt der Server die Bilder auf.
+- Die App lädt Bilder nur vom eigenen Server: schnell und datensparsam, und die Verlage sehen die Zugriffe nicht.
+
+### Videos & Podcasts
+1. Ein neuer Beitrag erscheint sofort mit **Titel + Beschreibung** und wird darüber Storys zugeordnet.
+2. Der Job `transcribe` (Container `media`, alle 10 Min.) ergänzt das Transkript:
+   - **Mediathek:** Untertitel (TTML/VTT) der Sender.
+   - **YouTube:** genau eine Untertitelspur je Video (manuell vor automatisch, keine Übersetzungen) über yt-dlp mit Google-Cookies, gedrosselt auf 6 Videos je Lauf.
+   - **Whisper** (`faster-whisper small`, int8, 3 Threads), wenn keine Untertitel vorliegen und die Quelle `transcribe: true` hat: Die Datei wird in 10-Minuten-Stücken direkt vom Stream verarbeitet, maximal 120 Minuten je Beitrag, mit Tageslimit (Standard 180 Min.).
+3. Danach berechnet der normale Worker Embedding und Entitäten neu (Status `reenrich`), die Story-Zuordnung bleibt.
+
+### YouTube-Anmeldung
+YouTube sperrt Server-IPs für Untertitel („Sign in to confirm you're not a bot“). Deshalb:
+1. In der App **Einstellungen → Bilder, Videos & Transkripte → Mit Google anmelden** öffnen. Am besten ein Zweitkonto verwenden.
+2. Nach der Anmeldung **Übertragen** tippen. Die App sendet die Cookies an `PUT /settings/youtube/cookies`. Der Server speichert sie nur als Datei (`/data/media/secrets`, Rechte 600, nie in DB/Logs) und prüft sie sofort mit einem Testvideo. Danach beendet die App die Sitzung im WebView, damit YouTube die Cookies nicht rotiert.
+3. Läuft die Anmeldung ab, setzt der Server den Status auf „abgelaufen“. Die App zeigt dann einen Hinweis mit „Neu anmelden“; bis dahin bleiben YouTube-Videos bei Titel + Beschreibung.
+4. Alternative: eine `cookies.txt` (Netscape-Format) aus einem Desktop-Browser per Dateiauswahl hochladen.
+
+---
+
+## LLM, Kosten & Budget
+
+- **Anbieter:** Anthropic Claude (Haiku/Sonnet/Opus; Modell je Funktion wählbar).
+- **Budget-Guard:**
+  - Unterhalb der Warnschwelle wird das Hauptmodell verwendet, darüber das Fallback-Modell.
+  - Beim Tages- oder Monatslimit gibt es keinen Aufruf mehr.
+  - Die Gruppierung hat ein **eigenes Tagesbudget**.
+- **Kostenangebot** vor manuellen Analysen (Schätzung aus bisherigen Aufrufen je Zweck/Modell/Tiefe).
+- **Protokoll** jedes Aufrufs in `llm_usage` (Modell, Tokens, Kosten, Zweck, Bezug); in der App unter „Verbrauch“ und „Bibliothek“.
+- **Kostenarm durch:**
+  - Analysen nur für relevante Storys (≥ 3 Quellen, ≥ 2 Bubbles)
+  - gekürzte Eingaben
+  - Delta-Updates bei Dossiers
+  - Prompt-Caching
+- **Erfahrungswerte:**
+
+  | Funktion | Kosten |
+  |---|---|
+  | Gruppierungslauf (Haiku) | 0,5–1 ct |
+  | Dossier-Update (Haiku) | ~1 ct |
+  | Story-Analyse | je nach Modell 1–10 ct |
+
+---
+
+## Hintergrund-Jobs
+
+| Job | Takt | Queue | Aufgabe |
+|---|---|---|---|
+| `fetch_feeds` | alle 2 Min. | default | Fällige Quellen abrufen (RSS, YouTube, Mediathek, Podcasts) |
+| `process_articles` | jede Min. | default | Volltext + Aufmacherbild extrahieren |
+| `enrich_cluster` | jede Min. | default | Embeddings, Entitäten, Dubletten, Clustering, Dossier-Matching |
+| `rank_top` | alle 15 Min. | default | Relevanz, Top-Storys, Dachthemen-Statistik |
+| `merge_stories` | stündlich | default | Zusammengehörige Storys zusammenführen |
+| `analyze_stories` | alle 10 Min. | default → llm | Zeitplan prüfen: automatische Analysen, Gruppierung, Dossier-Updates |
+| `media_thumbs` | alle 2 Min. | default | Vorschaubilder laden/verkleinern |
+| `media_cleanup` | täglich 04:23 | default | Alte Vorschaubilder löschen |
+| `transcribe` | alle 10 Min. | media | Untertitel / Whisper |
+
+---
+
+## API-Referenz
+
+Alle Endpunkte außer `/health` erwarten `Authorization: Bearer <PARALLAX_API_TOKEN>`. Die interaktive Dokumentation liegt unter `http://<BIND_IP>:8100/docs`.
+
+| Bereich | Endpunkte |
+|---|---|
+| Storys | `GET /stories` (Filter, Suche, Cursor), `GET /stories/{id}`, `GET /stories/{id}/analyze/preview`, `POST /stories/{id}/analyze`, `GET /stories/{id}/export.pdf` |
+| Startseite | `GET /overview`, `GET /groups`, `GET /groups/{id}`, `POST /grouping/run`, `GET/PUT /settings/grouping` |
+| Themen | `GET /topics`, `GET /topics/{id}`, `POST /topics/preview`, `POST /topics`, `GET /topics/depths`, `GET /topics/suggestions`, `GET /topics/{id}/export.pdf` |
+| Dossiers | `GET/POST /dossiers`, `GET/PATCH/DELETE /dossiers/{id}`, `POST /dossiers/test-match`, `GET /dossiers/{id}/ticker`, `GET /stream/ticker` (SSE), `GET /dossiers/{id}/update/preview`, `POST /dossiers/{id}/update`, `GET /dossiers/{id}/export.pdf` |
+| Quellen | `GET /bubbles`, `GET /sources`, `POST /sources`, `PATCH/DELETE /sources/{id}`, `GET /sources/discover?url=`, `POST /sources/add` |
+| Medien | `GET /media/thumb/{article_id}`, `GET /articles/{id}/text`, `GET/PUT /settings/media`, `PUT/DELETE /settings/youtube/cookies` |
+| Bibliothek | `PUT/DELETE /saved/{story_id}`, `GET/POST /favorites`, `PATCH/DELETE /favorites/{id}`, `GET /analyses` |
+| LLM & Kosten | `GET/PUT /settings/llm`, `GET /llm/models`, `GET /llm/auto`, `GET /llm/progress`, `POST /thinking/translate`, `GET /usage`, `GET /usage/history` |
+| System | `GET /health`, `GET /stats` |
+
+---
+
+## Betrieb & Wartung
+
+```bash
+cd deploy
+sudo docker compose logs -f worker            # Logs
+sudo docker compose logs -f media
+sudo docker stats --no-stream                 # Speicher/CPU
+
+# Update einspielen (vorher prüfen, dass keine LLM-Jobs laufen)
+sudo docker compose exec -T db psql -U parallax -d parallax -tAc \
+  "select count(*) from procrastinate_jobs where status='doing' and queue_name='llm'"
+git pull && sudo docker compose build && sudo docker compose up -d
+
+# Datenbank-Backup
+sudo docker compose exec -T db pg_dump -U parallax -Fc parallax > parallax_$(date +%F).dump
+# Wiederherstellen
+sudo docker compose exec -T db pg_restore -U parallax -d parallax --clean < parallax_YYYY-MM-DD.dump
+```
+
+**Hinweise zu Ressourcen:**
+- Der Worker belegt mit den NLP-Modellen ~1,5–2 GB, der Media-Container während Whisper bis ~2 GB (hart begrenzt auf 2,5 GB).
+- Große Downloads/Modelle nie nach `/tmp` legen, wenn es ein tmpfs ist; dafür sind die Volumes `models` und `media` da.
+- Vorschaubilder brauchen etwa 2–3 GB für 30 Tage.
+
+**Fehlersuche:**
+- *Quelle rot:* Fehlermeldung in der App (Quelle antippen) bzw. `sources.health`.
+- *YouTube „abgelaufen“:* in der App neu anmelden.
+- *Keine Analysen:* API-Key gesetzt? Budget erschöpft? Unter „Verbrauch“ und „Modelle & Budget“ prüfen.
+
+---
+
+## Entwicklung & Tests
+
+```bash
+cd deploy
+# Tests im Container (mit aktuellem Quellcode gemountet)
+sudo docker compose run --rm --no-deps -T -v $PWD/../backend:/srv migrate pytest -q tests
+
+# Neue Migration
+sudo docker compose run --rm --no-deps -T -v $PWD/../backend:/srv migrate alembic revision -m "beschreibung"
+```
+
+Die Tests decken unter anderem ab:
+- Feed- und Medien-Parsing
+- Untertitel-Bereinigung (VTT/TTML)
+- Feed-Erkennung
+- Mediathek-Abfragen
+- Clustering-Hilfen
+- Dossier-Matching
+- Gruppierungsplanung
+- Zeitpläne und Budget
+
+LLM-Aufrufe werden in den Tests nicht ausgeführt.
+
+**App:**
+- `cd android && ./gradlew assembleDebug`
+- Kotlin-Modelle verwenden SnakeCase-JSON (`ApiJson`, `explicitNulls = false`).
+- Feldnamen mit Ziffern brauchen `@SerialName`.
+
+---
+
+## Datenschutz & Sicherheit
+
+- Die API ist **nur im Tailnet** erreichbar und durch ein Bearer-Token geschützt. Postgres lauscht nur auf localhost.
+- **Geheimnisse gehören nie ins Repository:**
+  - `deploy/.env`
+  - `android/local.properties`
+  - YouTube-Cookies, die nur auf dem Volume `media` liegen
+- Bilder werden über den eigenen Server geladen: Dritte sehen keine Zugriffe vom Handy.
+- Für YouTube empfiehlt sich ein **Zweitkonto**. Die Abrufe sind gedrosselt, trotzdem kann Google ein Konto einschränken.
+- Parallax ist ein privates Lese- und Analysewerkzeug. Volltexte und Transkripte dienen nur der eigenen Auswertung und werden nicht veröffentlicht.
+
+---
+
+## Roadmap
+
+- [x] Phasen 0–5: Ingestion, Clustering, Bubble-Scoring, Analysen, Themen, Bibliothek, PDF, Dossiers mit Live-Ticker
+- [x] Startseite mit Dachthemen, Themen-Index, Analyse-Stand überall
+- [x] Phase 7: mehr Quellen, Quellenverwaltung, Bilder, Videos/Podcasts mit Transkripten
+- [ ] Phase 8: **Recherche-Chatbot**. Greift auf Artikel, Storys, Analysen und Dossiers zu. Analysen stößt er nur nach Bestätigung mit Kostenangebot an. Er kann PDFs erzeugen und streamt seine Antworten.
+- [ ] Phase 9: **Sprachausgabe** über die Handy-TTS (Hintergrund, Sperrbildschirm) und **Audio-Briefings** (täglich, stündlich oder für einen eigenen Zeitraum, mit Transkript)
+- [ ] Phase 6: Härtung (automatische Backups, Datenaufbewahrung, Abo-Quellen)

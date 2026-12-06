@@ -87,12 +87,14 @@ async def put_media_settings(body: MediaSettings, s: AsyncSession = Depends(get_
 def _check_cookies() -> tuple[bool, str | None]:
     import asyncio  # noqa: F401
 
-    from app.media.transcripts import WORK_DIR, CookiesExpired, youtube_subtitles
+    from app.media.transcripts import WORK_DIR, CookiesExpired, RateLimited, youtube_subtitles
 
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     try:
         youtube_subtitles(TEST_VIDEO, "en")
         return True, None
+    except RateLimited:
+        return True, None  # Anmeldung ok, YouTube drosselt nur gerade
     except CookiesExpired as e:
         return False, "Google lehnt die Anmeldung ab (Cookies ungültig oder abgelaufen): " + str(e)[:120]
     except Exception as e:  # noqa: BLE001

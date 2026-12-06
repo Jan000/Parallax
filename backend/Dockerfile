@@ -23,7 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-co
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg unzip && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL -o /tmp/deno.zip https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip \
  && unzip -q /tmp/deno.zip -d /usr/local/bin && rm /tmp/deno.zip \
- && pip install "yt-dlp>=2025.1" "pillow>=10" "faster-whisper>=1.1"
+ && pip install "yt-dlp[default]>=2025.1" "pillow>=10" "faster-whisper>=1.1"
 
 COPY . .
 RUN pip install --no-deps -e .

@@ -1,0 +1,105 @@
+# CLAUDE.md – Arbeitsanleitung für Parallax
+
+Parallax: selbst gehosteter, neutraler News-Aggregator mit Bubble-Analyse.
+- Backend: FastAPI + Postgres/pgvector + Procrastinate in Docker Compose auf einem geteilten VPS.
+- App: native Android-App (Kotlin/Compose).
+- Überblick: `README.md`. Entwurfsentscheidungen: `docs/ARCHITECTURE.md`.
+
+Sprache: Code-Kommentare, UI-Texte, Commit-Messages und Antworten an den Nutzer auf **Deutsch**.
+
+## Regeln (verbindlich)
+
+- **Nach jeder abgeschlossenen Änderung committen und pushen** (Branch `main`, Remote `git@github.com:Jan000/Parallax.git`). Das Repo nutzt **SHA-256**-Objekt-IDs.
+- **Niemals committen:** `deploy/.env`, `android/local.properties`, Cookies, Tokens. API-Keys nie ausgeben, nur ihr Vorhandensein prüfen.
+- **Docker immer mit `sudo docker …`**. Den Nutzer nicht zur Docker-Gruppe hinzufügen.
+- **Der VPS ist geteilt** (Coolify, Keycloak, MySQL …): Ports vor Nutzung prüfen, keine fremden Container anfassen.
+- **RAM ist knapp:** 16 GB, kein Swap, oft nur 2–7 GB frei. `/tmp` und das Scratchpad sind **tmpfs (RAM)**, daher **keine großen Downloads oder Modelle dorthin**, sondern auf Docker-Volumes (`models`, `media`) oder auf die Platte.
+- **LLM-Tests:** Kostenpflichtige Tests bis **1 € gesamt** ohne Rückfrage, darüber vorher fragen. Kosten nennen.
+- **Worker nicht neu starten, solange LLM-Jobs laufen:**
+  ```bash
+  sudo docker compose exec -T db psql -U parallax -d parallax -tAc \
+    "select count(*) from procrastinate_jobs where status='doing' and queue_name='llm'"
+  ```
+- **Änderungen auf dem Handy testen.** Screenshots/UI-Dumps danach löschen (können persönliche Daten enthalten).
+- **Niemals `adb kill-server`/`adb start-server`**, solange ein Gerät verbunden ist.
+- **Neutralität:** keine Wertung von Quellen in Code oder Texten. Links in Analysen kommen immer aus der DB (IDs → URLs), nie vom LLM.
+
+## Befehle
+
+```bash
+cd deploy
+T=$(grep PARALLAX_API_TOKEN .env | cut -d= -f2)          # Token für curl (nicht ausgeben)
+U=http://100.78.107.1:8100                                 # API (Tailscale-IP)
+
+sudo docker compose build -q && sudo docker compose up -d   # Deploy (migrate läuft automatisch)
+sudo docker compose up -d --no-deps api                     # nur API neu starten
+sudo docker compose logs --since 10m worker | tail
+
+# Tests (Quellcode gemountet, ohne neu zu bauen)
+sudo docker compose run --rm --no-deps -T -v $PWD/../backend:/srv migrate pytest -q tests
+
+# Python im laufenden Container
+sudo docker compose exec -T worker python -c "…"
+sudo docker compose exec -T db psql -U parallax -d parallax -c "…"
+```
+
+**Android:**
+```bash
+export ANDROID_SERIAL=100.81.8.74:5555          # S24 Ultra über Tailscale (Skill android-remote-phone bei Verbindungsproblemen)
+cd android && ./gradlew -q assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell uiautomator dump /sdcard/u.xml && adb pull /sdcard/u.xml <scratchpad>/u.xml   # Koordinaten ermitteln
+adb exec-out screencap -p > <scratchpad>/s.png
+```
+
+Bekannte Tipp-Koordinaten (1080×2340):
+- Feed-Tabs y≈345, x = 180 / 540 / 900
+- Top-Bar-Icons y=187: Suche 596, Dossiers 732, Bibliothek 866, Einstellungen 1000
+
+## Architektur-Hinweise
+
+- **Datenfluss:** `ingest/feeds.py` → `ingest/extract.py` → `nlp/enrich.py` → `cluster/clusterer.py` → `scoring/` → `dossier/matcher.py`. LLM: `llm/`, `cluster/grouping.py`, `dossier/update.py`.
+- **Artikel-Status (`articles.state`):** `new` → `extracted` → `enriched` → `clustered`; daneben `duplicate`. Video/Audio-Beiträge starten bei `extracted` (kein Volltext). `reenrich` = Transkript nachgeliefert: Embedding/Entitäten werden neu berechnet, die Story bleibt.
+- **Jobs (`jobs/tasks.py`):**
+  - Queues: `default`, `llm` (Container `worker`) und `media` (Container `media`, mem_limit 2,5 GB, concurrency 1).
+  - Periodische Tasks mit `queueing_lock`.
+  - Der Worker liest `WORKER_QUEUES`/`WORKER_CONCURRENCY`.
+- **LLM-Aufrufe** nur über `llm/client.structured_call(s, cfg, *, system, user, schema, purpose, ref_id, model, max_tokens, effort, expected_output_tokens, budget_mode)`:
+  - Bucht automatisch in `llm_usage` und beachtet das Budget.
+  - `budget_mode`: `auto | enforce | ignore`. `ignore` nur bei eigenem Budget, z. B. der Gruppierung.
+  - Adaptives Denken zählt gegen `max_tokens`, also großzügig bemessen.
+- **Kostenangebote:** `llm/quote.py` (`quote_models`, `expected_output`).
+- **Zeitpläne:** `llm/schedule.py` (`due_slot`, `next_run`).
+- **Einstellungen** liegen in der Einzeilen-Tabelle `llm_settings` (id=1), auch für Gruppierung und Medien. Neue Einstellungen: Spalte per Migration + Pydantic-Modell + `GET/PUT /settings/<bereich>` nach dem Muster von `api/groups.py` bzw. `api/media.py`.
+- **Migrationen:** `backend/alembic/versions/00NN_name.py`, fortlaufend nummeriert (`revision = "00NN"`). Server-Defaults setzen, damit bestehende Zeilen gültig bleiben.
+- **Quellenkatalog:** `config/sources.yaml`.
+  - `seed` legt nur fehlende Quellen an. Neue Quellen mit `suggest: true` starten inaktiv als Vorschlag.
+  - Kandidaten vorher mit `scripts/check_candidates.py` prüfen.
+  - Keine sanktionierten Staatsmedien (RT, Sputnik).
+- **Medien:**
+  - Dateien liegen unter `/data/media` (Volume `media`): `thumbs/`, `work/` (temporär), `secrets/youtube_cookies.txt` (600, nie loggen).
+  - YouTube: je Video **genau eine** Untertitelspur abrufen (`pick_track`), sonst gibt es 429.
+  - Whisper verarbeitet in 10-Minuten-Stücken (`CHUNK_S`); ganze Dateien nie in den RAM laden.
+
+## App-Konventionen
+
+- **JSON:** `ApiJson` mit SnakeCase, `explicitNulls = false`, `encodeDefaults = false`.
+  - Request-Modelle daher **ohne Defaults**; `""` bedeutet „Standard“.
+  - Felder mit Ziffern brauchen `@SerialName` (z. B. `article_count_24h`).
+- **Struktur:** `data/` (Api, Modelle je Bereich), `ui/` (Screens).
+  - Zustand im `AppViewModel` als `StateFlow<Load<T>>`.
+  - Navigation in `MainActivity.kt`.
+- **Bilder:** `Thumb(path, w, h)` aus `ui/Media.kt` (Coil, Token-Header nur zum eigenen Server, `ServerAuth`). Respektiert `ImagePrefs.show`.
+- **Analyse-Stand:** immer `AnalysisStamp` aus `ui/Freshness.kt` anzeigen (Alter, Modell, Datenbasis, neuere Artikel).
+- **Teilen und PDF:** `ui/Share.kt` bzw. `backend/app/export/pdf.py`. Neue Analysearten dort ebenfalls mit Stand/Quellen ausgeben.
+- **UI:** Material 3, kurze deutsche Texte. Tab-Titel einzeilig halten, Quellennamen in `FlowRow` (kein Umbruch mitten im Wort).
+
+## Vorgehen bei neuen Features
+
+1. Plan mit dem Nutzer abstimmen, wenn Kosten, Konten oder größere Architekturentscheidungen betroffen sind.
+2. Backend: Migration → Modell → Logik → API → pytest (ohne echte LLM-Aufrufe).
+3. Deploy und mit `curl` prüfen, bei Speicherintensivem mit `docker stats` beobachten.
+4. App: Modelle → Api → ViewModel → UI, bauen, auf dem Handy testen, Screenshots löschen.
+5. Committen und pushen (Commit-Message auf Deutsch, was und warum).
+
+Offene Phasen: siehe Roadmap in `README.md`. Der Plan liegt bei Claude unter `~/.claude/plans/`.
