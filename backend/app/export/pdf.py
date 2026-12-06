@@ -286,3 +286,47 @@ def topic_pdf(t: dict, bubbles: list[dict]) -> bytes:
     _articles_by_bubble(d, t["articles"], bubbles)
     _thinking(d, t.get("thinking"), t.get("thinking_de"))
     return d.build()
+
+
+def dossier_pdf(data: dict, bubbles: list[dict]) -> bytes:
+    """data: wie GET /dossiers/{id} (aktuelle oder gewählte Version)."""
+    v = data["current"]
+    d = _Doc(data["name"])
+    arts = {x["id"]: x for x in data["articles"]}
+    names = {b["slug"]: b for b in bubbles}
+    d.p("PARALLAX · DOSSIER", "brand")
+    d.p(_e(data["name"]), "title")
+    d.p(_e(f'Stand Version {v["version"]} vom {_when(v["created_at"])} · {v["new_article_count"]} neue Artikel ausgewertet · '
+           f'{MODEL_NAMES.get(v["model"], v["model"])} · {data["ticker_total"]} Artikel im Ticker'), "meta")
+    if data.get("description"):
+        d.p(_e(data["description"]), "small")
+    d.h2("Aktueller Stand")
+    d.p(_e(v["status_summary"]), "lead")
+    if v.get("changes_since_last"):
+        d.h2("Neu seit dem letzten Stand", new_page=False)
+        d.bullets([_item(c.get("text"), None, c.get("article_ids", []), arts, d.st) for c in v["changes_since_last"]])
+    if v.get("confirmed_facts"):
+        d.h2("Gesicherte Fakten")
+        d.bullets([("<b>NEU</b> " if f.get("new") else "") + _item(f.get("text"), None, f.get("article_ids", []), arts, d.st) for f in v["confirmed_facts"]])
+    if v.get("contested_narratives"):
+        d.h2("Umstrittene Narrative")
+        for n in v["contested_narratives"]:
+            block = [Paragraph(("<b>NEU</b> " if n.get("new") else "") + _e(n.get("claim")), d.st["h3"])]
+            for p in n.get("positions", []):
+                b = names.get(p.get("bubble"), {"name": p.get("bubble"), "color": "#888888"})
+                block.append(Paragraph(f'<font color="{b["color"]}">■</font> <b>{_e(b["name"])}:</b> {_e(p.get("position"))}', d.st["body"]))
+            src = _sources(n.get("article_ids", []), arts)
+            if src:
+                block.append(Paragraph(src, d.st["small"]))
+            d.flow.append(KeepTogether(block))
+    if v.get("timeline"):
+        d.h2("Zeitachse")
+        d.bullets([("<b>NEU</b> " if e.get("new") else "") + f'<b>{_e(e.get("date"))}</b> ' + _item(e.get("event"), None, e.get("article_ids", []), arts, d.st)
+                   for e in reversed(v["timeline"])])
+    if v.get("open_questions"):
+        d.h2("Offene Fragen")
+        d.bullets([_e(q) for q in v["open_questions"]])
+    d.h2("Quellen dieses Stands")
+    _articles_by_bubble(d, data["articles"], bubbles)
+    _thinking(d, v.get("thinking"), None)
+    return d.build()

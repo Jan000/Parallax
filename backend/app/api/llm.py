@@ -121,11 +121,13 @@ SECTION_LABEL = {
     "opinions": "Meinungen", "framing": "Framing je Bubble", "missing_context": "Fehlender Kontext", "title": "Überschrift",
     "overview": "Überblick", "current_state": "Aktueller Stand", "timeline": "Zeitachse", "bubble_views": "Sicht der Bubbles",
     "blindspots": "Blindspots", "open_questions": "Offene Fragen",
+    "status_summary": "Aktueller Stand", "changes_since_last": "Neu seit letztem Stand", "confirmed_facts": "Fakten",
+    "contested_narratives": "Umstrittene Narrative", "new_timeline_events": "Zeitachse",
 }
 
 
 @router.get("/llm/progress")
-async def progress(purpose: Literal["story_analysis", "topic_analysis"], ref_id: int):
+async def progress(purpose: Literal["story_analysis", "topic_analysis", "dossier_update"], ref_id: int):
     """Live-Stand des letzten Aufrufs zu einer Story/Themen-Analyse (für die Fortschrittsanzeige, ~1 s aktuell)."""
     from app.llm.progress import latest
 

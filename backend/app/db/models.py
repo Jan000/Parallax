@@ -168,11 +168,20 @@ class Dossier(Base):
     entities: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
     seed_text: Mapped[str | None] = mapped_column(Text)
     seed_embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))
-    match_threshold: Mapped[float] = mapped_column(Float, default=0.86)
-    active: Mapped[bool] = mapped_column(Boolean, default=True)
-    update_interval_h: Mapped[int] = mapped_column(Integer, default=12)
+    match_threshold: Mapped[float] = mapped_column(Float, default=0.87)  # Cosinus-Schwelle für semantische Treffer
+    active: Mapped[bool] = mapped_column(Boolean, default=True)  # Ticker läuft
+    update_interval_h: Mapped[int] = mapped_column(Integer, default=24)
     last_update_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _now()
+    # Lebendes Dossier: automatische Delta-Updates per LLM
+    auto_update: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    update_hour: Mapped[int] = mapped_column(SmallInteger, default=7, server_default="7")
+    model: Mapped[str | None] = mapped_column(String(128))  # None = Standardmodell mit Budget-Guard
+    effort: Mapped[str | None] = mapped_column(String(8))
+    max_articles: Mapped[int] = mapped_column(SmallInteger, default=40, server_default="40")  # neue Artikel je Update
+    days_initial: Mapped[int] = mapped_column(SmallInteger, default=14, server_default="14")  # Rückblick beim Anlegen
+    last_update_status: Mapped[str | None] = mapped_column(String(16))  # ok | no_news | blocked | error | refused | truncated | running
+    last_update_detail: Mapped[str | None] = mapped_column(Text)
 
 
 class DossierTicker(Base):
@@ -199,6 +208,12 @@ class DossierVersion(Base):
     model: Mapped[str] = mapped_column(String(128))
     input_article_ids: Mapped[list[int]] = mapped_column(ARRAY(BigInteger), default=list)
     created_at: Mapped[datetime] = _now()
+    open_questions: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    trigger: Mapped[str] = mapped_column(String(8), default="auto", server_default="auto")  # auto | manual
+    new_article_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cost_eur: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    usage_id: Mapped[int | None] = mapped_column(BigInteger)
+    thinking: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (UniqueConstraint("dossier_id", "version"),)
 

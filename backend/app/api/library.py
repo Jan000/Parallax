@@ -244,8 +244,12 @@ async def usage_history(
     # Bezeichnungen für die verknüpften Objekte (Story-Titel / Thema)
     story_ids = {r.ref_id for r in rows if r.purpose == "story_analysis" and r.ref_id}
     topic_ids = {r.ref_id for r in rows if r.purpose == "topic_analysis" and r.ref_id}
+    dossier_ids = {r.ref_id for r in rows if r.purpose == "dossier_update" and r.ref_id}
     stories = dict((await s.execute(select(Story.id, Story.title).where(Story.id.in_(story_ids or {0})))).all())
     topics = dict((await s.execute(select(TopicAnalysis.id, TopicAnalysis.query).where(TopicAnalysis.id.in_(topic_ids or {0})))).all())
+    from app.db.models import Dossier
+
+    dossier_names = dict((await s.execute(select(Dossier.id, Dossier.name).where(Dossier.id.in_(dossier_ids or {0})))).all())
 
     totals = (
         await s.execute(
@@ -263,7 +267,8 @@ async def usage_history(
                 "purpose": r.purpose,
                 "purpose_label": PURPOSE_LABEL.get(r.purpose, r.purpose),
                 "ref_id": r.ref_id,
-                "ref_label": stories.get(r.ref_id) if r.purpose == "story_analysis" else topics.get(r.ref_id) if r.purpose == "topic_analysis" else None,
+                "ref_label": stories.get(r.ref_id) if r.purpose == "story_analysis" else topics.get(r.ref_id) if r.purpose == "topic_analysis"
+                else dossier_names.get(r.ref_id) if r.purpose == "dossier_update" else None,
                 "model": r.model,
                 "served_model": r.served_model,
                 "status": r.status,

@@ -46,6 +46,12 @@ async def enrich_cluster(timestamp: int) -> None:
             log.info("enriched %d, clustered %s", n, res)
         if n == 0 and res["assigned"] + res["new_stories"] == 0:
             break
+    # Live-Ticker: neue Artikel den Dossiers zuordnen (ohne LLM)
+    from app.dossier.matcher import match_recent
+
+    hits = await match_recent()
+    if hits:
+        log.info("dossier ticker: %s", hits)
 
 
 @app.periodic(cron="*/15 * * * *")
@@ -75,6 +81,11 @@ async def analyze_stories(timestamp: int) -> None:
     for tid in await run_topic_reports():
         await run_topic_analysis.defer_async(topic_id=tid)
         log.info("topic report %s queued", tid)
+    from app.dossier.update import run_due_updates
+
+    for did in await run_due_updates():
+        await run_dossier_update.defer_async(dossier_id=did)
+        log.info("dossier update %s queued", did)
 
 
 @app.task(queue="llm", pass_context=False)
@@ -96,3 +107,14 @@ async def run_topic_analysis(topic_id: int) -> None:
                 await s.commit()
         return
     log.info("topic analysis %s finished", topic_id)
+
+
+@app.task(queue="llm", pass_context=False)
+async def run_dossier_update(dossier_id: int, trigger: str = "auto", model: str | None = None, override_budget: bool = False) -> None:
+    from app.dossier.update import update_dossier
+
+    try:
+        status, v, _ = await update_dossier(dossier_id, trigger=trigger, model=model, override_budget=override_budget)
+        log.info("dossier %s update: %s%s", dossier_id, status, f" (Version {v.version})" if v else "")
+    except Exception:
+        log.exception("dossier %s update failed", dossier_id)
