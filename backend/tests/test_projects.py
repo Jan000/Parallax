@@ -24,3 +24,13 @@ def test_bibtex_ris():
     assert "@online{" in b and "urldate = {2026-12-06}" in b
     r = bibliography([STUDY], "ris", ACC)
     assert r.startswith("TY  - JOUR") and "AU  - Caliendo, Marco" in r and "DO  - 10.1/x" in r and r.strip().endswith("ER  -")
+
+
+def test_bibliography_punctuation_and_tracking():
+    from datetime import UTC, datetime
+
+    from app.projects.service import Ref, bibliography
+
+    r = Ref(kind="web", title="Woher kommen die Stimmen?", url="https://dw.com/a?maca=de-rss", publisher="DW", date=datetime(2026, 12, 5, tzinfo=UTC))
+    out = bibliography([r], "apa")
+    assert "*Woher kommen die Stimmen?* https://dw.com/a" in out and "maca" not in out

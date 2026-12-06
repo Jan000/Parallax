@@ -133,23 +133,28 @@ def _apa_authors(a: list[str]) -> str:
     return ", ".join(names[:-1]) + ", & " + names[-1]
 
 
+def _t(title: str) -> str:
+    """Titel mit Satzende – kein zusätzlicher Punkt nach „?“/„!“/„.“."""
+    return title if title.rstrip()[-1:] in "?!.…" else title + "."
+
+
 def fmt(r: Ref, style: str, accessed: datetime) -> str:
     acc = accessed.strftime("%d.%m.%Y")
     if r.kind == "article":  # wissenschaftliche Arbeit
         doi = f"https://doi.org/{r.doi}" if r.doi else (r.url or "")
         au = r.authors or ["o. A."]
         if style == "apa":
-            return f"{_apa_authors(au)} ({r.year or 'o. J.'}). {r.title}. " + (f"*{r.journal}*. " if r.journal else "") + doi
+            return f"{_apa_authors(au)} ({r.year or 'o. J.'}). {_t(r.title)} " + (f"*{r.journal}*. " if r.journal else "") + doi
         if style == "harvard":
             who = _surname_initials(au[0]) + (" et al." if len(au) > 2 else (f" und {_surname_initials(au[1])}" if len(au) == 2 else ""))
             return f"{who} ({r.year or 'o. J.'}) '{r.title}'" + (f", *{r.journal}*" if r.journal else "") + (f". doi: {r.doi}" if r.doi else f". Verfügbar unter: {doi}")
         # DIN ISO 690
         who = "; ".join(f"{x.split()[-1].upper()}, {' '.join(x.split()[:-1])}" for x in au[:3]) + (" et al." if len(au) > 3 else "")
-        return f"{who}. {r.title}. " + (f"{r.journal}. " if r.journal else "") + f"{r.year or 'o. J.'}" + (f". DOI: {r.doi}" if r.doi else (f". Verfügbar unter: {doi}" if doi else ""))
+        return f"{who}. {_t(r.title)} " + (f"{r.journal}. " if r.journal else "") + f"{r.year or 'o. J.'}" + (f". DOI: {r.doi}" if r.doi else (f". Verfügbar unter: {doi}" if doi else ""))
     pub = r.publisher or "o. A."
     if style == "apa":
         d = f"{r.date.year}, {r.date.day}. {MONTHS[r.date.month - 1]}" if r.date else "o. D."
-        return f"{pub}. ({d}). *{r.title}*. {r.url or ''}".strip()
+        return f"{pub}. ({d}). *{r.title}*{'' if _t(r.title) == r.title else '.'} {r.url or ''}".strip()
     if style == "harvard":
         return f"{pub} ({r.date.year if r.date else 'o. J.'}) *{r.title}*, {_de_date(r.date)}. Verfügbar unter: {r.url} (Zugriff: {acc})."
     return f"{pub.upper()}. {r.title} [online]. {_de_date(r.date)} [Zugriff am: {acc}]. Verfügbar unter: {r.url}"
@@ -204,7 +209,12 @@ def ris(refs: list[Ref], accessed: datetime) -> str:
 
 
 def bibliography(refs: list[Ref], style: str, accessed: datetime | None = None) -> str:
+    from dataclasses import replace
+
+    from app.creator.generate import clean_url
+
     accessed = accessed or datetime.now(UTC)
+    refs = [replace(r, url=clean_url(r.url)) for r in refs]  # Tracking-Parameter (utm_…, maca …) gehören nicht ins Verzeichnis
     if style == "bibtex":
         return bibtex(refs, accessed)
     if style == "ris":

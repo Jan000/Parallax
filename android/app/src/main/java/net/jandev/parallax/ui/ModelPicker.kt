@@ -61,14 +61,17 @@ fun ModelQuotePicker(quotes: List<Quote>, selected: String, defaultModel: String
 
 /** Start-Knopf passend zum gewählten Angebot (sperrt bei fehlendem Key/Guthaben, verlangt Bestätigung über Budget). */
 @Composable
-fun StartAnalysisButton(q: Quote?, apiKey: Boolean, enabledExtra: Boolean = true, busy: Boolean, onStart: (overrideBudget: Boolean) -> Unit) {
+fun StartAnalysisButton(
+    q: Quote?, apiKey: Boolean, enabledExtra: Boolean = true, busy: Boolean,
+    verb: String = "analysieren", busyLabel: String = "Analysiere …", onStart: (overrideBudget: Boolean) -> Unit,
+) {
     val label = when {
         q == null -> "Kein Angebot"
         !apiKey -> "Kein API-Key auf dem Server"
         !q.creditOk -> "Guthaben reicht nicht"
-        busy -> "Analysiere …"
+        busy -> busyLabel
         !q.withinBudget -> "Trotz Budget starten (≈ ${euro(q.expectedEur, 3)})"
-        else -> "Mit ${modelName(q.model)} analysieren (≈ ${euro(q.expectedEur, 3)})"
+        else -> "Mit ${modelName(q.model)} $verb (≈ ${euro(q.expectedEur, 3)})"
     }
     Button(
         onClick = { q?.let { onStart(!it.withinBudget) } },

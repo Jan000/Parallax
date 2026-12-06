@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import net.jandev.parallax.data.ProjectDetail
@@ -229,14 +230,21 @@ fun ProjectScreen(vm: AppViewModel, id: Long, nav: ProjectNav, onBack: () -> Uni
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val b = bib
                 if (b == null) CircularProgressIndicator(Modifier.padding(12.dp)) else {
+                    val code = style in setOf("bibtex", "ris")
+                    val plain = if (code) b else b.replace("*", "")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-                        OutlinedButton(onClick = { scope.launch { clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(ClipData.newPlainText("Quellen", b))) } }) { Text("Kopieren") }
                         OutlinedButton(onClick = {
-                            ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Quellen: ${d.name}").putExtra(Intent.EXTRA_TEXT, b), "Quellenverzeichnis teilen"))
+                            // HTML mit Kursivschrift: beim Einfügen in Word/Google Docs bleibt die Formatierung erhalten
+                            val clip = if (code) ClipData.newPlainText("Quellen", b) else ClipData.newHtmlText("Quellen", plain, bibHtml(b))
+                            scope.launch { clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(clip)) }
+                        }) { Text("Kopieren") }
+                        OutlinedButton(onClick = {
+                            ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, "Quellen: ${d.name}").putExtra(Intent.EXTRA_TEXT, plain), "Quellenverzeichnis teilen"))
                         }) { Text("Teilen") }
                     }
                     SelectionContainer {
-                        Text(b, style = MaterialTheme.typography.bodySmall, fontFamily = if (style in setOf("bibtex", "ris")) FontFamily.Monospace else null)
+                        if (code) Text(b, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                        else Column { b.lines().filter { it.isNotBlank() }.forEach { Text(italicStars(it), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 10.dp)) } }
                     }
                 }
             }
@@ -283,4 +291,17 @@ fun ProjectScreen(vm: AppViewModel, id: Long, nav: ProjectNav, onBack: () -> Uni
         confirmButton = { TextButton(onClick = { scope.launch { vm.deleteProject(id); confirmDelete = false; onBack() } }) { Text("Löschen") } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Abbrechen") } },
     )
+}
+
+
+/** „*Titel*“ (Markdown-Kursiv aus dem Server-Verzeichnis) als kursiven Text darstellen. */
+private fun italicStars(s: String) = androidx.compose.ui.text.buildAnnotatedString {
+    s.split("*").forEachIndexed { i, part ->
+        if (i % 2 == 1) withStyle(androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append(part) } else append(part)
+    }
+}
+
+private fun bibHtml(s: String): String = s.lines().filter { it.isNotBlank() }.joinToString("") { line ->
+    val esc = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    "<p>" + esc.split("*").mapIndexed { i, p -> if (i % 2 == 1) "<i>$p</i>" else p }.joinToString("") + "</p>"
 }

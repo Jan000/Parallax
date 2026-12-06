@@ -112,7 +112,7 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                     val sel = selected ?: p.defaultModel
                     Text("Material: ${p.title} · ${p.sources} Quellen", style = MaterialTheme.typography.bodySmall, color = muted)
                     ModelQuotePicker(p.quotes, sel, p.defaultModel) { selected = it }
-                    StartAnalysisButton(p.quotes.firstOrNull { it.model == sel }, p.apiKeyConfigured, busy = busy) { override ->
+                    StartAnalysisButton(p.quotes.firstOrNull { it.model == sel }, p.apiKeyConfigured, busy = busy, verb = "erstellen", busyLabel = "Erstelle …") { override ->
                         busy = true; error = null
                         scope.launch {
                             vm.creatorCreate(req(sel, override)).onSuccess { out = it }.onFailure { error = it.message }
