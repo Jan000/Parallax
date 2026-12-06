@@ -222,7 +222,10 @@ async def list_analyses(
 
 
 # ---------- Kompletter Verlauf ----------
-PURPOSE_LABEL = {"story_analysis": "Story-Analyse", "topic_analysis": "Themen-Analyse", "dossier_update": "Dossier-Update"}
+PURPOSE_LABEL = {
+    "story_analysis": "Story-Analyse", "topic_analysis": "Themen-Analyse", "dossier_update": "Dossier-Update",
+    "translation": "Übersetzung Gedankengang",
+}
 
 
 @router.get("/usage/history")

@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import net.jandev.parallax.data.LlmProgress
 
 /**
@@ -105,3 +106,53 @@ fun AnalysisProgress(p: LlmProgress?, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/**
+ * Gespeicherter Gedankengang einer fertigen Analyse (Zusammenfassung von Anthropic, meist englisch),
+ * aufklappbar; auf Wunsch einmalig ins Deutsche übersetzen (Haiku, < 1 Cent, wird gespeichert).
+ */
+@Composable
+fun ThinkingSection(thinking: String?, thinkingDe: String?, onTranslate: suspend () -> Result<String>) {
+    if (thinking.isNullOrBlank()) return
+    var open by remember { mutableStateOf(false) }
+    var german by remember(thinkingDe) { mutableStateOf(thinkingDe != null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        Text(
+            (if (open) "Gedankengang des Modells ausblenden" else "Gedankengang des Modells anzeigen") + " (${thinking.length / 1000 + 1}k Zeichen)",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.clickable { open = !open },
+        )
+        if (!open) return@Column
+        Text(
+            "Zusammenfassung des Denkprozesses durch Anthropic – nicht der rohe Gedankengang." +
+                if (thinkingDe == null) " Sie wird meist auf Englisch geliefert." else "",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        androidx.compose.foundation.layout.Row(Modifier.padding(top = 4.dp)) {
+            if (thinkingDe != null) {
+                androidx.compose.material3.TextButton(onClick = { german = !german }) { Text(if (german) "Original (englisch)" else "Deutsch") }
+            } else if (TRANSLATE_ENABLED) {
+                androidx.compose.material3.TextButton(enabled = !busy, onClick = {
+                    busy = true; error = null
+                    scope.launch { onTranslate().onFailure { error = it.message }; busy = false }
+                }) { Text(if (busy) "Übersetze …" else "Ins Deutsche übersetzen (< 1 Cent)") }
+            }
+        }
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        Text(
+            ((if (german && thinkingDe != null) thinkingDe else thinking)).trim(),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+/** Übersetzen per Claude wird vom Sicherheitsfilter als „reasoning_extraction“ abgelehnt (und berechnet) – vorerst aus. */
+private const val TRANSLATE_ENABLED = false

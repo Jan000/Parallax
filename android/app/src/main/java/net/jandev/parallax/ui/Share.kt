@@ -3,20 +3,29 @@ package net.jandev.parallax.ui
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -24,15 +33,20 @@ import kotlinx.serialization.json.JsonPrimitive
 import net.jandev.parallax.data.Bubble
 import net.jandev.parallax.data.StoryDetail
 import net.jandev.parallax.data.TopicDetail
+import java.io.File
 
 /*
- * Teilen als Text (WhatsApp-Formatierung: *fett*, _kursiv_). Links zeigen immer auf die Originalartikel –
- * der Parallax-Server ist nur im eigenen Tailnet erreichbar und für Empfänger nutzlos.
+ * Teilen als Text (WhatsApp-Formatierung: *fett*, _kursiv_) in drei Stufen oder als PDF (vom Server erzeugt).
+ * Links zeigen immer auf die Originalartikel – der Parallax-Server ist nur im eigenen Tailnet erreichbar.
  */
+
+enum class ShareLevel { SHORT, LONG, FULL }
 
 private const val FOOTER = "_Neutral zusammengefasst mit Parallax · KI-Analyse, bitte Quellen prüfen_"
 
 private fun JsonElement.s(k: String): String? = ((this as? JsonObject)?.get(k) as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+private fun JsonElement.strs(k: String): List<String> =
+    ((this as? JsonObject)?.get(k) as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content?.takeIf { s -> s.isNotBlank() } } ?: emptyList()
 private fun JsonElement.ids(): List<Long> =
     ((this as? JsonObject)?.get("article_ids") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content?.toLongOrNull() } ?: emptyList()
 private fun JsonObject.list(k: String): List<JsonElement> = (this[k] as? JsonArray)?.toList() ?: emptyList()
@@ -44,82 +58,158 @@ private fun StringBuilder.section(title: String, items: List<String>) {
     items.forEach { append("• ").append(it).append('\n') }
 }
 
+private fun StringBuilder.block(title: String, text: String?) {
+    if (text.isNullOrBlank()) return
+    append("\n*").append(title).append("*\n").append(text).append('\n')
+}
+
 /** Quellen möglichst aus verschiedenen Bubbles wählen (vielfältige Perspektiven statt fünfmal dieselbe Seite). */
 private fun <T> diverse(items: List<T>, bubbleOf: (T) -> Int, n: Int): List<T> {
     val out = mutableListOf<T>()
-    items.groupBy(bubbleOf).values.map { it.toMutableList() }.let { groups ->
-        while (out.size < n && groups.any { it.isNotEmpty() }) groups.forEach { g -> if (g.isNotEmpty() && out.size < n) out += g.removeAt(0) }
-    }
+    val groups = items.groupBy(bubbleOf).values.map { it.toMutableList() }
+    while (out.size < n && groups.any { it.isNotEmpty() }) groups.forEach { g -> if (g.isNotEmpty() && out.size < n) out += g.removeAt(0) }
     return out
 }
 
-fun storyShareText(s: StoryDetail, bubbles: List<Bubble>, long: Boolean): String = buildString {
+/** Aussage mit Urheber; bei FULL zusätzlich die belegenden Quellen (Namen). */
+private fun statement(e: JsonElement, sourceName: (Long) -> String?, full: Boolean): String? {
+    val text = e.s("text") ?: e.s("event") ?: return null
+    val by = e.s("by")?.let { " _(${it})_" } ?: ""
+    val src = if (full) e.ids().mapNotNull(sourceName).distinct().takeIf { it.isNotEmpty() }?.joinToString(", ", " [", "]") ?: "" else ""
+    return text + by + src
+}
+
+private fun StringBuilder.allSources(items: List<Triple<Int, String, String>>, bubbles: List<Bubble>, title: String) {
+    // items: (bubbleId, "Quelle · Zeit – Titel", url)
+    append("\n*").append(title).append("*\n")
+    val by = items.groupBy { it.first }
+    bubbles.forEach { b ->
+        val lst = by[b.id] ?: return@forEach
+        append("\n_").append(b.name).append("_\n")
+        lst.forEach { (_, label, url) -> append("• ").append(label).append('\n').append("  ").append(url).append('\n') }
+    }
+}
+
+fun storyShareText(s: StoryDetail, bubbles: List<Bubble>, level: ShareLevel): String = buildString {
     val a = s.analysis
+    val full = level == ShareLevel.FULL
+    val long = level != ShareLevel.SHORT
+    val arts = s.articles.associateBy { it.id }
+    val src: (Long) -> String? = { arts[it]?.sourceName }
     append('*').append(a?.neutralHeadline ?: s.headline).append("*\n")
-    a?.summary?.let { append('\n').append(it).append('\n') }
-        ?: s.articles.firstOrNull()?.lead?.let { append('\n').append(it.take(400)).append('\n') }
+    if (full) {
+        val tags = listOfNotNull(if (s.isTop) "Top-Story" else null, if (s.blindspotScore > 0) blindspotLabel(s.blindspotSide).replace(" · ", ": ") else null)
+        append('_').append((tags + "${s.sourceCount} Quellen · ${s.articleCount} Artikel · ${relativeTime(s.lastUpdated)}").joinToString(" · ")).append("_\n")
+        if (a != null && s.originalTitle != null) append("_Original: ").append(s.originalTitle).append("_\n")
+        val cov = s.coverage.associateBy { it.bubbleId }
+        section("Abdeckung nach Bubble", bubbles.map { b ->
+            val c = cov[b.id]
+            b.name + ": " + when {
+                c != null && c.sourceCount > 0 -> "${c.sourceCount} ${if (c.sourceCount == 1) "Quelle" else "Quellen"} · ${(c.coverage * 100).toInt()} %"
+                b.id in s.blindBubbleIds -> "Blindspot"
+                else -> "–"
+            }
+        })
+    }
     if (a != null) {
-        section("Gesicherte Fakten", a.facts.mapNotNull { it.s("text") }.let { if (long) it else it.take(4) })
+        if (full) block("Zusammenfassung", a.summary) else a.summary?.let { append('\n').append(it).append('\n') }
+        section("Gesicherte Fakten", a.facts.mapNotNull { statement(it, src, full) }.let { if (long) it else it.take(4) })
         if (long) {
-            section("Unbestätigt", a.claims.mapNotNull { c -> c.s("text")?.let { t -> c.s("by")?.let { "$t _(${it})_" } ?: t } })
-            section("Meinungen", a.opinions.mapNotNull { c -> c.s("text")?.let { t -> c.s("by")?.let { "$t _(${it})_" } ?: t } })
+            section("Unbestätigte Behauptungen", a.claims.mapNotNull { statement(it, src, full) })
+            section("Meinungen & Wertungen", a.opinions.mapNotNull { statement(it, src, full) })
             val names = bubbles.associate { it.slug to it.name }
-            section("Wie die Bubbles berichten", a.framing.mapNotNull { f -> f.s("emphasis")?.let { "${names[f.s("bubble")] ?: f.s("bubble")}: $it" } })
-            a.missingContext?.let { section("Fehlender Kontext", listOf(it)) }
+            if (full) {
+                if (a.framing.isNotEmpty()) append("\n*Framing je Bubble*\n")
+                a.framing.forEach { f ->
+                    append("\n_").append(names[f.s("bubble")] ?: f.s("bubble")).append("_\n")
+                    f.s("emphasis")?.let { append("Schwerpunkt: ").append(it).append('\n') }
+                    f.s("tone")?.let { append("Ton: ").append(it).append('\n') }
+                    f.strs("wording").takeIf { it.isNotEmpty() }?.let { w -> append("Wortwahl: ").append(w.joinToString(", ") { "„$it“" }).append('\n') }
+                    f.ids().mapNotNull(src).distinct().takeIf { it.isNotEmpty() }?.let { append("Quellen: ").append(it.joinToString(", ")).append('\n') }
+                }
+            } else {
+                section("Wie die Bubbles berichten", a.framing.mapNotNull { f -> f.s("emphasis")?.let { "${names[f.s("bubble")] ?: f.s("bubble")}: $it" } })
+            }
+            block("Fehlender Kontext", a.missingContext)
+        }
+        if (full) append("\n_KI-Analyse: ").append(modelName(a.model)).append(" · ").append(absoluteTime(a.createdAt)).append("_\n")
+    } else {
+        s.articles.firstOrNull()?.lead?.let { append('\n').append(it.take(400)).append('\n') }
+    }
+    if (full) {
+        allSources(s.articles.map { Triple(it.bubbleId, "${it.sourceName} · ${relativeTime(it.publishedAt)} – ${it.title}", it.url) }, bubbles, "Originalquellen")
+    } else {
+        val byId = bubbles.associateBy { it.id }
+        val covered = s.coverage.filter { it.sourceCount > 0 }.mapNotNull { byId[it.bubbleId]?.name }
+        append("\n_").append("${s.sourceCount} Quellen aus ${covered.size} von ${bubbles.size} Bubbles")
+        if (s.blindspotScore > 0) append(" · ").append(blindspotLabel(s.blindspotSide).replace(" · ", ": "))
+        append("_\n")
+        val pick = diverse(s.articles, { it.bubbleId }, if (long) 8 else 3)
+        if (pick.isNotEmpty()) {
+            append("\n*Quellen*\n")
+            pick.forEach { append(it.sourceName).append(": ").append(it.url).append('\n') }
         }
     }
-    val byId = bubbles.associateBy { it.id }
-    val covered = s.coverage.filter { it.sourceCount > 0 }.mapNotNull { byId[it.bubbleId]?.name }
-    append("\n_").append("${s.sourceCount} Quellen aus ${covered.size} von ${bubbles.size} Bubbles")
-    if (s.blindspotScore > 0) append(" · ").append(blindspotLabel(s.blindspotSide).replace(" · ", ": "))
-    append("_\n")
-    val src = diverse(s.articles, { it.bubbleId }, if (long) 8 else 3)
-    if (src.isNotEmpty()) {
-        append("\n*Quellen*\n")
-        src.forEach { append(it.sourceName).append(": ").append(it.url).append('\n') }
-    }
     append('\n').append(FOOTER)
 }
 
-fun topicShareText(t: TopicDetail, bubbles: List<Bubble>, long: Boolean): String = buildString {
+fun topicShareText(t: TopicDetail, bubbles: List<Bubble>, level: ShareLevel): String = buildString {
     val r = t.result ?: return@buildString
-    append('*').append(r.str("title") ?: t.query).append("*\n")
-    append("_Themen-Analyse über ${t.days} Tage, ${t.articles.size} Artikel_\n")
-    r.str("overview")?.let { append('\n').append(it).append('\n') }
-    r.str("current_state")?.let { section("Aktueller Stand", listOf(it)) }
-    section("Gesicherte Fakten", r.list("facts").mapNotNull { it.s("text") }.let { if (long) it else it.take(5) })
-    if (long) {
-        section("Zeitachse", r.list("timeline").mapNotNull { e -> e.s("event")?.let { ev -> e.s("date")?.let { "$it: $ev" } ?: ev } })
-        section("Unbestätigt", r.list("claims").mapNotNull { c -> c.s("text")?.let { t2 -> c.s("by")?.let { "$t2 _(${it})_" } ?: t2 } })
-        val names = bubbles.associate { it.slug to it.name }
-        section("Sicht der Bubbles", r.list("bubble_views").mapNotNull { v ->
-            (v.s("view") ?: v.s("summary") ?: v.s("narrative"))?.let { "${names[v.s("bubble")] ?: v.s("bubble")}: $it" }
-        })
-        section("Offene Fragen", r.list("open_questions").mapNotNull { (it as? JsonPrimitive)?.content })
-    }
-    // Quellen: zuerst die, auf die sich die Fakten stützen
-    val cited = r.list("facts").flatMap { it.ids() }.distinct()
+    val full = level == ShareLevel.FULL
+    val long = level != ShareLevel.SHORT
     val arts = t.articles.associateBy { it.id }
-    val ordered = cited.mapNotNull { arts[it] } + t.articles.filter { it.id !in cited }
-    val src = diverse(ordered, { it.bubbleId }, if (long) 8 else 3)
-    if (src.isNotEmpty()) {
-        append("\n*Quellen*\n")
-        src.forEach { append(it.sourceName).append(": ").append(it.url).append('\n') }
+    val src: (Long) -> String? = { arts[it]?.sourceName }
+    val names = bubbles.associate { it.slug to it.name }
+    append('*').append(r.str("title") ?: t.query).append("*\n")
+    append("_Themen-Analyse „${t.query}“ · ${t.days} Tage · ${t.articles.size} Artikel")
+    if (full) append(" · ").append(modelName(t.model)).append(" · ").append(absoluteTime(t.finishedAt ?: t.createdAt))
+    append("_\n")
+    if (full) block("Überblick", r.str("overview")) else r.str("overview")?.let { append('\n').append(it).append('\n') }
+    block("Aktueller Stand", r.str("current_state"))
+    if (long) section("Zeitachse", r.list("timeline").mapNotNull { e -> statement(e, src, full)?.let { ev -> e.s("date")?.let { "*$it* $ev" } ?: ev } })
+    section("Gesicherte Fakten", r.list("facts").mapNotNull { statement(it, src, full) }.let { if (long) it else it.take(5) })
+    if (long) {
+        section("Unbestätigte Behauptungen", r.list("claims").mapNotNull { statement(it, src, full) })
+        if (full) section("Meinungen & Wertungen", r.list("opinions").mapNotNull { statement(it, src, true) })
+        if (full) {
+            val views = r.list("bubble_views")
+            if (views.isNotEmpty()) append("\n*Sicht der Bubbles*\n")
+            views.forEach { v ->
+                append("\n_").append(names[v.s("bubble")] ?: v.s("bubble")).append("_\n")
+                listOf("Darstellung" to "summary", "Betont" to "emphasis", "Lässt weg" to "omissions", "Ton" to "tone").forEach { (l, k) ->
+                    v.s(k)?.let { append(l).append(": ").append(it).append('\n') }
+                }
+            }
+            section("Blindspots", r.list("blindspots").mapNotNull { b ->
+                statement(b, src, true)?.let { txt -> b.strs("missing_in").takeIf { it.isNotEmpty() }?.let { m -> "$txt – fehlt in: ${m.joinToString(", ") { names[it] ?: it }}" } ?: txt }
+            })
+        } else {
+            section("Sicht der Bubbles", r.list("bubble_views").mapNotNull { v -> v.s("summary")?.let { "${names[v.s("bubble")] ?: v.s("bubble")}: $it" } })
+        }
+        section("Offene Fragen", r.list("open_questions").mapNotNull { (it as? JsonPrimitive)?.content })
+        if (full) block("Fehlender Kontext", r.str("missing_context"))
+    }
+    if (full) {
+        allSources(t.articles.map { Triple(it.bubbleId, "${it.sourceName} · ${relativeTime(it.publishedAt)} – ${it.title}", it.url) }, bubbles, "Ausgewertete Artikel")
+    } else {
+        val cited = r.list("facts").flatMap { it.ids() }.distinct()
+        val ordered = cited.mapNotNull { arts[it] } + t.articles.filter { it.id !in cited }
+        val pick = diverse(ordered, { it.bubbleId }, if (long) 8 else 3)
+        if (pick.isNotEmpty()) {
+            append("\n*Quellen*\n")
+            pick.forEach { append(it.sourceName).append(": ").append(it.url).append('\n') }
+        }
     }
     append('\n').append(FOOTER)
 }
 
-fun shareText(ctx: Context, subject: String, text: String, whatsapp: Boolean = false) {
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, subject)
-        putExtra(Intent.EXTRA_TEXT, text)
-    }
+private val WHATSAPP = listOf("com.whatsapp", "com.whatsapp.w4b")
+
+private fun launch(ctx: Context, send: Intent, whatsapp: Boolean) {
     if (whatsapp) {
-        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+        for (pkg in WHATSAPP) {
             try {
-                ctx.startActivity(Intent(send).setPackage(pkg))
-                return
+                ctx.startActivity(Intent(send).setPackage(pkg)); return
             } catch (_: ActivityNotFoundException) {
             }
         }
@@ -127,18 +217,68 @@ fun shareText(ctx: Context, subject: String, text: String, whatsapp: Boolean = f
     ctx.startActivity(Intent.createChooser(send, "Teilen"))
 }
 
-/** Teilen-Knopf mit Auswahl: kurz / ausführlich / direkt an WhatsApp. */
+fun shareText(ctx: Context, subject: String, text: String, whatsapp: Boolean = false) =
+    launch(ctx, Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, text), whatsapp)
+
+private fun pdfUri(ctx: Context, name: String, bytes: ByteArray): Uri {
+    val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
+    dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 86_400_000 }?.forEach { it.delete() }  // alte Exporte aufräumen
+    val f = File(dir, name).apply { writeBytes(bytes) }
+    return FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+}
+
+fun sharePdf(ctx: Context, name: String, bytes: ByteArray, subject: String, whatsapp: Boolean) {
+    val uri = pdfUri(ctx, name, bytes)
+    val send = Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, subject)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    launch(ctx, send, whatsapp)
+}
+
+fun openPdf(ctx: Context, name: String, bytes: ByteArray) {
+    val view = Intent(Intent.ACTION_VIEW).setDataAndType(pdfUri(ctx, name, bytes), "application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    try {
+        ctx.startActivity(view)
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(ctx, "Keine App zum Anzeigen von PDFs gefunden", Toast.LENGTH_LONG).show()
+    }
+}
+
+/**
+ * Teilen-Menü: Text in drei Stufen (Kurz / Ausführlich / Vollständig = alles wie in der App) oder als PDF,
+ * jeweils direkt an WhatsApp oder über die Systemauswahl; PDF zusätzlich öffnen (zum Ansehen/Speichern).
+ */
 @Composable
-fun ShareMenu(subject: String, build: (long: Boolean) -> String) {
+fun ShareMenu(subject: String, pdf: (suspend () -> Pair<String, ByteArray>)?, build: (ShareLevel) -> String) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
+    fun withPdf(action: (String, ByteArray) -> Unit) {
+        val p = pdf ?: return
+        Toast.makeText(ctx, "PDF wird erstellt …", Toast.LENGTH_SHORT).show()
+        scope.launch { runCatching { p() }.onSuccess { (n, b) -> action(n, b) }.onFailure { Toast.makeText(ctx, "PDF fehlgeschlagen: ${it.message}", Toast.LENGTH_LONG).show() } }
+    }
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Filled.Share, "Teilen") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("An WhatsApp (Kurzfassung)") }, onClick = { open = false; shareText(ctx, subject, build(false), whatsapp = true) })
-            DropdownMenuItem(text = { Text("An WhatsApp (ausführlich)") }, onClick = { open = false; shareText(ctx, subject, build(true), whatsapp = true) })
-            DropdownMenuItem(text = { Text("Teilen … (Kurzfassung)") }, onClick = { open = false; shareText(ctx, subject, build(false)) })
-            DropdownMenuItem(text = { Text("Teilen … (ausführlich)") }, onClick = { open = false; shareText(ctx, subject, build(true)) })
+            @Composable
+            fun header(t: String) = Text(t, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = androidx.compose.ui.Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            @Composable
+            fun item(t: String, f: () -> Unit) = DropdownMenuItem(text = { Text(t) }, onClick = { open = false; f() })
+            header("An WhatsApp")
+            item("Kurzfassung") { shareText(ctx, subject, build(ShareLevel.SHORT), whatsapp = true) }
+            item("Vollständig (wie in der App)") { shareText(ctx, subject, build(ShareLevel.FULL), whatsapp = true) }
+            if (pdf != null) item("Als PDF") { withPdf { n, b -> sharePdf(ctx, n, b, subject, whatsapp = true) } }
+            HorizontalDivider()
+            header("Teilen …")
+            item("Kurzfassung") { shareText(ctx, subject, build(ShareLevel.SHORT)) }
+            item("Ausführlich") { shareText(ctx, subject, build(ShareLevel.LONG)) }
+            item("Vollständig (wie in der App)") { shareText(ctx, subject, build(ShareLevel.FULL)) }
+            if (pdf != null) {
+                item("Als PDF") { withPdf { n, b -> sharePdf(ctx, n, b, subject, whatsapp = false) } }
+                HorizontalDivider()
+                item("PDF öffnen / speichern") { withPdf { n, b -> openPdf(ctx, n, b) } }
+            }
         }
     }
 }

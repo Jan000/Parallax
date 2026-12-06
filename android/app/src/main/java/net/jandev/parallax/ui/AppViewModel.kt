@@ -218,6 +218,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- Export / Gedankengang ----------
+    suspend fun exportPdf(path: String): Pair<String, ByteArray> = (api ?: error("Kein Server")).downloadPdf(path)
+
+    /** Gespeicherten Gedankengang übersetzen lassen (Haiku, < 1 Cent) und in Story/Themen-Ansicht übernehmen. */
+    suspend fun translateThinking(kind: String, id: Long): Result<String> {
+        val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
+        return runCatching { a.translateThinking(kind, id).thinkingDe }.onSuccess { de ->
+            if (kind == "story") (_story.value as? Load.Ok)?.let { st ->
+                st.value.analysis?.takeIf { it.id == id }?.let { _story.value = Load.Ok(st.value.copy(analysis = it.copy(thinkingDe = de))) }
+            } else (_topic.value as? Load.Ok)?.let { t -> if (t.value.id == id) _topic.value = Load.Ok(t.value.copy(thinkingDe = de)) }
+            refreshCreditBanner()
+        }
+    }
+
     // ---------- Live-Fortschritt ----------
     private val _progress = MutableStateFlow<net.jandev.parallax.data.LlmProgress?>(null)
     val progress: StateFlow<net.jandev.parallax.data.LlmProgress?> = _progress.asStateFlow()

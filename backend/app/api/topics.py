@@ -121,8 +121,26 @@ async def get_topic(topic_id: int, s: AsyncSession = Depends(get_session)):
         **_summary(t).model_dump(),
         "stats": t.stats,
         "result": t.result,
+        "thinking": t.thinking,
+        "thinking_de": t.thinking_de,
         "articles": [
             {"id": r.id, "title": r.title, "url": r.url_canonical, "published_at": r.published_at, "source_name": r.name, "bubble_id": r.bubble_id}
             for r in rows
         ],
     }
+
+
+@router.get("/topics/{topic_id}/export.pdf")
+async def topic_pdf(topic_id: int, s: AsyncSession = Depends(get_session)):
+    """Themen-Analyse als PDF – Inhalt wie in der App, Original-Links anklickbar."""
+    from fastapi import Response
+
+    from app.api.stories import _bubble_dicts, _pdf_name
+    from app.export.pdf import topic_pdf as render
+
+    t = await get_topic(topic_id, s)
+    if not t.get("result"):
+        raise HTTPException(409, "Analyse ist noch nicht fertig")
+    pdf = render(t, await _bubble_dicts(s))
+    title = t["result"].get("title") or t["query"]
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{_pdf_name(title, "Thema")}"'})

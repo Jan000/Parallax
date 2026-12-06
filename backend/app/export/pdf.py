@@ -1,0 +1,282 @@
+"""PDF-Export von Story- und Themen-Analysen – inhaltlich 1:1 wie in der App, mit anklickbaren Original-Links.
+
+Gerendert mit reportlab (platypus). Schrift: DejaVu (volle deutsche Typografie inkl. „“ – €).
+"""
+
+import io
+from datetime import datetime
+from xml.sax.saxutils import escape
+from zoneinfo import ZoneInfo
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_LEFT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import KeepTogether, ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+TZ = ZoneInfo("Europe/Berlin")
+FONT_DIR = "/usr/share/fonts/truetype/dejavu"
+MODEL_NAMES = {
+    "claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5",
+    "claude-haiku-5-5": "Claude Haiku 5.5", "claude-fable-5-2": "Claude Fable 5.2",
+}
+DEPTH_LABEL = {"kompakt": "Kompakt", "standard": "Standard", "gruendlich": "Gründlich", "maximal": "Maximal"}
+INK, MUTED, LINK, ERR = colors.HexColor("#1d1d22"), colors.HexColor("#6b6b75"), colors.HexColor("#1f5fae"), colors.HexColor("#b3261e")
+
+_fonts_ready = False
+
+
+def _fonts() -> None:
+    global _fonts_ready
+    if _fonts_ready:
+        return
+    pdfmetrics.registerFont(TTFont("Sans", f"{FONT_DIR}/DejaVuSans.ttf"))
+    pdfmetrics.registerFont(TTFont("Sans-Bold", f"{FONT_DIR}/DejaVuSans-Bold.ttf"))
+    pdfmetrics.registerFont(TTFont("Serif-Bold", f"{FONT_DIR}/DejaVuSerif-Bold.ttf"))
+    pdfmetrics.registerFontFamily("Sans", normal="Sans", bold="Sans-Bold", italic="Sans", boldItalic="Sans-Bold")
+    _fonts_ready = True
+
+
+def _styles() -> dict[str, ParagraphStyle]:
+    base = ParagraphStyle("base", fontName="Sans", fontSize=10, leading=14, textColor=INK, alignment=TA_LEFT)
+    return {
+        "brand": ParagraphStyle("brand", parent=base, fontSize=8, textColor=MUTED),
+        "title": ParagraphStyle("title", parent=base, fontName="Serif-Bold", fontSize=19, leading=24, spaceBefore=4, spaceAfter=6),
+        "meta": ParagraphStyle("meta", parent=base, fontSize=8.5, leading=12, textColor=MUTED),
+        "h2": ParagraphStyle("h2", parent=base, fontName="Sans-Bold", fontSize=9, leading=12, textColor=MUTED, spaceBefore=12, spaceAfter=4),
+        "h3": ParagraphStyle("h3", parent=base, fontName="Sans-Bold", fontSize=10.5, leading=14, spaceBefore=6, spaceAfter=1),
+        "body": base,
+        "lead": ParagraphStyle("lead", parent=base, fontSize=11, leading=16),
+        "small": ParagraphStyle("small", parent=base, fontSize=8.5, leading=11.5, textColor=MUTED),
+        "think": ParagraphStyle("think", parent=base, fontSize=8.5, leading=11.5, textColor=MUTED, spaceAfter=4),
+    }
+
+
+def _e(s: object) -> str:
+    return escape(str(s or ""))
+
+
+def _link(text: str, url: str) -> str:
+    return f'<a href="{escape(url, {chr(34): "&quot;"})}" color="#1f5fae">{_e(text)}</a>'
+
+
+def _when(v) -> str:
+    if not v:
+        return ""
+    if isinstance(v, str):
+        v = datetime.fromisoformat(v)
+    return v.astimezone(TZ).strftime("%d.%m.%Y %H:%M")
+
+
+class _Doc:
+    def __init__(self, title: str):
+        _fonts()
+        self.st = _styles()
+        self.flow: list = []
+        self.title = title
+
+    def p(self, text: str, style: str = "body") -> None:
+        if text:
+            self.flow.append(Paragraph(text, self.st[style]))
+
+    def h2(self, text: str) -> None:
+        self.p(_e(text.upper()), "h2")
+
+    def bullets(self, items: list[str]) -> None:
+        items = [i for i in items if i]
+        if not items:
+            return
+        self.flow.append(
+            ListFlowable(
+                [ListItem(Paragraph(i, self.st["body"]), leftIndent=12, value="•") for i in items],
+                bulletType="bullet", start="•", leftIndent=12, bulletFontName="Sans", bulletFontSize=9,
+            )
+        )
+
+    def coverage(self, rows: list[tuple[str, str, str, bool]]) -> None:
+        """rows: (Farbe, Bubble-Name, Wert, ist Blindspot)."""
+        data, styles = [], [("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("BOTTOMPADDING", (0, 0), (-1, -1), 2), ("TOPPADDING", (0, 0), (-1, -1), 2)]
+        for i, (color, name, value, blind) in enumerate(rows):
+            data.append(["", Paragraph(_e(name), self.st["body"]),
+                         Paragraph(f'<font color="{"#b3261e" if blind else "#6b6b75"}">{_e(value)}</font>', self.st["body"])])
+            styles.append(("BACKGROUND", (0, i), (0, i), colors.HexColor(color)))
+        t = Table(data, colWidths=[3 * mm, 95 * mm, 70 * mm])
+        t.setStyle(TableStyle(styles + [("LEFTPADDING", (1, 0), (-1, -1), 6)]))
+        self.flow.append(t)
+
+    def build(self) -> bytes:
+        buf = io.BytesIO()
+        stamp = datetime.now(TZ).strftime("%d.%m.%Y %H:%M")
+
+        def footer(canvas, doc):
+            canvas.saveState()
+            canvas.setFont("Sans", 7.5)
+            canvas.setFillColor(MUTED)
+            canvas.drawString(18 * mm, 10 * mm, f"Parallax · KI-gestützte Analyse, bitte Originalquellen prüfen · erstellt {stamp}")
+            canvas.drawRightString(A4[0] - 18 * mm, 10 * mm, f"Seite {doc.page}")
+            canvas.restoreState()
+
+        doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=18 * mm,
+                                title=self.title, author="Parallax")
+        doc.build(self.flow, onFirstPage=footer, onLaterPages=footer)
+        return buf.getvalue()
+
+
+def _sources(ids: list, arts: dict) -> str:
+    links = [_link(arts[i]["source_name"], arts[i]["url"]) for i in ids or [] if i in arts]
+    return ("Quellen: " + ", ".join(links)) if links else ""
+
+
+def _item(text: str | None, by: str | None, ids: list, arts: dict, st: dict) -> str:
+    out = _e(text)
+    if by:
+        out += f' <font color="#6b6b75">— {_e(by)}</font>'
+    src = _sources(ids, arts)
+    if src:
+        out += f'<br/><font size="8" color="#6b6b75">{src}</font>'
+    return out
+
+
+def _articles_by_bubble(d: _Doc, articles: list[dict], bubbles: list[dict]) -> None:
+    by_bubble: dict[int, list] = {}
+    for a in articles:
+        by_bubble.setdefault(a["bubble_id"], []).append(a)
+    for b in bubbles:
+        lst = by_bubble.get(b["id"])
+        if not lst:
+            continue
+        d.p(f'<font color="{b["color"]}">■</font> {_e(b["name"])}', "h3")
+        d.bullets([f'{_e(a["source_name"])} · {_when(a.get("published_at"))}<br/>{_link(a["title"], a["url"])}' for a in lst])
+
+
+def _thinking(d: _Doc, thinking: str | None, thinking_de: str | None) -> None:
+    text = thinking_de or thinking
+    if not text:
+        return
+    d.h2("Gedankengang des Modells (Zusammenfassung" + (", übersetzt)" if thinking_de else ")"))
+    for para in [p.strip() for p in text.split("\n\n") if p.strip()]:
+        d.p(_e(para).replace("\n", "<br/>"), "think")
+
+
+def story_pdf(s: dict, bubbles: list[dict]) -> bytes:
+    """s: Story-Detail wie /stories/{id} (dict), bubbles: [{id, slug, name, color}]."""
+    a = s.get("analysis")
+    d = _Doc(a["neutral_headline"] if a else s["headline"])
+    arts = {x["id"]: x for x in s["articles"]}
+    d.p("PARALLAX · STORY", "brand")
+    tags = (["Top-Story"] if s.get("is_top") else []) + (
+        [{"left": "Blindspot: fehlt links", "right": "Blindspot: fehlt rechts"}.get(s.get("blindspot_side"), "Blindspot")] if s.get("blindspot_score") else []
+    )
+    d.p(_e(a["neutral_headline"] if a else s["headline"]), "title")
+    d.p(_e(" · ".join(tags + [f'{s["source_count"]} Quellen', f'{s["article_count"]} Artikel', f'zuletzt {_when(s["last_updated"])}'])), "meta")
+    if s.get("original_title") and a:
+        d.p(f'Original: {_e(s["original_title"])}', "meta")
+
+    d.h2("Abdeckung nach Bubble")
+    cov = {c["bubble_id"]: c for c in s["coverage"]}
+    blind = set(s.get("blind_bubble_ids") or [])
+    rows = []
+    for b in bubbles:
+        c = cov.get(b["id"])
+        if c and c["source_count"] > 0:
+            rows.append((b["color"], b["name"], f'{c["source_count"]} {"Quelle" if c["source_count"] == 1 else "Quellen"} · {round(c["coverage"] * 100)} %', False))
+        else:
+            rows.append((b["color"], b["name"], "Blindspot" if b["id"] in blind else "–", b["id"] in blind))
+    d.coverage(rows)
+
+    if a:
+        if a.get("summary"):
+            d.h2("Zusammenfassung")
+            d.p(_e(a["summary"]), "lead")
+        for title, key in (("Gesicherte Fakten", "facts"), ("Unbestätigte Behauptungen", "claims"), ("Meinungen & Wertungen", "opinions")):
+            if a.get(key):
+                d.h2(title)
+                d.bullets([_item(x.get("text"), x.get("by"), x.get("article_ids", []), arts, d.st) for x in a[key]])
+        if a.get("framing"):
+            d.h2("Framing je Bubble")
+            names = {b["slug"]: b for b in bubbles}
+            for f in a["framing"]:
+                b = names.get(f.get("bubble"), {"name": f.get("bubble"), "color": "#888888"})
+                block = [Paragraph(f'<font color="{b["color"]}">■</font> {_e(b["name"])}', d.st["h3"])]
+                if f.get("emphasis"):
+                    block.append(Paragraph(f'<b>Schwerpunkt:</b> {_e(f["emphasis"])}', d.st["body"]))
+                if f.get("tone"):
+                    block.append(Paragraph(f'<b>Ton:</b> {_e(f["tone"])}', d.st["body"]))
+                if f.get("wording"):
+                    block.append(Paragraph("<b>Wortwahl:</b> " + ", ".join(f"„{_e(w)}“" for w in f["wording"]), d.st["body"]))
+                src = _sources(f.get("article_ids", []), arts)
+                if src:
+                    block.append(Paragraph(src, d.st["small"]))
+                d.flow.append(KeepTogether(block))
+        if a.get("missing_context"):
+            d.h2("Fehlender Kontext")
+            d.p(_e(a["missing_context"]))
+        d.p(f'<br/>KI-Analyse: {_e(MODEL_NAMES.get(a["model"], a["model"]))} · {_when(a["created_at"])}', "small")
+    else:
+        d.p("Für diese Story liegt keine KI-Analyse vor.", "small")
+
+    d.h2("Originalquellen")
+    _articles_by_bubble(d, s["articles"], bubbles)
+    if a:
+        _thinking(d, a.get("thinking"), a.get("thinking_de"))
+    return d.build()
+
+
+def topic_pdf(t: dict, bubbles: list[dict]) -> bytes:
+    """t: Themen-Analyse wie /topics/{id} (dict)."""
+    r = t.get("result") or {}
+    d = _Doc(r.get("title") or t["query"])
+    arts = {x["id"]: x for x in t["articles"]}
+    names = {b["slug"]: b for b in bubbles}
+    d.p("PARALLAX · THEMEN-ANALYSE", "brand")
+    d.p(_e(r.get("title") or t["query"]), "title")
+    d.p(_e(f'Thema „{t["query"]}“ · letzte {t["days"]} Tage · {DEPTH_LABEL.get(t["depth"], t["depth"])} · {len(t["articles"])} Artikel · '
+           f'{MODEL_NAMES.get(t["model"], t["model"])} · {_when(t.get("finished_at") or t["created_at"])}'), "meta")
+    if r.get("incomplete"):
+        d.p(f'<font color="#b3261e">{_e(t.get("error") or "Unvollständig: Ausgabegrenze erreicht.")}</font>', "small")
+    if r.get("overview"):
+        d.h2("Überblick")
+        d.p(_e(r["overview"]), "lead")
+    if r.get("current_state"):
+        d.h2("Aktueller Stand")
+        d.p(_e(r["current_state"]))
+    if r.get("timeline"):
+        d.h2("Zeitachse")
+        d.bullets([f'<b>{_e(e.get("date"))}</b> {_item(e.get("event"), None, e.get("article_ids", []), arts, d.st)}' for e in r["timeline"]])
+    for title, key in (("Gesicherte Fakten", "facts"), ("Unbestätigte Behauptungen", "claims"), ("Meinungen & Wertungen", "opinions")):
+        if r.get(key):
+            d.h2(title)
+            d.bullets([_item(x.get("text"), x.get("by"), x.get("article_ids", []), arts, d.st) for x in r[key]])
+    if r.get("bubble_views"):
+        d.h2("Sicht der Bubbles")
+        for v in r["bubble_views"]:
+            b = names.get(v.get("bubble"), {"name": v.get("bubble"), "color": "#888888"})
+            block = [Paragraph(f'<font color="{b["color"]}">■</font> {_e(b["name"])}', d.st["h3"])]
+            for label, key in (("Darstellung", "summary"), ("Betont", "emphasis"), ("Lässt weg", "omissions"), ("Ton", "tone")):
+                if v.get(key):
+                    block.append(Paragraph(f"<b>{label}:</b> {_e(v[key])}", d.st["body"]))
+            src = _sources(v.get("article_ids", []), arts)
+            if src:
+                block.append(Paragraph(src, d.st["small"]))
+            d.flow.append(KeepTogether(block))
+    if r.get("blindspots"):
+        d.h2("Blindspots")
+        d.bullets([
+            _item(b.get("text"), None, b.get("article_ids", []), arts, d.st)
+            + (f'<br/><font size="8" color="#b3261e">fehlt in: {_e(", ".join(names.get(m, {"name": m})["name"] for m in b.get("missing_in", [])))}</font>'
+               if b.get("missing_in") else "")
+            for b in r["blindspots"]
+        ])
+    if r.get("open_questions"):
+        d.h2("Offene Fragen")
+        d.bullets([_e(q) for q in r["open_questions"]])
+    if r.get("missing_context"):
+        d.h2("Fehlender Kontext")
+        d.p(_e(r["missing_context"]))
+    d.h2("Ausgewertete Artikel")
+    _articles_by_bubble(d, t["articles"], bubbles)
+    _thinking(d, t.get("thinking"), t.get("thinking_de"))
+    return d.build()

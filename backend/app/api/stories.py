@@ -51,6 +51,7 @@ class ArticleOut(BaseModel):
 
 
 class AnalysisOut(BaseModel):
+    id: int
     model: str
     created_at: datetime
     neutral_headline: str
@@ -60,6 +61,8 @@ class AnalysisOut(BaseModel):
     opinions: list
     framing: list
     missing_context: str | None
+    thinking: str | None = None
+    thinking_de: str | None = None
 
 
 class StoryDetail(StoryCard):
@@ -199,3 +202,29 @@ async def stats(s: AsyncSession = Depends(get_session)):
     multi = await s.scalar(select(func.count()).where(Story.status == "active", Story.source_count >= 2))
     blind = await s.scalar(select(func.count()).where(Story.status == "active", Story.blindspot_score > 0))
     return {"articles": art, "stories": stories, "multi_source_stories": multi, "blindspots": blind}
+
+
+def _pdf_name(title: str, prefix: str) -> str:
+    import re
+    import unicodedata
+
+    slug = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", slug).strip("-")[:60] or prefix
+    return f"Parallax-{prefix}-{slug}.pdf"
+
+
+async def _bubble_dicts(s: AsyncSession) -> list[dict]:
+    return [{"id": b.id, "slug": b.slug, "name": b.name, "color": b.color} for b in (await s.scalars(select(Bubble).order_by(Bubble.sort))).all()]
+
+
+@router.get("/stories/{story_id}/export.pdf")
+async def story_pdf(story_id: int, s: AsyncSession = Depends(get_session)):
+    """Story inkl. Analyse als PDF – Inhalt wie in der App, Original-Links anklickbar."""
+    from fastapi import Response
+
+    from app.export.pdf import story_pdf as render
+
+    detail = (await get_story(story_id, s)).model_dump()
+    title = (detail.get("analysis") or {}).get("neutral_headline") or detail["headline"]
+    pdf = render(detail, await _bubble_dicts(s))
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{_pdf_name(title, "Story")}"'})

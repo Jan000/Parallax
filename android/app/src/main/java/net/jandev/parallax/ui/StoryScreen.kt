@@ -60,7 +60,9 @@ fun StoryScreen(vm: AppViewModel, onBack: () -> Unit) {
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") } },
                 actions = {
                     (story as? Load.Ok)?.value?.let { st ->
-                        ShareMenu(st.analysis?.neutralHeadline ?: st.headline) { long -> storyShareText(st, bubbles, long) }
+                        ShareMenu(st.analysis?.neutralHeadline ?: st.headline, pdf = { vm.exportPdf("/stories/${st.id}/export.pdf") }) { level ->
+                            storyShareText(st, bubbles, level)
+                        }
                         IconButton(onClick = { vm.toggleSaved(st.id, st.isSaved) }) {
                             Icon(
                                 if (st.isSaved) BookmarkIcon else BookmarkBorderIcon,
@@ -137,6 +139,7 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
                 }
                 Spacer(Modifier.height(4.dp))
                 Text("Analyse: ${modelName(a.model)} · ${relativeTime(a.createdAt)} · KI-generiert, Quellen prüfen", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ThinkingSection(a.thinking, a.thinkingDe) { vm.translateThinking("story", a.id) }
                 AnalyzePanel(s.id, vm, openLabel = "Neu analysieren …")
             }
         } else {

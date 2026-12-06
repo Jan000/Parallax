@@ -213,6 +213,7 @@ async def analyze_story(
                     usage_id=res.usage_id,
                     trigger=trigger,
                     favorite_id=favorite_id,
+                    thinking=res.thinking,
                 )
             )
             story.analysis_needed = False

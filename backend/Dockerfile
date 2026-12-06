@@ -15,6 +15,10 @@ RUN pip install --index-url https://download.pytorch.org/whl/cpu torch \
  && python -m spacy download en_core_web_md \
  && rm -rf app
 
+# PDF-Export: Schriften mit voller deutscher Typografie; reportlab (eigene Schicht, damit Torch & Co. gecacht bleiben)
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/* \
+ && pip install "reportlab>=4.2"
+
 COPY . .
 RUN pip install --no-deps -e .
 

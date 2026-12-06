@@ -154,6 +154,8 @@ class StoryAnalysis(Base):
     usage_id: Mapped[int | None] = mapped_column(BigInteger)  # Verweis auf llm_usage (Kosten)
     trigger: Mapped[str] = mapped_column(String(8), default="manual", server_default="manual")  # auto | topic | manual
     favorite_id: Mapped[int | None] = mapped_column(Integer)  # bei trigger=topic: auslösendes Thema
+    thinking: Mapped[str | None] = mapped_column(Text)  # Zusammenfassung des Denkprozesses (von der API)
+    thinking_de: Mapped[str | None] = mapped_column(Text)  # auf Wunsch übersetzt (die API liefert sie meist englisch)
     created_at: Mapped[datetime] = _now()
 
 
@@ -275,6 +277,8 @@ class TopicAnalysis(Base):
     error: Mapped[str | None] = mapped_column(Text)
     usage_id: Mapped[int | None] = mapped_column(BigInteger)
     favorite_id: Mapped[int | None] = mapped_column(Integer)  # gesetzt bei automatischem Lagebericht
+    thinking: Mapped[str | None] = mapped_column(Text)  # Zusammenfassung des Denkprozesses (von der API)
+    thinking_de: Mapped[str | None] = mapped_column(Text)  # auf Wunsch übersetzt (die API liefert sie meist englisch)
     created_at: Mapped[datetime] = _now()
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

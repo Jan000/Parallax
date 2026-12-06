@@ -76,6 +76,18 @@ class Api(private val baseUrl: String, private val token: String) {
     }
     suspend fun models(): List<ModelInfo> = get("/llm/models")
     suspend fun autoStatus(): AutoStatus = get("/llm/auto")
+    suspend fun translateThinking(kind: String, id: Long): TranslateResult =
+        ApiJson.decodeFromString(call(Request.Builder().url(url("/thinking/translate", mapOf("kind" to kind, "id" to id.toString()))).post(ByteArray(0).toRequestBody()).build()))
+
+    /** PDF-Export herunterladen → (Dateiname, Inhalt). */
+    suspend fun downloadPdf(path: String): Pair<String, ByteArray> = withContext(Dispatchers.IO) {
+        client.newCall(Request.Builder().url(url(path)).header("Authorization", "Bearer $token").build()).execute().use { r ->
+            val body = r.body.bytes()
+            if (!r.isSuccessful) throw ApiException(r.code, errorMessage(r.code, body.decodeToString()))
+            val name = Regex("filename=\"([^\"]+)\"").find(r.header("Content-Disposition") ?: "")?.groupValues?.get(1) ?: "Parallax.pdf"
+            name to body
+        }
+    }
     suspend fun progress(purpose: String, refId: Long): LlmProgress? =
         get("/llm/progress", mapOf("purpose" to purpose, "ref_id" to refId.toString()))
     suspend fun usage(): Usage = get("/usage")

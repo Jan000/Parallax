@@ -150,6 +150,19 @@ async def progress(purpose: Literal["story_analysis", "topic_analysis"], ref_id:
     }
 
 
+@router.post("/thinking/translate")
+async def translate(kind: Literal["story", "topic"], id: int):
+    """Gespeicherten Gedankengang einer Analyse ins Deutsche übersetzen (Haiku, typ. < 1 Cent; Ergebnis wird gespeichert)."""
+    from app.llm.translate import translate_thinking
+
+    text_, res = await translate_thinking(kind, id)
+    if text_ is None and res is None:
+        raise HTTPException(404, "Kein Gedankengang gespeichert")
+    if text_ is None:
+        raise HTTPException(409, f"Übersetzung nicht möglich: {res.detail}")
+    return {"thinking_de": text_, "cost_eur": float(res.cost_eur) if res else 0.0}
+
+
 @router.get("/llm/auto")
 async def auto_status(s: AsyncSession = Depends(get_session)):
     """Stand der automatischen Analysen: heute erledigt, Kontingent, nächster Lauf, aktuelle Kandidaten."""

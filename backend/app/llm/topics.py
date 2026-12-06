@@ -356,6 +356,7 @@ async def run(topic_id: int) -> None:
             budget_mode="ignore" if ta.stats.get("override_budget") else "enforce",
         )
         ta.usage_id, ta.cost_eur, ta.finished_at = res.usage_id, res.cost_eur, datetime.now(UTC)
+        ta.thinking = res.thinking
         data = res.parsed.model_dump() if res.status == "ok" and res.parsed else res.partial
         if data and (res.status == "ok" or any(data.get(k) for k in ("overview", "facts", "timeline"))):
             slugs = {b.slug for b in bubbles}

@@ -48,6 +48,7 @@ data class ArticleOut(
 
 @Serializable
 data class Analysis(
+    val id: Long = 0,
     val model: String,
     val createdAt: String,
     val neutralHeadline: String,
@@ -57,6 +58,8 @@ data class Analysis(
     val opinions: List<kotlinx.serialization.json.JsonElement> = emptyList(),
     val framing: List<kotlinx.serialization.json.JsonElement> = emptyList(),
     val missingContext: String? = null,
+    val thinking: String? = null,
+    val thinkingDe: String? = null,
 )
 
 @Serializable
@@ -287,7 +290,12 @@ data class TopicDetail(
     val error: String? = null,
     val result: kotlinx.serialization.json.JsonObject? = null,
     val articles: List<TopicArticle> = emptyList(),
+    val thinking: String? = null,
+    val thinkingDe: String? = null,
 )
+
+@Serializable
+data class TranslateResult(val thinkingDe: String, val costEur: Double = 0.0)
 
 @Serializable
 data class TopicCreated(val id: Long, val status: String, val estCostEur: Double)

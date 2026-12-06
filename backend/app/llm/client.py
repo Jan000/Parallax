@@ -54,6 +54,7 @@ class CallResult[R]:
     detail: str | None = None
     usage_id: int | None = None
     partial: dict | None = None  # bei truncated: geretteter, vollständiger Teil der JSON-Ausgabe
+    thinking: str | None = None  # Zusammenfassung des Denkprozesses (display="summarized")
 
 
 def estimate_usd(cfg: LlmSettings, model: str, input_tokens: int, output_tokens: int) -> Decimal:
@@ -247,5 +248,9 @@ async def structured_call(
     if row.status != "ok":
         log.warning("LLM %s %s: %s", purpose, row.status, row.detail)
         partial = salvage_json(tracker.text) if row.status == "truncated" else None
-        return CallResult(row.status, model, cost_eur=row.cost_eur, detail=row.detail, usage_id=row.id, partial=partial)
-    return CallResult("ok", row.served_model, parsed=parsed, cost_eur=row.cost_eur, detail=row.detail, usage_id=row.id)
+        return CallResult(
+            row.status, model, cost_eur=row.cost_eur, detail=row.detail, usage_id=row.id, partial=partial, thinking=tracker.thinking.strip() or None
+        )
+    return CallResult(
+        "ok", row.served_model, parsed=parsed, cost_eur=row.cost_eur, detail=row.detail, usage_id=row.id, thinking=tracker.thinking.strip() or None
+    )

@@ -247,7 +247,7 @@ fun TopicDetailScreen(vm: AppViewModel, onBack: () -> Unit) {
     val t = (state as? Load.Ok)?.value
     Scaffold(topBar = {
         SimpleTopBar("Themen-Analyse", onBack) {
-            if (t?.result != null) ShareMenu(t.title ?: t.query) { long -> topicShareText(t, bubbles, long) }
+            if (t?.result != null) ShareMenu(t.title ?: t.query, pdf = { vm.exportPdf("/topics/${t.id}/export.pdf") }) { level -> topicShareText(t, bubbles, level) }
             if (t != null) FavoriteStar(favorites.any { it.query.equals(t.query, ignoreCase = true) }) { vm.toggleFavorite(t.query, days = t.days) }
         }
     }) { pad ->
@@ -257,7 +257,7 @@ fun TopicDetailScreen(vm: AppViewModel, onBack: () -> Unit) {
                 is Load.Err -> Text(s.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
                 is Load.Ok -> {
                     val progress by vm.progress.collectAsStateWithLifecycle()
-                    TopicBody(s.value, bubbles, progress)
+                    TopicBody(s.value, bubbles, progress) { vm.translateThinking("topic", s.value.id) }
                 }
             }
         }
@@ -269,7 +269,12 @@ private fun JsonElement.list(k: String): List<JsonElement> = ((this as? JsonObje
 private fun JsonElement.ids(): List<Long> = list("article_ids").mapNotNull { it.jsonPrimitive.content.toLongOrNull() }
 
 @Composable
-private fun TopicBody(t: TopicDetail, bubbles: List<Bubble>, progress: net.jandev.parallax.data.LlmProgress? = null) {
+private fun TopicBody(
+    t: TopicDetail,
+    bubbles: List<Bubble>,
+    progress: net.jandev.parallax.data.LlmProgress? = null,
+    onTranslate: suspend () -> Result<String> = { Result.failure(IllegalStateException()) },
+) {
     val ctx = LocalContext.current
     val arts = t.articles.associateBy { it.id }
     val bySlug = bubbles.associateBy { it.slug }
@@ -364,6 +369,7 @@ private fun TopicBody(t: TopicDetail, bubbles: List<Bubble>, progress: net.jande
             qs.forEach { Text("– ${it.jsonPrimitive.content}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp)) }
         }
         r.str("missing_context")?.let { SectionLabel("Fehlender Kontext"); Text(it, style = MaterialTheme.typography.bodyMedium) }
+        ThinkingSection(t.thinking, t.thinkingDe, onTranslate)
 
         SectionLabel("Ausgewertete Artikel (${t.articles.size})")
         t.articles.forEach { a ->
