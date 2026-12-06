@@ -67,6 +67,19 @@ def clean(text: str | None) -> str:
 
 
 _SPLIT = re.compile(r"(?<=[.!?…])[\"“”»«‘’)]*\s+(?=[A-ZÄÖÜ0-9„\"»(])")
+# Kein Satzende: Ordnungszahl („am 8. Dezember“, „der 2. Weltkrieg“) oder Namensinitiale („Donald J. Trump“)
+_NO_END = re.compile(r"(?:(?<![\d.,])\d{1,3}|(?<![\w.])[A-ZÄÖÜ])\.$")
+
+
+def _split(text: str) -> list[str]:
+    """In Sätze teilen, ohne nach Ordnungszahlen oder Initialen zu trennen."""
+    out: list[str] = []
+    for part in _SPLIT.split(text):
+        if out and _NO_END.search(out[-1].rstrip()):
+            out[-1] = f"{out[-1].rstrip()} {part.lstrip()}"
+        else:
+            out.append(part)
+    return out
 
 
 def sentences(text: str | None) -> list[str]:
@@ -76,7 +89,7 @@ def sentences(text: str | None) -> list[str]:
         c = clean(para)
         if not c:
             continue
-        for s in _SPLIT.split(c):
+        for s in _split(c):
             s = s.strip()
             if len(s) > 1:
                 if s[-1] not in ".!?…:“”\"»":

@@ -36,3 +36,10 @@ def test_briefing_due_fixed_times():
     assert next_run(cfg, datetime(2026, 12, 6, 9, 0), datetime(2026, 12, 6, 7, 1)) == datetime(2026, 12, 6, 18, 0)
     cfg.briefing_interval_h = 2
     assert due(cfg, datetime(2026, 12, 6, 9, 5), datetime(2026, 12, 6, 7, 1))
+
+
+def test_no_split_after_ordinals_and_initials():
+    s = sentences("Die Wahl ist am 8. Dezember im Landtag. Donald J. Trump äußerte sich. Seit 2026. Ende.")
+    assert s == ["Die Wahl ist am 8. Dezember im Landtag.", "Donald J. Trump äußerte sich.", "Seit 2026.", "Ende."]
+    assert sentences("Am 6.12. Abstimmung.") == ["Am 6. Dezember Abstimmung."]
+    assert sentences("Der 2. Weltkrieg endete 1945. Danach kam der Wiederaufbau.") == ["Der 2. Weltkrieg endete 1945.", "Danach kam der Wiederaufbau."]
