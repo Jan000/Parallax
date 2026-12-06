@@ -56,7 +56,7 @@ import net.jandev.parallax.data.StoryCard
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit, onLibrary: () -> Unit, onUsage: () -> Unit) {
+fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit, onLibrary: () -> Unit, onUsage: () -> Unit, onDossiers: () -> Unit) {
     val credit by vm.credit.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
     val feed by vm.feed.collectAsStateWithLifecycle()
@@ -88,6 +88,7 @@ fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit,
                         }
                         searchOpen = !searchOpen
                     }) { Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, "Suche") }
+                    IconButton(onClick = onDossiers) { Icon(DossierIcon, "Dossiers") }
                     IconButton(onClick = onLibrary) { Icon(BookmarkBorderIcon, "Bibliothek") }
                     IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Einstellungen") }
                 },

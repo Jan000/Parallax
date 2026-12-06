@@ -464,4 +464,151 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _progress.value = null
         loadTopics()
     }
+
+    // ---------- Dossiers ----------
+    data class TickerState(
+        val items: List<net.jandev.parallax.data.TickerItem> = emptyList(),
+        val next: String? = null,
+        val loading: Boolean = false,
+        val error: String? = null,
+        val live: Boolean = false,
+        val fresh: Set<Long> = emptySet(),  // live eingetroffene Artikel (hervorgehoben)
+    )
+
+    private val _dossiers = MutableStateFlow<Load<List<net.jandev.parallax.data.Dossier>>>(Load.Loading)
+    val dossiers: StateFlow<Load<List<net.jandev.parallax.data.Dossier>>> = _dossiers.asStateFlow()
+    private val _dossier = MutableStateFlow<Load<net.jandev.parallax.data.DossierDetail>>(Load.Loading)
+    val dossier: StateFlow<Load<net.jandev.parallax.data.DossierDetail>> = _dossier.asStateFlow()
+    private val _ticker = MutableStateFlow(TickerState())
+    val ticker: StateFlow<TickerState> = _ticker.asStateFlow()
+    private val _dossierPreview = MutableStateFlow<Load<net.jandev.parallax.data.DossierPreview>?>(null)
+    val dossierPreview: StateFlow<Load<net.jandev.parallax.data.DossierPreview>?> = _dossierPreview.asStateFlow()
+    private var dossierPoll: Job? = null
+    private var liveJob: Job? = null
+    private var openDossierId: Long? = null
+
+    fun loadDossiers() {
+        val a = api ?: return
+        viewModelScope.launch { _dossiers.value = runCatching { Load.Ok(a.dossiers()) }.getOrElse { Load.Err(it.message ?: "Fehler") } }
+    }
+
+    /** Dossier laden (optional ältere Version); läuft ein Update, wird alle 3 s nachgeladen und der Fortschritt gezeigt. */
+    fun openDossier(id: Long, version: Int? = null) {
+        val a = api ?: return
+        dossierPoll?.cancel()
+        if (openDossierId != id) {
+            _dossier.value = Load.Loading
+            _ticker.value = TickerState()
+            _dossierPreview.value = null
+            openDossierId = id
+            loadTicker()
+        }
+        dossierPoll = viewModelScope.launch {
+            var wasRunning = false
+            while (true) {
+                val res = runCatching { a.dossier(id, version) }
+                res.onSuccess { _dossier.value = Load.Ok(it) }.onFailure { if (_dossier.value !is Load.Ok) _dossier.value = Load.Err(it.message ?: "Fehler") }
+                val running = res.getOrNull()?.lastUpdateStatus == "running"
+                if (running && progressJob?.isActive != true) {
+                    pollProgress("dossier_update", id, java.time.Instant.now().minusSeconds(600), 1000) {
+                        (_dossier.value as? Load.Ok)?.value?.lastUpdateStatus == "running"
+                    }
+                }
+                if (!running) break
+                wasRunning = true
+                delay(3000)
+            }
+            if (wasRunning) { refreshCreditBanner(); _dossierPreview.value = null }
+        }
+    }
+
+    fun loadTicker(more: Boolean = false) {
+        val a = api ?: return
+        val id = openDossierId ?: return
+        val st = _ticker.value
+        if (st.loading || (more && st.next == null)) return
+        _ticker.update { it.copy(loading = true, error = null) }
+        viewModelScope.launch {
+            runCatching { a.ticker(id, if (more) st.next else null) }
+                .onSuccess { p -> _ticker.update { t -> t.copy(items = (if (more) t.items + p.items else p.items).distinctBy { it.articleId }, next = p.nextBefore, loading = false) } }
+                .onFailure { e -> _ticker.update { it.copy(loading = false, error = e.message) } }
+        }
+    }
+
+    /** Live-Verbindung (SSE) für das geöffnete Dossier; bei Abbruch nach 5 s neu verbinden. */
+    fun startLive() {
+        val a = api ?: return
+        val id = openDossierId ?: return
+        if (liveJob?.isActive == true) return
+        liveJob = viewModelScope.launch {
+            while (true) {
+                _ticker.update { it.copy(live = true) }
+                runCatching {
+                    a.tickerStream(id).collect { item ->
+                        if (item.dossierId == id) _ticker.update { t ->
+                            t.copy(items = (listOf(item) + t.items).distinctBy { it.articleId }, fresh = t.fresh + item.articleId)
+                        }
+                        (_dossier.value as? Load.Ok)?.value?.let { d -> _dossier.value = Load.Ok(d.copy(tickerTotal = d.tickerTotal + 1, ticker24h = d.ticker24h + 1)) }
+                    }
+                }
+                _ticker.update { it.copy(live = false) }
+                delay(5000)
+            }
+        }
+    }
+
+    fun stopLive() {
+        liveJob?.cancel()
+        liveJob = null
+        _ticker.update { it.copy(live = false) }
+    }
+
+    fun closeDossier() {
+        stopLive()
+        dossierPoll?.cancel()
+        progressJob?.cancel()
+        _progress.value = null
+        openDossierId = null
+        loadDossiers()
+    }
+
+    suspend fun saveDossier(id: Long?, d: net.jandev.parallax.data.DossierIn): Result<net.jandev.parallax.data.Dossier> {
+        val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
+        return runCatching { if (id == null) a.createDossier(d) else a.updateDossierDef(id, d) }.onSuccess {
+            loadDossiers()
+            if (id != null && id == openDossierId) { openDossierId = null; openDossier(id) }
+        }
+    }
+
+    fun deleteDossier(id: Long) {
+        val a = api ?: return
+        viewModelScope.launch { runCatching { a.deleteDossier(id) }; loadDossiers() }
+    }
+
+    suspend fun testMatch(m: net.jandev.parallax.data.MatchTest): Result<net.jandev.parallax.data.MatchResult> =
+        api?.let { a -> runCatching { a.testMatch(m) } } ?: Result.failure(IllegalStateException("Kein Server"))
+
+    fun loadDossierPreview() {
+        val a = api ?: return
+        val id = openDossierId ?: return
+        _dossierPreview.value = Load.Loading
+        viewModelScope.launch { _dossierPreview.value = runCatching { Load.Ok(a.dossierPreview(id)) }.getOrElse { Load.Err(it.message ?: "Fehler") } }
+    }
+
+    fun hideDossierPreview() { _dossierPreview.value = null }
+
+    fun startDossierUpdate(model: String, overrideBudget: Boolean) {
+        val a = api ?: return
+        val id = openDossierId ?: return
+        viewModelScope.launch {
+            runCatching { a.startDossierUpdate(id, net.jandev.parallax.data.DossierUpdateRequest(model, overrideBudget)) }
+                .onSuccess {
+                    (_dossier.value as? Load.Ok)?.value?.let { d -> _dossier.value = Load.Ok(d.copy(lastUpdateStatus = "running", lastUpdateDetail = null)) }
+                    progressJob?.cancel()
+                    pollProgress("dossier_update", id, java.time.Instant.now(), 1000) { (_dossier.value as? Load.Ok)?.value?.lastUpdateStatus == "running" }
+                    openDossier(id)
+                }
+                .onFailure { e -> (_dossier.value as? Load.Ok)?.value?.let { d -> _dossier.value = Load.Ok(d.copy(lastUpdateStatus = "error", lastUpdateDetail = e.message)) } }
+        }
+    }
 }

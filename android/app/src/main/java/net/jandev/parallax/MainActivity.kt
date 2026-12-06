@@ -20,6 +20,9 @@ import net.jandev.parallax.ui.TopicDetailScreen
 import net.jandev.parallax.ui.TopicNewScreen
 import net.jandev.parallax.ui.HistoryScreen
 import net.jandev.parallax.ui.LibraryScreen
+import net.jandev.parallax.ui.DossierDetailScreen
+import net.jandev.parallax.ui.DossierEditScreen
+import net.jandev.parallax.ui.DossierListScreen
 import net.jandev.parallax.ui.TopicSettingsScreen
 
 class MainActivity : ComponentActivity() {
@@ -39,6 +42,31 @@ class MainActivity : ComponentActivity() {
                             onSettings = { nav.navigate("settings") },
                             onLibrary = { nav.navigate("library") },
                             onUsage = { nav.navigate("usage") },
+                            onDossiers = { nav.navigate("dossiers") },
+                        )
+                    }
+                    composable("dossiers") {
+                        DossierListScreen(vm, onBack = { nav.popBackStack() }, onOpen = { id -> vm.openDossier(id); nav.navigate("dossier") }, onNew = { nav.navigate("dossier_edit/new") })
+                    }
+                    composable("dossier") {
+                        DossierDetailScreen(
+                            vm,
+                            onBack = { vm.closeDossier(); nav.popBackStack() },
+                            onEdit = { id -> nav.navigate("dossier_edit/$id") },
+                            onOpenStory = { id -> vm.openStory(id); nav.navigate("story") },
+                        )
+                    }
+                    composable("dossier_edit/{id}") { e ->
+                        val id = e.arguments?.getString("id")?.toLongOrNull()
+                        DossierEditScreen(
+                            vm,
+                            dossierId = id,
+                            onBack = { nav.popBackStack() },
+                            onSaved = { newId ->
+                                if (id == null) { vm.openDossier(newId); nav.navigate("dossier") { popUpTo("dossier_edit/{id}") { inclusive = true } } }
+                                else nav.popBackStack()
+                            },
+                            onDeleted = { vm.closeDossier(); nav.popBackStack("dossiers", inclusive = false) },
                         )
                     }
                     composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }) }

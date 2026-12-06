@@ -125,4 +125,20 @@ class Api(private val baseUrl: String, private val token: String) {
         val u = url("/stories/$storyId/analyze", mapOf("model" to model, "override_budget" to overrideBudget.toString()))
         return ApiJson.decodeFromString(call(Request.Builder().url(u).post(ByteArray(0).toRequestBody()).build()))
     }
+
+    // ---------- Dossiers ----------
+    suspend fun dossiers(): List<Dossier> = get("/dossiers")
+    suspend fun dossier(id: Long, version: Int? = null): DossierDetail = get("/dossiers/$id", mapOf("version" to version?.toString()))
+    suspend fun createDossier(d: DossierIn): Dossier = post("/dossiers", d)
+    suspend fun updateDossierDef(id: Long, d: DossierIn): Dossier = patch("/dossiers/$id", d)
+    suspend fun deleteDossier(id: Long) = send("DELETE", "/dossiers/$id")
+    suspend fun testMatch(m: MatchTest): MatchResult = post("/dossiers/test-match", m)
+    suspend fun ticker(id: Long, before: String? = null): TickerPage = get("/dossiers/$id/ticker", mapOf("before" to before))
+    suspend fun dossierPreview(id: Long): DossierPreview = get("/dossiers/$id/update/preview")
+    suspend fun startDossierUpdate(id: Long, r: DossierUpdateRequest): Map<String, String> = post("/dossiers/$id/update", r)
+
+    /** Live-Ticker (SSE): neue Einträge eines Dossiers. */
+    fun tickerStream(dossierId: Long): kotlinx.coroutines.flow.Flow<TickerItem> =
+        sseLines(client, Request.Builder().url(url("/stream/ticker", mapOf("dossier_id" to dossierId.toString()))).header("Authorization", "Bearer $token").header("Accept", "text/event-stream").build())
+            .let { f -> kotlinx.coroutines.flow.flow { f.collect { (ev, data) -> if (ev == "ticker") runCatching { ApiJson.decodeFromString<TickerItem>(data) }.getOrNull()?.let { emit(it) } } } }
 }

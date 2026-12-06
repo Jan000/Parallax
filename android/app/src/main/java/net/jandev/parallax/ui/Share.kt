@@ -203,6 +203,43 @@ fun topicShareText(t: TopicDetail, bubbles: List<Bubble>, level: ShareLevel): St
     append('\n').append(FOOTER)
 }
 
+fun dossierShareText(d: net.jandev.parallax.data.DossierDetail, bubbles: List<Bubble>, level: ShareLevel): String = buildString {
+    val v = d.current ?: return@buildString
+    val full = level == ShareLevel.FULL
+    val long = level != ShareLevel.SHORT
+    val arts = d.articles.associateBy { it.id }
+    val src: (Long) -> String? = { arts[it]?.sourceName }
+    val names = bubbles.associate { it.slug to it.name }
+    val neu: (JsonElement) -> String = { if (v.version > 1 && it.s("new") == "true") "🆕 " else "" }
+    append("*Dossier: ").append(d.name).append("*\n")
+    append("_Stand ${v.version} vom ${absoluteTime(v.createdAt)} · ${v.newArticleCount} neue Artikel")
+    if (full) append(" · ").append(modelName(v.model))
+    append("_\n\n").append(v.statusSummary).append('\n')
+    section(if (v.version == 1) "Wichtigste Entwicklungen" else "Neu seit dem letzten Stand", v.changesSinceLast.mapNotNull { statement(it, src, full) })
+    section("Gesicherte Fakten", v.confirmedFacts.mapNotNull { f -> statement(f, src, full)?.let { neu(f) + it } }.let { if (long) it else it.take(5) })
+    if (long) {
+        if (v.contestedNarratives.isNotEmpty()) append("\n*Umstrittene Narrative*\n")
+        v.contestedNarratives.forEach { n ->
+            append("\n• ").append(neu(n)).append(n.s("claim") ?: "").append('\n')
+            (n as? JsonObject)?.list("positions")?.forEach { p -> append("   _").append(names[p.s("bubble")] ?: p.s("bubble")).append(":_ ").append(p.s("position") ?: "").append('\n') }
+        }
+        section("Zeitachse", v.timeline.reversed().let { if (full) it else it.take(8) }.mapNotNull { e -> statement(e, src, full)?.let { ev -> neu(e) + (e.s("date")?.let { "*$it* $ev" } ?: ev) } })
+        section("Offene Fragen", v.openQuestions)
+    }
+    if (full) {
+        allSources(d.articles.map { Triple(it.bubbleId, "${it.sourceName} · ${relativeTime(it.publishedAt)} – ${it.title}", it.url) }, bubbles, "Quellen dieses Stands")
+    } else {
+        val cited = v.changesSinceLast.flatMap { it.ids() }.distinct()
+        val ordered = cited.mapNotNull { arts[it] } + d.articles.filter { it.id !in cited }
+        val pick = diverse(ordered, { it.bubbleId }, if (long) 8 else 3)
+        if (pick.isNotEmpty()) {
+            append("\n*Quellen*\n")
+            pick.forEach { append(it.sourceName).append(": ").append(it.url).append('\n') }
+        }
+    }
+    append('\n').append(FOOTER)
+}
+
 private val WHATSAPP = listOf("com.whatsapp", "com.whatsapp.w4b")
 
 private fun launch(ctx: Context, send: Intent, whatsapp: Boolean) {

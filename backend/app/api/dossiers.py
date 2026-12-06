@@ -238,6 +238,10 @@ async def get_dossier(dossier_id: int, version: int | None = None, s: AsyncSessi
 
 
 # ---------- Ticker ----------
+def _iso(o):
+    return o.isoformat() if isinstance(o, datetime) else str(o)
+
+
 _TICKER_SQL = """
 SELECT t.dossier_id, d.name AS dossier_name, a.id AS article_id, a.title, a.lead, a.url_canonical AS url, s.name AS source_name,
        s.bubble_id, a.published_at, t.matched_at, t.match_reason AS reason, t.match_score AS score, a.story_id
@@ -276,7 +280,7 @@ async def stream_ticker(request: Request, dossier_id: int | None = None):
                 rows = (await s.execute(text(sql), {"c": cursor, "d": dossier_id})).all()
             for r in rows:
                 cursor = max(cursor, r.matched_at)
-                yield {"event": "ticker", "data": json.dumps(_ticker_item(r), default=str, ensure_ascii=False)}
+                yield {"event": "ticker", "data": json.dumps(_ticker_item(r), default=_iso, ensure_ascii=False)}
             await asyncio.sleep(3)
 
     return EventSourceResponse(events(), ping=15)
