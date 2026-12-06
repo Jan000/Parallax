@@ -311,6 +311,6 @@ async def dip_search(query: str, kind: str = "drucksache", limit: int = 10) -> d
     if r.status_code >= 400:
         raise SourceError(f"DIP: HTTP {r.status_code}")
     docs = r.json().get("documents", [])[:limit]
-    return {"documents": [{"id": x.get("id"), "type": x.get("drucksachetyp") or x.get("vorgangstyp") or x.get("typ"), "title": x.get("titel"),
+    return {"documents": [{"id": x.get("id"), "type": x.get("drucksachetyp") or x.get("vorgangstyp") or x.get("typ"), "title": " ".join((x.get("titel") or "").split()),
                            "date": x.get("datum"), "number": x.get("dokumentnummer"), "pdf": (x.get("fundstelle") or {}).get("pdf_url"),
                            "initiative": x.get("urheber") or x.get("initiative")} for x in docs], "source": "Deutscher Bundestag, DIP"}
