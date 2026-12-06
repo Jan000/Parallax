@@ -247,6 +247,7 @@ fun TopicDetailScreen(vm: AppViewModel, onBack: () -> Unit) {
     val t = (state as? Load.Ok)?.value
     Scaffold(topBar = {
         SimpleTopBar("Themen-Analyse", onBack) {
+            if (t?.result != null) ShareMenu(t.title ?: t.query) { long -> topicShareText(t, bubbles, long) }
             if (t != null) FavoriteStar(favorites.any { it.query.equals(t.query, ignoreCase = true) }) { vm.toggleFavorite(t.query, days = t.days) }
         }
     }) { pad ->

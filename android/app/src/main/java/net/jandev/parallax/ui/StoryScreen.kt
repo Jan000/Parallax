@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -59,6 +60,7 @@ fun StoryScreen(vm: AppViewModel, onBack: () -> Unit) {
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") } },
                 actions = {
                     (story as? Load.Ok)?.value?.let { st ->
+                        ShareMenu(st.analysis?.neutralHeadline ?: st.headline) { long -> storyShareText(st, bubbles, long) }
                         IconButton(onClick = { vm.toggleSaved(st.id, st.isSaved) }) {
                             Icon(
                                 if (st.isSaved) BookmarkIcon else BookmarkBorderIcon,
@@ -162,8 +164,15 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
 }
 
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun ArticleRow(a: ArticleOut, b: Bubble?, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp)) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    Row(
+        Modifier.fillMaxWidth()
+            // langes Drücken: einzelnen Artikel teilen (Titel + Link)
+            .combinedClickable(onClick = onClick, onLongClick = { shareText(ctx, a.title, "*${a.title}*\n${a.sourceName}: ${a.url}") })
+            .padding(vertical = 8.dp),
+    ) {
         Box(Modifier.width(3.dp).height(44.dp).background(b?.let { bubbleColor(it.color) } ?: MaterialTheme.colorScheme.outline))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
