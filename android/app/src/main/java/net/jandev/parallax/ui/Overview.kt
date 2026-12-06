@@ -1,0 +1,318 @@
+package net.jandev.parallax.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import net.jandev.parallax.data.Bubble
+import net.jandev.parallax.data.GroupCard
+import net.jandev.parallax.data.GroupingConfig
+import net.jandev.parallax.data.GroupingSettings
+
+private const val SECTION_PREVIEW = 4  // je Ressort zunächst so viele Themen, Rest aufklappbar
+
+// ---------------- Überblick (Startseite) ----------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OverviewList(vm: AppViewModel, onOpenStory: (Long) -> Unit, onOpenGroup: (Long, String) -> Unit, onGroupingSettings: () -> Unit) {
+    val state by vm.overview.collectAsStateWithLifecycle()
+    val refreshing by vm.overviewRefreshing.collectAsStateWithLifecycle()
+    val bubbles by vm.bubbles.collectAsStateWithLifecycle()
+    val expanded = remember { mutableStateMapOf<String, Boolean>() }
+    LaunchedEffect(Unit) { vm.loadOverview() }
+    PullToRefreshBox(isRefreshing = refreshing, onRefresh = vm::loadOverview, modifier = Modifier.fillMaxSize()) {
+        when (val s = state) {
+            Load.Loading -> Box(Modifier.fillMaxSize()) { CircularProgressIndicator(Modifier.align(Alignment.Center)) }
+            is Load.Err -> Column(Modifier.padding(24.dp)) {
+                Text(s.message, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = vm::loadOverview) { Text("Erneut versuchen") }
+            }
+            is Load.Ok -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+                val o = s.value
+                item {
+                    Text(
+                        (if (o.groupingEnabled) "Themen der letzten 24 Stunden" else "Themen-Gruppierung ist ausgeschaltet") +
+                            (o.lastRunAt?.let { " · eingeordnet ${relativeTime(it)}" } ?: ""),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().clickable(onClick = onGroupingSettings).padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+                if (o.sections.isEmpty() && o.ungrouped.isEmpty()) item {
+                    Text("Noch keine Themen. Die Einordnung läuft automatisch, oder starte sie in den Einstellungen der Gruppierung.",
+                        Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                o.sections.forEach { sec ->
+                    val open = expanded[sec.title] == true || sec.title == "Wichtigste Themen"
+                    val shown = if (open) sec.groups else sec.groups.take(SECTION_PREVIEW)
+                    item(key = "h_${sec.title}") { SectionHeader(sec.title, sec.groups.size) }
+                    items(shown, key = { "g${it.id}" }) { g ->
+                        GroupItem(g, bubbles, onOpenStory, onOpenGroup)
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    if (sec.groups.size > shown.size || (open && sec.groups.size > SECTION_PREVIEW && sec.title != "Wichtigste Themen")) item(key = "m_${sec.title}") {
+                        TextButton(onClick = { expanded[sec.title] = !open }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text(if (open) "Weniger anzeigen" else "${sec.groups.size - shown.size} weitere Themen in ${sec.title}")
+                        }
+                    }
+                }
+                if (o.ungrouped.isNotEmpty()) {
+                    item(key = "h_ungrouped") { SectionHeader("Noch nicht eingeordnet", o.ungrouped.size) }
+                    items(o.ungrouped, key = { "u${it.id}" }) { st ->
+                        StoryRow(st, bubbles) { onOpenStory(st.id) }
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, count: Int) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title.uppercase(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+        Text("$count", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Ein Thema: mit nur einer Story wie eine normale Story-Karte, sonst Themenkarte mit den wichtigsten Storys. */
+@Composable
+private fun GroupItem(g: GroupCard, bubbles: List<Bubble>, onOpenStory: (Long) -> Unit, onOpenGroup: (Long, String) -> Unit) {
+    if (g.storyCount <= 1 && g.stories.isNotEmpty()) {
+        val st = g.stories.first()
+        StoryRow(st, bubbles) { onOpenStory(st.id) }
+        return
+    }
+    Column(Modifier.fillMaxWidth().clickable { onOpenGroup(g.id, g.label) }.padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (g.stories.any { it.isTop }) Tag("Top", MaterialTheme.colorScheme.primary)
+            Text(
+                "${g.storyCount} Storys · ${g.sourceCount} Quellen · ${relativeTime(g.lastUpdated)}",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(g.label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        BubbleBar(bubbles, g.coverage, emptyList())
+        Spacer(Modifier.height(6.dp))
+        g.stories.forEach { st ->
+            Row(Modifier.fillMaxWidth().clickable { onOpenStory(st.id) }.padding(vertical = 5.dp)) {
+                Text("•", Modifier.width(14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.weight(1f)) {
+                    Text(st.headline, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("${st.sourceCount} Quellen · ${relativeTime(st.lastUpdated)}" + if (st.blindspotScore > 0) " · ${blindspotLabel(st.blindspotSide)}" else "",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        if (g.storyCount > g.stories.size) {
+            Text("Alle ${g.storyCount} Storys →", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+// ---------------- Themenseite ----------------
+
+@Composable
+fun GroupScreen(vm: AppViewModel, title: String, onBack: () -> Unit, onOpenStory: (Long) -> Unit) {
+    val state by vm.group.collectAsStateWithLifecycle()
+    val bubbles by vm.bubbles.collectAsStateWithLifecycle()
+    Scaffold(topBar = { SimpleTopBar((state as? Load.Ok)?.value?.label ?: title, onBack) }) { pad ->
+        Box(Modifier.padding(pad).fillMaxSize()) {
+            when (val s = state) {
+                Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                is Load.Err -> Text(s.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
+                is Load.Ok -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+                    item {
+                        Text("${s.value.category} · ${s.value.stories.size} Storys · ${s.value.sourceCount} Quellen",
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
+                    items(s.value.stories, key = { it.id }) { st ->
+                        StoryRow(st, bubbles) { onOpenStory(st.id) }
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Einstellungen der Gruppierung ----------------
+
+private val GROUP_INTERVALS = listOf(60 to "1 h", 120 to "2 h", 180 to "3 h", 240 to "4 h", 360 to "6 h", 720 to "12 h")
+
+@Composable
+fun GroupingSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
+    val state by vm.grouping.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.loadGrouping() }
+    Scaffold(topBar = { SimpleTopBar("Themen-Gruppierung", onBack) }) { pad ->
+        Box(Modifier.padding(pad).fillMaxSize()) {
+            when (val s = state) {
+                Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                is Load.Err -> Text(s.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
+                is Load.Ok -> GroupingForm(vm, s.value)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GroupingForm(vm: AppViewModel, cfg: GroupingConfig) {
+    val scope = rememberCoroutineScope()
+    val init = cfg.settings()
+    var enabled by rememberSaveable { mutableStateOf(init.enabled) }
+    var model by rememberSaveable { mutableStateOf(init.model) }
+    var from by rememberSaveable { mutableStateOf(init.fromHour.toString()) }
+    var to by rememberSaveable { mutableStateOf(init.toHour.toString()) }
+    var interval by rememberSaveable { mutableIntStateOf(init.intervalMin) }
+    var budget by rememberSaveable { mutableStateOf(init.dailyBudgetEur.toString().replace('.', ',')) }
+    var maxStories by rememberSaveable { mutableStateOf(init.maxStories.toString()) }
+    var minSources by rememberSaveable { mutableStateOf(init.minSources.toString()) }
+    var merge by rememberSaveable { mutableStateOf(init.merge) }
+    var threshold by rememberSaveable { mutableStateOf(init.mergeThreshold.toFloat()) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var running by remember { mutableStateOf(false) }
+    val st = cfg.status
+
+    fun input() = GroupingSettings(
+        enabled, model, from.toIntOrNull()?.coerceIn(0, 23) ?: 6, to.toIntOrNull()?.coerceIn(1, 24) ?: 23, interval,
+        maxStories.toIntOrNull()?.coerceIn(20, 300) ?: 150, minSources.toIntOrNull()?.coerceIn(1, 6) ?: 2,
+        budget.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 5.0) ?: 0.10, merge, threshold.toDouble(),
+    )
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        Text(
+            "Ein KI-Modell ordnet neue Storys übergeordneten Themen zu (z. B. „Landtagswahl Sachsen-Anhalt“) und erkennt doppelte Storys " +
+                "zum selben Ereignis, die dann zusammengeführt werden. Daraus entsteht die Startseite „Überblick“. " +
+                "Jeder Lauf schickt nur noch nicht eingeordnete Storys – das hält die Kosten klein.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Card(Modifier.fillMaxWidth().padding(top = 12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(Modifier.padding(12.dp)) {
+                Text("Status", style = MaterialTheme.typography.titleSmall)
+                Text("${st.activeGroups} aktive Themen · ${st.pendingStories} Storys warten auf Einordnung", style = MaterialTheme.typography.bodyMedium)
+                st.lastRunAt?.let { Text("Letzter Lauf ${absoluteTime(it)}: ${st.lastStatus ?: ""}", style = MaterialTheme.typography.bodySmall) }
+                st.nextRunAt?.let { Text("Nächster Lauf: ${absoluteTime(it)}", style = MaterialTheme.typography.bodySmall) }
+                Text(
+                    "Heute ${euro(st.spentTodayEur, 3)}" + (st.costPerRunEur?.let { " · ≈ ${euro(it, 4)} je Lauf" } ?: "") +
+                        " · ${st.runsPerDay} Läufe/Tag" + (st.projectedMonthEur?.let { " · ≈ ${euro(it)} im Monat" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedButton(
+                    onClick = { running = true; vm.runGroupingNow() },
+                    enabled = !running,
+                    modifier = Modifier.padding(top = 8.dp),
+                ) { Text(if (running) "Läuft … (Status aktualisiert sich)" else "Jetzt einordnen") }
+            }
+        }
+        LaunchedEffect(st.lastRunAt) { running = false }
+
+        Row(Modifier.fillMaxWidth().clickable { enabled = !enabled }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Automatisch einordnen", style = MaterialTheme.typography.bodyLarge)
+                Text("Aus: Die Startseite zeigt die bisherigen Themen, neue Storys erscheinen unter „Noch nicht eingeordnet“.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(enabled, { enabled = it })
+        }
+        SectionLabel("Modell")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MODEL_NAMES.forEach { (id, n) -> FilterChip(model == id, { model = id }, label = { Text(n) }) }
+        }
+        Text("Haiku reicht für die Einordnung (≈ 0,5–1 Cent je Lauf); größere Modelle kosten ein Vielfaches.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        SectionLabel("Zeitplan")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            GROUP_INTERVALS.forEach { (m, l) -> FilterChip(interval == m, { interval = m }, label = { Text("alle $l") }) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NumField("Von (Uhr)", from, Modifier.weight(1f), decimal = false) { from = it }
+            NumField("Bis (Uhr)", to, Modifier.weight(1f), decimal = false) { to = it }
+        }
+
+        SectionLabel("Budget")
+        NumField("Höchstens € pro Tag (nur Gruppierung)", budget, Modifier.fillMaxWidth()) { budget = it }
+        Text("Ist das Tagesbudget erreicht, ruht die Einordnung bis morgen. Es zählt getrennt vom allgemeinen Analyse-Budget; das Guthaben wird immer geprüft.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+            NumField("Max. Storys je Lauf", maxStories, Modifier.weight(1f), decimal = false) { maxStories = it }
+            NumField("Mind. Quellen je Story", minSources, Modifier.weight(1f), decimal = false) { minSources = it }
+        }
+
+        SectionLabel("Dubletten")
+        Row(Modifier.fillMaxWidth().clickable { merge = !merge }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Doppelte Storys zusammenführen", style = MaterialTheme.typography.bodyLarge)
+                Text("Nur innerhalb desselben Themas – so werden fremde Ereignisse nie vermischt.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(merge, { merge = it })
+        }
+        if (merge) {
+            Text("Ähnlichkeit ab ${"%.3f".format(threshold)} – " + when {
+                threshold < 0.885 -> "großzügig (mehr Zusammenführungen, eher auch Verwandtes)"
+                threshold < 0.905 -> "ausgewogen"
+                else -> "streng (nur nahezu identische Meldungen)"
+            }, style = MaterialTheme.typography.bodyMedium)
+            Slider(threshold, { threshold = (it * 1000).toInt() / 1000f }, valueRange = 0.87f..0.93f, steps = 11)
+        }
+
+        msg?.let { Text(it, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp)) }
+        Button(
+            onClick = { scope.launch { msg = vm.saveGrouping(input()).fold({ "Gespeichert" }, { "Fehler: ${it.message}" }) } },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+        ) { Text("Speichern") }
+    }
+}

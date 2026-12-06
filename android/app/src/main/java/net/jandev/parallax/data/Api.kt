@@ -63,8 +63,18 @@ class Api(private val baseUrl: String, private val token: String) {
 
     suspend fun health(): Boolean = runCatching { call(Request.Builder().url(url("/health")).build()); true }.getOrDefault(false)
     suspend fun bubbles(): List<Bubble> = get("/bubbles")
-    suspend fun stories(filter: String, cursor: String? = null, query: String? = null): StoryPage =
-        get("/stories", mapOf("filter" to filter, "cursor" to cursor, "q" to query?.ifBlank { null }))
+    suspend fun stories(filter: String, cursor: String? = null, query: String? = null, minSources: Int? = null): StoryPage =
+        get("/stories", mapOf("filter" to filter, "cursor" to cursor, "q" to query?.ifBlank { null }, "min_sources" to minSources?.toString()))
+
+    // ---------- Überblick / Themen ----------
+    suspend fun overview(): Overview = get("/overview")
+    suspend fun group(id: Long): GroupDetail = get("/groups/$id")
+    suspend fun groupingConfig(): GroupingConfig = get("/settings/grouping")
+    suspend fun saveGrouping(g: GroupingSettings): GroupingConfig {
+        val json = ApiJson.encodeToString(g).toRequestBody("application/json".toMediaType())
+        return ApiJson.decodeFromString(call(Request.Builder().url(url("/settings/grouping")).put(json).build()))
+    }
+    suspend fun runGrouping() { call(Request.Builder().url(url("/grouping/run")).post(ByteArray(0).toRequestBody()).build()) }
     suspend fun story(id: Long): StoryDetail = get("/stories/$id")
     suspend fun sources(): List<Source> = get("/sources")
     suspend fun setSourceActive(id: Int, active: Boolean): Source = patch("/sources/$id", mapOf("active" to active))

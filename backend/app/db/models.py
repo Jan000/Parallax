@@ -71,6 +71,23 @@ class Source(Base):
     bubble: Mapped[Bubble] = relationship(lazy="joined")
 
 
+class StoryGroup(Base):
+    """Übergeordnetes Thema (z. B. „Landtagswahl Sachsen-Anhalt“), bündelt verwandte Storys für die Startseite."""
+
+    __tablename__ = "story_groups"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    label: Mapped[str] = mapped_column(String(96))
+    category: Mapped[str] = mapped_column(String(32), default="Panorama", server_default="Panorama")
+    status: Mapped[str] = mapped_column(String(12), default="active", server_default="active")  # active | archived
+    story_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    source_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    relevance: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    last_updated: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _now()
+
+    __table_args__ = (Index("ix_story_groups_status_updated", "status", "last_updated"),)
+
+
 class Story(Base):
     __tablename__ = "stories"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -88,6 +105,7 @@ class Story(Base):
     is_top: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(16), default="active")  # active | merged | archived
     merged_into: Mapped[int | None] = mapped_column(ForeignKey("stories.id"))
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("story_groups.id", ondelete="SET NULL"), index=True)
     analysis_needed: Mapped[bool] = mapped_column(Boolean, default=False)
 
     __table_args__ = (
@@ -242,6 +260,19 @@ class LlmSettings(Base):
     auto_min_bubbles: Mapped[int] = mapped_column(SmallInteger, default=2, server_default="2")
     auto_reanalyze: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     auto_last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Themen-Gruppierung der Startseite (LLM ordnet Storys übergeordneten Themen zu, Dubletten werden zusammengeführt)
+    grouping_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    grouping_model: Mapped[str] = mapped_column(String(128), default="claude-haiku-5-5", server_default="claude-haiku-5-5")
+    grouping_from_hour: Mapped[int] = mapped_column(SmallInteger, default=6, server_default="6")
+    grouping_to_hour: Mapped[int] = mapped_column(SmallInteger, default=23, server_default="23")
+    grouping_interval_min: Mapped[int] = mapped_column(Integer, default=120, server_default="120")
+    grouping_max_stories: Mapped[int] = mapped_column(Integer, default=150, server_default="150")
+    grouping_min_sources: Mapped[int] = mapped_column(SmallInteger, default=2, server_default="2")
+    grouping_daily_budget_eur: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=Decimal("0.10"), server_default="0.10")
+    grouping_merge: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    grouping_merge_threshold: Mapped[float] = mapped_column(Float, default=0.895, server_default="0.895")
+    grouping_last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    grouping_last_status: Mapped[str | None] = mapped_column(Text)
     # Anthropic-Guthaben (manuell, USD wie in der Console); Restguthaben = credit_usd − Kosten seit credit_set_at
     credit_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
     credit_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

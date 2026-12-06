@@ -427,6 +427,7 @@ private fun purposeLabel(p: String) = when (p) {
     "story_analysis" -> "Story-Analyse"
     "topic_analysis" -> "Themen-Analyse"
     "dossier_update" -> "Dossier-Update"
+    "story_grouping" -> "Themen-Gruppierung"
     else -> p
 }
 

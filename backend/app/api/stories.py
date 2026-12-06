@@ -147,6 +147,8 @@ async def list_stories(
             return StoryPage(items=[], next_cursor=None)
         tsq = " | ".join(f"({q})" for q in queries)
         stmt = stmt.where(Story.id.in_(select(Article.story_id).where(Article.tsv.op("@@")(func.to_tsquery("simple", tsq)))))
+    elif filter.startswith("group:"):
+        stmt = select(Story).where(Story.status == "active", Story.group_id == int(filter.split(":", 1)[1]))
     elif filter == "blindspot":
         stmt = stmt.where(Story.blindspot_score > 0)
     elif filter.startswith("bubble:"):

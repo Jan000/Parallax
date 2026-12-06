@@ -146,6 +146,20 @@ async def cluster_pending(batch: int = 200) -> dict:
     return {"assigned": assigned, "new_stories": created}
 
 
+async def merge_into(s, keep: int, drop: int) -> None:
+    """Story `drop` in `keep` aufgehen lassen (Artikel, Lesezeichen und Themenzuordnung wandern mit)."""
+    await s.execute(text("UPDATE articles SET story_id = :k WHERE story_id = :d"), {"k": keep, "d": drop})
+    await s.execute(
+        text("UPDATE stories SET group_id = coalesce(group_id, (SELECT group_id FROM stories WHERE id = :d)) WHERE id = :k"), {"k": keep, "d": drop}
+    )
+    await s.execute(text("UPDATE stories SET status = 'merged', merged_into = :k WHERE id = :d"), {"k": keep, "d": drop})
+    await s.execute(
+        text("INSERT INTO saved_stories (story_id, saved_at, note) SELECT :k, saved_at, note FROM saved_stories WHERE story_id = :d ON CONFLICT DO NOTHING"),
+        {"k": keep, "d": drop},
+    )
+    await s.execute(text("DELETE FROM saved_stories WHERE story_id = :d"), {"d": drop})
+
+
 async def merge_pass(hours: int = 72, candidate_sim: float = 0.90, link_threshold: float = 0.912) -> int:
     """Nachträgliches Zusammenführen fragmentierter Storys (z. B. DE/EN-Berichte zum selben Ereignis).
 
@@ -183,14 +197,7 @@ async def merge_pass(hours: int = 72, candidate_sim: float = 0.90, link_threshol
         for keep, drop, link in sorted(pairs, key=lambda p: -(p.link or 0)):
             if link is None or link < link_threshold or keep in gone or drop in gone:
                 continue
-            await s.execute(text("UPDATE articles SET story_id = :k WHERE story_id = :d"), {"k": keep, "d": drop})
-            await s.execute(text("UPDATE stories SET status = 'merged', merged_into = :k WHERE id = :d"), {"k": keep, "d": drop})
-            # Lesezeichen wandern mit in die zusammengeführte Story
-            await s.execute(
-                text("INSERT INTO saved_stories (story_id, saved_at, note) SELECT :k, saved_at, note FROM saved_stories WHERE story_id = :d ON CONFLICT DO NOTHING"),
-                {"k": keep, "d": drop},
-            )
-            await s.execute(text("DELETE FROM saved_stories WHERE story_id = :d"), {"d": drop})
+            await merge_into(s, keep, drop)
             gone.add(drop)
             touched.add(keep)
             merged += 1

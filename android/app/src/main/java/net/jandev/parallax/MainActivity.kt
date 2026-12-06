@@ -23,6 +23,8 @@ import net.jandev.parallax.ui.LibraryScreen
 import net.jandev.parallax.ui.DossierDetailScreen
 import net.jandev.parallax.ui.DossierEditScreen
 import net.jandev.parallax.ui.DossierListScreen
+import net.jandev.parallax.ui.GroupScreen
+import net.jandev.parallax.ui.GroupingSettingsScreen
 import net.jandev.parallax.ui.TopicSettingsScreen
 
 class MainActivity : ComponentActivity() {
@@ -43,7 +45,16 @@ class MainActivity : ComponentActivity() {
                             onLibrary = { nav.navigate("library") },
                             onUsage = { nav.navigate("usage") },
                             onDossiers = { nav.navigate("dossiers") },
+                            onOpenGroup = { id, label -> vm.openGroup(id); nav.navigate("group/${android.net.Uri.encode(label)}") },
+                            onGroupingSettings = { nav.navigate("grouping") },
                         )
+                    }
+                    composable("group/{label}") { e ->
+                        GroupScreen(vm, e.arguments?.getString("label") ?: "Thema", onBack = { nav.popBackStack() },
+                            onOpenStory = { id -> vm.openStory(id); nav.navigate("story") })
+                    }
+                    composable("grouping") {
+                        GroupingSettingsScreen(vm, onBack = { nav.popBackStack() })
                     }
                     composable("dossiers") {
                         DossierListScreen(vm, onBack = { nav.popBackStack() }, onOpen = { id -> vm.openDossier(id); nav.navigate("dossier") }, onNew = { nav.navigate("dossier_edit/new") })
@@ -77,6 +88,7 @@ class MainActivity : ComponentActivity() {
                             onSources = { nav.navigate("sources") },
                             onLlm = { nav.navigate("llm") },
                             onUsage = { nav.navigate("usage") },
+                            onGrouping = { nav.navigate("grouping") },
                         )
                     }
                     composable("topic_new") {

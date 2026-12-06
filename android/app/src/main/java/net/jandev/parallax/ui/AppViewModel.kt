@@ -79,6 +79,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 api = if (cfg.isComplete) Api(cfg.url, cfg.token) else null
                 if (api != null) {
                     loadBubbles()
+                    loadOverview()
                     refresh()
                     refreshCreditBanner()
                     loadFavorites()
@@ -122,7 +123,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (st.loading || st.endReached) return
         _feed.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
-            runCatching { a.stories(st.filter, st.cursor, st.query) }
+            // „Alle“ ohne Suche: nur Storys ab 3 Quellen (Einzel-/Zweiermeldungen stehen im Überblick bei ihren Themen)
+            val minSources = if (st.filter == "all" && st.query.isBlank()) ALL_MIN_SOURCES else null
+            runCatching { a.stories(st.filter, st.cursor, st.query, minSources) }
                 .onSuccess { page ->
                     _feed.update {
                         it.copy(
@@ -611,4 +614,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .onFailure { e -> (_dossier.value as? Load.Ok)?.value?.let { d -> _dossier.value = Load.Ok(d.copy(lastUpdateStatus = "error", lastUpdateDetail = e.message)) } }
         }
     }
+
+    // ---------- Überblick (Themen) ----------
+    private val _overview = MutableStateFlow<Load<net.jandev.parallax.data.Overview>>(Load.Loading)
+    val overview: StateFlow<Load<net.jandev.parallax.data.Overview>> = _overview.asStateFlow()
+    private val _overviewRefreshing = MutableStateFlow(false)
+    val overviewRefreshing: StateFlow<Boolean> = _overviewRefreshing.asStateFlow()
+    private val _group = MutableStateFlow<Load<net.jandev.parallax.data.GroupDetail>>(Load.Loading)
+    val group: StateFlow<Load<net.jandev.parallax.data.GroupDetail>> = _group.asStateFlow()
+    private val _feedTab = MutableStateFlow(0)
+    val feedTab: StateFlow<Int> = _feedTab.asStateFlow()
+
+    fun setFeedTab(t: Int) { _feedTab.value = t }
+
+    fun loadOverview() {
+        val a = api ?: return
+        _overviewRefreshing.value = true
+        viewModelScope.launch {
+            runCatching { a.overview() }
+                .onSuccess { _overview.value = Load.Ok(it) }
+                .onFailure { if (_overview.value !is Load.Ok) _overview.value = Load.Err(it.message ?: "Fehler") }
+            _overviewRefreshing.value = false
+        }
+    }
+
+    fun openGroup(id: Long) {
+        val a = api ?: return
+        _group.value = Load.Loading
+        viewModelScope.launch { _group.value = runCatching { Load.Ok(a.group(id)) }.getOrElse { Load.Err(it.message ?: "Fehler") } }
+    }
+
+    private val _grouping = MutableStateFlow<Load<net.jandev.parallax.data.GroupingConfig>>(Load.Loading)
+    val grouping: StateFlow<Load<net.jandev.parallax.data.GroupingConfig>> = _grouping.asStateFlow()
+
+    fun loadGrouping() {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.groupingConfig() }.onSuccess { _grouping.value = Load.Ok(it) }
+                .onFailure { if (_grouping.value !is Load.Ok) _grouping.value = Load.Err(it.message ?: "Fehler") }
+        }
+    }
+
+    suspend fun saveGrouping(g: net.jandev.parallax.data.GroupingSettings): Result<Unit> {
+        val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
+        return runCatching { _grouping.value = Load.Ok(a.saveGrouping(g)) }
+    }
+
+    /** Sofort einordnen; danach den Status nachladen, bis der Lauf durch ist (max. ~3 Min.). */
+    fun runGroupingNow() {
+        val a = api ?: return
+        val before = (_grouping.value as? Load.Ok)?.value?.status?.lastRunAt
+        viewModelScope.launch {
+            runCatching { a.runGrouping() }
+            repeat(60) {
+                delay(3000)
+                val cfg = runCatching { a.groupingConfig() }.getOrNull() ?: return@repeat
+                _grouping.value = Load.Ok(cfg)
+                if (cfg.status.lastRunAt != before) { loadOverview(); refreshCreditBanner(); return@launch }
+            }
+        }
+    }
 }
+
+const val ALL_MIN_SOURCES = 3

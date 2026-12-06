@@ -60,6 +60,9 @@ async def rank_top(timestamp: int) -> None:
     from app.scoring.scorer import rank_top_stories
 
     log.info("top stories: %d", await rank_top_stories())
+    from app.cluster.grouping import refresh_all_groups
+
+    await refresh_all_groups()
 
 
 @app.periodic(cron="7 * * * *")
@@ -81,6 +84,15 @@ async def analyze_stories(timestamp: int) -> None:
     for tid in await run_topic_reports():
         await run_topic_analysis.defer_async(topic_id=tid)
         log.info("topic report %s queued", tid)
+    from app.cluster.grouping import run_grouping
+
+    try:
+        res = await run_grouping()
+        if "skipped" not in res:
+            log.info("grouping: %s", res)
+    except Exception:
+        log.exception("grouping failed")
+
     from app.dossier.update import run_due_updates
 
     for did in await run_due_updates():
@@ -118,3 +130,13 @@ async def run_dossier_update(dossier_id: int, trigger: str = "auto", model: str 
         log.info("dossier %s update: %s%s", dossier_id, status, f" (Version {v.version})" if v else "")
     except Exception:
         log.exception("dossier %s update failed", dossier_id)
+
+
+@app.task(queue="llm", queueing_lock="grouping", pass_context=False)
+async def run_grouping_job(force: bool = True) -> None:
+    from app.cluster.grouping import run_grouping
+
+    try:
+        log.info("grouping (manuell): %s", await run_grouping(force=force))
+    except Exception:
+        log.exception("grouping failed")

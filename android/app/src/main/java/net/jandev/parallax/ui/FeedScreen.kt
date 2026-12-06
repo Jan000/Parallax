@@ -56,7 +56,17 @@ import net.jandev.parallax.data.StoryCard
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit, onLibrary: () -> Unit, onUsage: () -> Unit, onDossiers: () -> Unit) {
+fun FeedScreen(
+    vm: AppViewModel,
+    onOpen: (Long) -> Unit,
+    onSettings: () -> Unit,
+    onLibrary: () -> Unit,
+    onUsage: () -> Unit,
+    onDossiers: () -> Unit,
+    onOpenGroup: (Long, String) -> Unit,
+    onGroupingSettings: () -> Unit,
+) {
+    val tab by vm.feedTab.collectAsStateWithLifecycle()
     val credit by vm.credit.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
     val feed by vm.feed.collectAsStateWithLifecycle()
@@ -87,6 +97,7 @@ fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit,
                             vm.setQuery(""); vm.refresh()
                         }
                         searchOpen = !searchOpen
+                        if (searchOpen) vm.setFeedTab(1)  // Suche läuft über die Meldungsliste
                     }) { Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, "Suche") }
                     IconButton(onClick = onDossiers) { Icon(DossierIcon, "Dossiers") }
                     IconButton(onClick = onLibrary) { Icon(BookmarkBorderIcon, "Bibliothek") }
@@ -99,6 +110,14 @@ fun FeedScreen(vm: AppViewModel, onOpen: (Long) -> Unit, onSettings: () -> Unit,
         Column(Modifier.padding(pad).fillMaxSize()) {
             if (server != null && server?.isComplete == false) {
                 EmptyHint("Noch kein Server eingerichtet.", "Einstellungen öffnen", onSettings)
+                return@Column
+            }
+            androidx.compose.material3.PrimaryTabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.background) {
+                androidx.compose.material3.Tab(tab == 0, { vm.setFeedTab(0); searchOpen = false }, text = { Text("Überblick") })
+                androidx.compose.material3.Tab(tab == 1, { vm.setFeedTab(1) }, text = { Text("Alle Meldungen") })
+            }
+            if (tab == 0) {
+                OverviewList(vm, onOpen, onOpenGroup, onGroupingSettings)
                 return@Column
             }
             if (searchOpen) {

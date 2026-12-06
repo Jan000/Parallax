@@ -1,0 +1,83 @@
+package net.jandev.parallax.data
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class GroupCard(
+    val id: Long,
+    val label: String,
+    val category: String,
+    val storyCount: Int,
+    val sourceCount: Int,
+    val relevance: Double = 0.0,
+    val lastUpdated: String? = null,
+    val coverage: List<Coverage> = emptyList(),
+    val stories: List<StoryCard> = emptyList(),
+)
+
+@Serializable
+data class OverviewSection(val title: String, val groups: List<GroupCard>)
+
+@Serializable
+data class Overview(
+    val sections: List<OverviewSection> = emptyList(),
+    val ungrouped: List<StoryCard> = emptyList(),
+    val groupingEnabled: Boolean = true,
+    val lastRunAt: String? = null,
+)
+
+@Serializable
+data class GroupDetail(
+    val id: Long,
+    val label: String,
+    val category: String,
+    val storyCount: Int = 0,
+    val sourceCount: Int = 0,
+    val lastUpdated: String? = null,
+    val stories: List<StoryCard> = emptyList(),
+)
+
+/** Alle Felder ohne Default (encodeDefaults=false). */
+@Serializable
+data class GroupingSettings(
+    val enabled: Boolean,
+    val model: String,
+    val fromHour: Int,
+    val toHour: Int,
+    val intervalMin: Int,
+    val maxStories: Int,
+    val minSources: Int,
+    val dailyBudgetEur: Double,
+    val merge: Boolean,
+    val mergeThreshold: Double,
+)
+
+@Serializable
+data class GroupingStatus(
+    val lastRunAt: String? = null,
+    val lastStatus: String? = null,
+    val nextRunAt: String? = null,
+    val spentTodayEur: Double = 0.0,
+    val costPerRunEur: Double? = null,
+    val runsPerDay: Int = 0,
+    val projectedMonthEur: Double? = null,
+    val pendingStories: Int = 0,
+    val activeGroups: Int = 0,
+)
+
+@Serializable
+data class GroupingConfig(
+    val enabled: Boolean,
+    val model: String,
+    val fromHour: Int,
+    val toHour: Int,
+    val intervalMin: Int,
+    val maxStories: Int,
+    val minSources: Int,
+    val dailyBudgetEur: Double,
+    val merge: Boolean,
+    val mergeThreshold: Double,
+    val status: GroupingStatus = GroupingStatus(),
+) {
+    fun settings() = GroupingSettings(enabled, model, fromHour, toHour, intervalMin, maxStories, minSources, dailyBudgetEur, merge, mergeThreshold)
+}
