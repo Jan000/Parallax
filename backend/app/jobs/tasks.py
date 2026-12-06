@@ -57,9 +57,21 @@ async def enrich_cluster(timestamp: int) -> None:
 @app.periodic(cron="*/15 * * * *")
 @app.task(queueing_lock="rank_top", pass_context=False)
 async def rank_top(timestamp: int) -> None:
+    import asyncio
+
+    from sqlalchemy.exc import DBAPIError
+
     from app.scoring.scorer import rank_top_stories
 
-    log.info("top stories: %d", await rank_top_stories())
+    for attempt in range(3):  # seltene Deadlocks mit parallelem Clustering: kurz warten und wiederholen
+        try:
+            log.info("top stories: %d", await rank_top_stories())
+            break
+        except DBAPIError as e:
+            if "deadlock" not in str(e).lower() or attempt == 2:
+                raise
+            log.warning("rank_top: Deadlock, Versuch %d", attempt + 1)
+            await asyncio.sleep(5)
     from app.cluster.grouping import refresh_all_groups
 
     await refresh_all_groups()

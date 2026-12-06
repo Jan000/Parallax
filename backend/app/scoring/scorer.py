@@ -13,7 +13,7 @@ import math
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 
 from app.db.models import Article, Bubble, Source, Story, StoryBubbleCoverage
 from app.db.session import SessionLocal
@@ -25,6 +25,8 @@ BLINDSPOT_EXEMPT = {"primaerquelle"}  # zählen nicht in die Breite (breadth)
 MIN_SIDE_COVERAGE = 0.5
 TOP_N = 40
 TOP_MIN_SOURCES = 3
+BATCH = 100  # kurze Transaktionen: parallel schreiben Clustering/Gruppierung in dieselben Storys
+SCORE_LOCK = 72_001  # Advisory-Lock: nie zwei Bewertungsläufe gleichzeitig (sonst Deadlocks/Schlüsselkollisionen)
 
 
 def bubble_coverage(reporting: dict[int, set[int]], active: dict[int, int]) -> dict[int, float]:
@@ -59,9 +61,13 @@ async def score_stories(story_ids: set[int] | None = None) -> int:
             q = q.where(Story.id.in_(story_ids))
         else:
             q = q.where(Story.last_updated >= now - timedelta(days=3))
-        ids = (await s.scalars(q)).all()
+        ids = sorted((await s.scalars(q)).all())
 
-        for sid in ids:
+        for i, sid in enumerate(ids):
+            if i % BATCH == 0:
+                if i:
+                    await s.commit()
+                await s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SCORE_LOCK})
             rows = (
                 await s.execute(
                     select(Source.bubble_id, Article.source_id, func.count()).join(Source, Source.id == Article.source_id).where(Article.story_id == sid).group_by(Source.bubble_id, Article.source_id)
