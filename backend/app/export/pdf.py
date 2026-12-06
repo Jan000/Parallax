@@ -307,11 +307,11 @@ def dossier_pdf(data: dict, bubbles: list[dict]) -> bytes:
         d.bullets([_item(c.get("text"), None, c.get("article_ids", []), arts, d.st) for c in v["changes_since_last"]])
     if v.get("confirmed_facts"):
         d.h2("Gesicherte Fakten")
-        d.bullets([("<b>NEU</b> " if f.get("new") else "") + _item(f.get("text"), None, f.get("article_ids", []), arts, d.st) for f in v["confirmed_facts"]])
+        d.bullets([("<b>NEU</b> " if f.get("new") and v["version"] > 1 else "") + _item(f.get("text"), None, f.get("article_ids", []), arts, d.st) for f in v["confirmed_facts"]])
     if v.get("contested_narratives"):
         d.h2("Umstrittene Narrative")
         for n in v["contested_narratives"]:
-            block = [Paragraph(("<b>NEU</b> " if n.get("new") else "") + _e(n.get("claim")), d.st["h3"])]
+            block = [Paragraph(("<b>NEU</b> " if n.get("new") and v["version"] > 1 else "") + _e(n.get("claim")), d.st["h3"])]
             for p in n.get("positions", []):
                 b = names.get(p.get("bubble"), {"name": p.get("bubble"), "color": "#888888"})
                 block.append(Paragraph(f'<font color="{b["color"]}">■</font> <b>{_e(b["name"])}:</b> {_e(p.get("position"))}', d.st["body"]))
@@ -321,7 +321,7 @@ def dossier_pdf(data: dict, bubbles: list[dict]) -> bytes:
             d.flow.append(KeepTogether(block))
     if v.get("timeline"):
         d.h2("Zeitachse")
-        d.bullets([("<b>NEU</b> " if e.get("new") else "") + f'<b>{_e(e.get("date"))}</b> ' + _item(e.get("event"), None, e.get("article_ids", []), arts, d.st)
+        d.bullets([("<b>NEU</b> " if e.get("new") and v["version"] > 1 else "") + f'<b>{_e(e.get("date"))}</b> ' + _item(e.get("event"), None, e.get("article_ids", []), arts, d.st)
                    for e in reversed(v["timeline"])])
     if v.get("open_questions"):
         d.h2("Offene Fragen")
