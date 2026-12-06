@@ -368,3 +368,51 @@ def dossier_pdf(data: dict, bubbles: list[dict]) -> bytes:
     _articles_by_bubble(d, data["articles"], bubbles)
     _thinking(d, v.get("thinking"), None)
     return d.build()
+
+
+def _md(text: str) -> list[tuple[str, str]]:
+    """Einfaches Markdown → [(Stil, Absatz-HTML)]: Überschriften, Aufzählungen, **fett**, *kursiv*, Links."""
+    import re
+
+    out = []
+    for raw in text.split("\n"):
+        line = raw.rstrip()
+        if not line.strip():
+            continue
+        style = "body"
+        m = re.match(r"^(#{1,4})\s+(.*)", line)
+        if m:
+            style, line = "h3", m.group(2)
+        bullet = re.match(r"^\s*(?:[-*•]|\d+\.)\s+(.*)", line)
+        if bullet:
+            line = "• " + bullet.group(1)
+        h = _e(line)
+        h = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r'<a href="\2" color="#3b5bdb">\1</a>', h)
+        h = re.sub(r"\[([^\]]+)\]\(parallax://[^)]+\)", r"<b>\1</b>", h)
+        h = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", h)
+        h = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<i>\1</i>", h)
+        out.append((style, h))
+    return out
+
+
+def chat_pdf(session: dict, items: list[dict]) -> bytes:
+    """Gesprächsprotokoll des Recherche-Assistenten."""
+    d = _Doc(session["title"])
+    d.p("PARALLAX · RECHERCHE", "brand")
+    d.p(_e(session["title"]), "title")
+    d.p(_e(f'{_when(session["created_at"])} · Modell {session["model"]} · Kosten {session["cost_eur"]:.3f} €'.replace(".", ",", 1)), "meta")
+    for it in items:
+        if it["role"] == "user":
+            d.p(f"<b>Frage</b> · {_when(it['created_at'])}", "h3")
+            for st, h in _md(it["text"]):
+                d.p(h, st)
+            continue
+        if it.get("tools"):
+            d.p(_e("Recherche: " + " · ".join(t["label"] for t in it["tools"])), "meta")
+        for a in it.get("actions", []):
+            state = {"done": "ausgeführt", "declined": "abgelehnt", "failed": "fehlgeschlagen", "pending": "offen"}.get(a["status"], a["status"])
+            d.p(_e(f"Vorgeschlagene Aktion: {a['summary']} – {state}"), "meta")
+        if it.get("text"):
+            for st, h in _md(it["text"]):
+                d.p(h, st)
+    return d.build()

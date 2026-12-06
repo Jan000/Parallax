@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from sqlalchemy import text
 
-from app.api import dossiers, groups, library, media, llm, sources, stories, topics
+from app.api import chat, dossiers, groups, library, media, llm, sources, stories, topics
 from app.core.auth import require_token
 from app.db.session import SessionLocal
 
@@ -35,3 +35,4 @@ app.include_router(library.router, dependencies=protected)
 app.include_router(dossiers.router, dependencies=protected)
 app.include_router(groups.router, dependencies=protected)
 app.include_router(media.router, dependencies=protected)
+app.include_router(chat.router, dependencies=protected)

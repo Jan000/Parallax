@@ -1,0 +1,411 @@
+"""Werkzeuge des Recherche-Assistenten.
+
+READ   – lesen aus der Datenbank, kostenlos, sofort ausgeführt
+OUTPUT – erzeugen Anhänge (PDF), kostenlos, sofort
+ACTION – haben Wirkung/Kosten → werden erst nach Bestätigung in der App ausgeführt (chat_actions)
+
+Alle Links in Ergebnissen stammen aus der DB. Interne Verweise: parallax://story/<id>, parallax://topic/<id>, parallax://dossier/<id>.
+"""
+
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import (
+    Article, Bubble, Dossier, DossierVersion, Source, Story, StoryAnalysis, StoryBubbleCoverage, StoryGroup, TopicAnalysis,
+)
+
+MAX_RESULT_CHARS = 16000
+
+
+def _iso(v: Any) -> Any:
+    if isinstance(v, datetime):
+        return v.isoformat(timespec="minutes")
+    if isinstance(v, BaseModel):
+        return v.model_dump()
+    return str(v)
+
+
+def _dump(obj: Any) -> str:
+    s = json.dumps(obj, ensure_ascii=False, default=_iso)
+    return s if len(s) <= MAX_RESULT_CHARS else s[:MAX_RESULT_CHARS] + ' …"(gekürzt)"'
+
+
+# ---------------------------------------------------------------- Eingaben (validiert)
+class SearchStories(BaseModel):
+    query: str | None = Field(None, description="Suchbegriffe (Volltext in Titeln/Leads); leer = aktuelle Storys")
+    days: int = Field(3, ge=1, le=60, description="Zeitraum in Tagen")
+    filter: Literal["all", "top", "blindspot"] = "all"
+    min_sources: int = Field(2, ge=1, le=50)
+    limit: int = Field(15, ge=1, le=40)
+
+
+class StoryId(BaseModel):
+    story_id: int
+
+
+class SearchArticles(BaseModel):
+    query: str = Field(min_length=2)
+    days: int = Field(7, ge=1, le=90)
+    bubble: str | None = Field(None, description="Bubble-Slug, z. B. alternativ_rechts")
+    media: Literal["all", "text", "video", "audio"] = "all"
+    limit: int = Field(20, ge=1, le=50)
+
+
+class ArticleId(BaseModel):
+    article_id: int
+    max_chars: int = Field(6000, ge=500, le=20000)
+
+
+class Empty(BaseModel):
+    pass
+
+
+class GroupId(BaseModel):
+    group_id: int
+
+
+class ListAnalyses(BaseModel):
+    kind: Literal["story", "topic"] = "story"
+    limit: int = Field(15, ge=1, le=50)
+
+
+class TopicId(BaseModel):
+    topic_id: int
+
+
+class DossierId(BaseModel):
+    dossier_id: int
+
+
+class TopicAnalysisIn(BaseModel):
+    query: str = Field(min_length=2, max_length=300)
+    days: int = Field(7, ge=1, le=90)
+    depth: Literal["kompakt", "standard", "gruendlich", "maximal"] = "standard"
+
+
+class CreateDossier(BaseModel):
+    name: str = Field(min_length=2, max_length=128)
+    keywords: list[str] = Field(default_factory=list, max_length=30)
+    entities: list[str] = Field(default_factory=list, max_length=30)
+    description: str | None = None
+
+
+class MakePdf(BaseModel):
+    kind: Literal["story", "topic", "dossier"]
+    id: int
+
+
+# ---------------------------------------------------------------- READ
+async def _bubbles(s: AsyncSession) -> dict[int, Bubble]:
+    return {b.id: b for b in (await s.scalars(select(Bubble))).all()}
+
+
+async def search_stories(s: AsyncSession, a: SearchStories, ctx: dict) -> dict:
+    since = datetime.now(UTC) - timedelta(days=a.days)
+    stmt = select(Story).where(Story.status == "active", Story.last_updated >= since, Story.source_count >= a.min_sources)
+    if a.filter == "top":
+        stmt = stmt.where(Story.is_top)
+    elif a.filter == "blindspot":
+        stmt = stmt.where(Story.blindspot_score > 0)
+    if a.query:
+        tsq = func.websearch_to_tsquery("simple", a.query)
+        stmt = stmt.where(Story.id.in_(select(Article.story_id).where(Article.tsv.op("@@")(tsq), Article.fetched_at >= since)))
+        stmt = stmt.order_by(Story.relevance_score.desc())
+    else:
+        stmt = stmt.order_by(Story.relevance_score.desc())
+    stories = (await s.scalars(stmt.limit(a.limit))).all()
+    bub = await _bubbles(s)
+    ids = [x.id for x in stories]
+    cov: dict[int, list[str]] = {}
+    for sid, bid in (await s.execute(select(StoryBubbleCoverage.story_id, StoryBubbleCoverage.bubble_id).where(StoryBubbleCoverage.story_id.in_(ids)))).all():
+        cov.setdefault(sid, []).append(bub[bid].slug)
+    heads = dict((await s.execute(text(
+        "SELECT DISTINCT ON (story_id) story_id, neutral_headline FROM story_analyses WHERE story_id = ANY(:ids) ORDER BY story_id, version DESC"
+    ), {"ids": ids})).all())
+    groups = dict((await s.execute(select(StoryGroup.id, StoryGroup.label))).all())
+    return {"stories": [{
+        "id": x.id, "link": f"parallax://story/{x.id}", "headline": heads.get(x.id) or x.title, "last_updated": x.last_updated,
+        "articles": x.article_count, "sources": x.source_count, "bubbles_reporting": cov.get(x.id, []),
+        "blindspot_missing_side": x.blindspot_side if x.blindspot_score > 0 else None, "is_top": x.is_top,
+        "has_analysis": x.id in heads, "dachthema": groups.get(x.group_id), "ressort": x.category,
+    } for x in stories], "hint": "Details mit get_story; Links als parallax://story/<id> setzen."}
+
+
+async def get_story(s: AsyncSession, a: StoryId, ctx: dict) -> dict:
+    from app.api.stories import get_story as api_get_story
+
+    d = await api_get_story(a.story_id, s)
+    bub = await _bubbles(s)
+    an = d.analysis
+    out: dict = {
+        "id": d.id, "link": f"parallax://story/{d.id}", "headline": d.headline, "first_seen": d.first_seen, "last_updated": d.last_updated,
+        "sources": d.source_count, "articles_total": d.article_count,
+        "coverage": [{"bubble": bub[c.bubble_id].name, "sources": c.source_count, "articles": c.article_count} for c in d.coverage],
+        "bubbles_missing": [bub[i].name for i in d.blind_bubble_ids],
+        "articles": [{
+            "id": x.id, "source": x.source_name, "bubble": bub[x.bubble_id].slug, "title": x.title, "published": x.published_at, "url": x.url,
+            **({"media": x.media_type} if x.media_type != "text" else {}),
+            **({"used_in_analysis": True} if x.in_analysis else {}), **({"newer_than_analysis": True} if x.after_analysis else {}),
+        } for x in d.articles[:40]],
+    }
+    if an:
+        out["analysis"] = {
+            "created_at": an.created_at, "model": an.model, "neutral_headline": an.neutral_headline, "summary": an.summary,
+            "facts": an.facts, "claims": an.claims, "opinions": an.opinions, "framing": an.framing, "missing_context": an.missing_context,
+            "basis": d.analysis_basis.model_dump() if d.analysis_basis else None,
+            "note": "article_ids in facts/claims/framing verweisen auf articles[].id",
+        }
+    else:
+        out["analysis"] = None
+    return out
+
+
+async def search_articles(s: AsyncSession, a: SearchArticles, ctx: dict) -> dict:
+    since = datetime.now(UTC) - timedelta(days=a.days)
+    tsq = func.websearch_to_tsquery("simple", a.query)
+    stmt = (
+        select(Article, Source.name, Bubble.slug)
+        .join(Source, Source.id == Article.source_id).join(Bubble, Bubble.id == Source.bubble_id)
+        .where(Article.tsv.op("@@")(tsq), Article.fetched_at >= since)
+        .order_by(func.ts_rank(Article.tsv, tsq).desc(), Article.published_at.desc().nulls_last())
+        .limit(a.limit)
+    )
+    if a.bubble:
+        stmt = stmt.where(Bubble.slug == a.bubble)
+    if a.media != "all":
+        stmt = stmt.where(Article.media_type == a.media)
+    rows = (await s.execute(stmt)).all()
+    return {"articles": [{
+        "id": x.id, "source": name, "bubble": slug, "title": x.title, "lead": (x.lead or "")[:300], "published": x.published_at,
+        "url": x.url_canonical, "story_id": x.story_id, **({"media": x.media_type} if x.media_type != "text" else {}),
+    } for x, name, slug in rows], "hint": "Volltext/Transkript mit get_article."}
+
+
+async def get_article(s: AsyncSession, a: ArticleId, ctx: dict) -> dict:
+    art = await s.get(Article, a.article_id)
+    if art is None:
+        return {"error": "Artikel nicht gefunden"}
+    src = await s.get(Source, art.source_id)
+    body = art.body_text or art.lead or ""
+    return {
+        "id": art.id, "source": src.name if src else None, "title": art.title, "published": art.published_at, "url": art.url_canonical,
+        "story_id": art.story_id, "media": art.media_type,
+        "text_kind": "transcript" if art.transcript_state == "done" else ("teaser" if art.is_teaser_only else "fulltext"),
+        "text": body[: a.max_chars], "truncated": len(body) > a.max_chars,
+    }
+
+
+async def topic_overview(s: AsyncSession, a: Empty, ctx: dict) -> dict:
+    from app.api.groups import topic_index
+
+    return {"ressorts": await topic_index(s), "hint": "Storys eines Dachthemas mit get_topic_group."}
+
+
+async def get_topic_group(s: AsyncSession, a: GroupId, ctx: dict) -> dict:
+    from app.api.groups import get_group
+
+    g = await get_group(a.group_id, s)
+    g["stories"] = [{"id": c.id, "link": f"parallax://story/{c.id}", "headline": c.headline, "last_updated": c.last_updated,
+                     "sources": c.source_count, "has_analysis": c.has_analysis} for c in g["stories"]]
+    return g
+
+
+async def list_analyses(s: AsyncSession, a: ListAnalyses, ctx: dict) -> dict:
+    if a.kind == "topic":
+        rows = (await s.scalars(select(TopicAnalysis).order_by(TopicAnalysis.created_at.desc()).limit(a.limit))).all()
+        return {"topic_analyses": [{
+            "id": t.id, "link": f"parallax://topic/{t.id}", "query": t.query, "days": t.days, "status": t.status,
+            "title": (t.result or {}).get("title"), "model": t.model, "created_at": t.created_at,
+        } for t in rows]}
+    rows = (await s.execute(
+        select(StoryAnalysis.story_id, StoryAnalysis.neutral_headline, StoryAnalysis.model, StoryAnalysis.created_at)
+        .order_by(StoryAnalysis.created_at.desc()).limit(a.limit)
+    )).all()
+    return {"story_analyses": [{"story_id": r[0], "link": f"parallax://story/{r[0]}", "headline": r[1], "model": r[2], "created_at": r[3]} for r in rows]}
+
+
+async def get_topic_analysis(s: AsyncSession, a: TopicId, ctx: dict) -> dict:
+    from app.api.topics import get_topic
+
+    d = await get_topic(a.topic_id, s)
+    d.pop("thinking", None)
+    d.pop("thinking_de", None)
+    d["link"] = f"parallax://topic/{a.topic_id}"
+    return d
+
+
+async def list_dossiers(s: AsyncSession, a: Empty, ctx: dict) -> dict:
+    rows = (await s.scalars(select(Dossier).order_by(Dossier.name))).all()
+    return {"dossiers": [{"id": d.id, "link": f"parallax://dossier/{d.id}", "name": d.name, "keywords": d.keywords, "active": d.active,
+                          "last_update_at": d.last_update_at} for d in rows]}
+
+
+async def get_dossier(s: AsyncSession, a: DossierId, ctx: dict) -> dict:
+    d = await s.get(Dossier, a.dossier_id)
+    if d is None:
+        return {"error": "Dossier nicht gefunden"}
+    v = await s.scalar(select(DossierVersion).where(DossierVersion.dossier_id == d.id).order_by(DossierVersion.version.desc()).limit(1))
+    ticker = (await s.execute(text(
+        """SELECT a.id, a.title, s.name, a.published_at, a.url_canonical FROM dossier_ticker t JOIN articles a ON a.id = t.article_id
+           JOIN sources s ON s.id = a.source_id WHERE t.dossier_id = :d ORDER BY t.matched_at DESC LIMIT 15"""
+    ), {"d": d.id})).all()
+    return {
+        "id": d.id, "link": f"parallax://dossier/{d.id}", "name": d.name, "keywords": d.keywords,
+        "current_version": None if v is None else {
+            "version": v.version, "created_at": v.created_at, "model": v.model, "status_summary": v.status_summary,
+            "confirmed_facts": v.confirmed_facts, "contested_narratives": v.contested_narratives, "timeline": v.timeline[-15:],
+            "open_questions": v.open_questions,
+        },
+        "latest_ticker": [{"article_id": r[0], "title": r[1], "source": r[2], "published": r[3], "url": r[4]} for r in ticker],
+    }
+
+
+# ---------------------------------------------------------------- OUTPUT
+async def make_pdf(s: AsyncSession, a: MakePdf, ctx: dict) -> dict:
+    path = {"story": f"/stories/{a.id}/export.pdf", "topic": f"/topics/{a.id}/export.pdf", "dossier": f"/dossiers/{a.id}/export.pdf"}[a.kind]
+    ctx.setdefault("attachments", []).append({"type": "pdf", "title": f"PDF ({a.kind} {a.id})", "path": path})
+    return {"ok": True, "attachment": path, "hint": "Die App zeigt den Anhang zum Öffnen/Teilen an."}
+
+
+async def export_chat_pdf(s: AsyncSession, a: Empty, ctx: dict) -> dict:
+    path = f"/chat/sessions/{ctx['session_id']}/export.pdf"
+    ctx.setdefault("attachments", []).append({"type": "pdf", "title": "Gesprächsprotokoll (PDF)", "path": path})
+    return {"ok": True, "attachment": path}
+
+
+# ---------------------------------------------------------------- ACTION (Bestätigung)
+async def quote_analyze_story(s: AsyncSession, a: StoryId) -> tuple[str, dict | None]:
+    from app.llm.analysis import preview_story
+
+    st = await s.get(Story, a.story_id)
+    if st is None:
+        raise ValueError("Story nicht gefunden")
+    return f"Story-Analyse: „{(st.title or '')[:90]}“", await preview_story(a.story_id)
+
+
+async def run_analyze_story(s: AsyncSession, a: StoryId, model: str | None, override: bool) -> dict:
+    from app.llm.analysis import analyze_story
+
+    res = await analyze_story(a.story_id, model=model, override_budget=override)
+    out = {"status": res.status, "model": res.model, "cost_eur": float(res.cost_eur), "detail": res.detail}
+    if res.status == "ok":
+        out["hint"] = "Analyse fertig – mit get_story lesen."
+    return out
+
+
+async def quote_topic(s: AsyncSession, a: TopicAnalysisIn) -> tuple[str, dict | None]:
+    from app.llm import topics
+
+    p = await topics.preview(a.query.strip(), a.days, a.depth)
+    return f"Themen-Analyse „{a.query}“ ({a.days} Tage, {a.depth}), {p.get('selected_articles', 0)} Artikel", p
+
+
+async def run_topic(s: AsyncSession, a: TopicAnalysisIn, model: str | None, override: bool) -> dict:
+    from app.api.topics import TopicCreate, create
+
+    r = await create(TopicCreate(query=a.query, days=a.days, depth=a.depth, model=model, override_budget=override))
+    return {"status": "queued", "topic_id": r["id"], "link": f"parallax://topic/{r['id']}",
+            "hint": "Läuft im Hintergrund (1–3 Min.). Ergebnis später mit get_topic_analysis abrufen."}
+
+
+async def quote_dossier_update(s: AsyncSession, a: DossierId) -> tuple[str, dict | None]:
+    from app.dossier.update import preview
+
+    d = await s.get(Dossier, a.dossier_id)
+    if d is None:
+        raise ValueError("Dossier nicht gefunden")
+    return f"Dossier „{d.name}“ fortschreiben", await preview(a.dossier_id)
+
+
+async def run_dossier_update(s: AsyncSession, a: DossierId, model: str | None, override: bool) -> dict:
+    from app.api.dossiers import UpdateRequest, start_update
+
+    await start_update(a.dossier_id, UpdateRequest(model=model, override_budget=override), s)
+    return {"status": "queued", "link": f"parallax://dossier/{a.dossier_id}", "hint": "Läuft im Hintergrund; danach get_dossier."}
+
+
+async def quote_create_dossier(s: AsyncSession, a: CreateDossier) -> tuple[str, dict | None]:
+    return f"Dossier anlegen: „{a.name}“ (Stichwörter: {', '.join(a.keywords[:8]) or '–'})", None
+
+
+async def run_create_dossier(s: AsyncSession, a: CreateDossier, model: str | None, override: bool) -> dict:
+    from app.api.dossiers import DossierIn, create_dossier
+
+    d = await create_dossier(DossierIn(name=a.name, keywords=a.keywords, entities=a.entities, description=a.description), s)
+    did = d.id if hasattr(d, "id") else d["id"]
+    return {"status": "created", "dossier_id": did, "link": f"parallax://dossier/{did}"}
+
+
+async def quote_save_story(s: AsyncSession, a: StoryId) -> tuple[str, dict | None]:
+    st = await s.get(Story, a.story_id)
+    if st is None:
+        raise ValueError("Story nicht gefunden")
+    return f"Story merken: „{(st.title or '')[:90]}“", None
+
+
+async def run_save_story(s: AsyncSession, a: StoryId, model: str | None, override: bool) -> dict:
+    from app.api.library import save_story
+
+    await save_story(a.story_id, s)
+    return {"status": "saved"}
+
+
+# ---------------------------------------------------------------- Register
+class Tool:
+    def __init__(self, name: str, kind: str, schema: type[BaseModel], description: str, label: str, fn=None, quote=None, run=None):
+        self.name, self.kind, self.schema, self.description, self.label = name, kind, schema, description, label
+        self.fn, self.quote, self.run = fn, quote, run
+
+    def definition(self) -> dict:
+        schema = self.schema.model_json_schema()
+        schema.pop("title", None)
+        for p in schema.get("properties", {}).values():
+            p.pop("title", None)
+        return {"name": self.name, "description": self.description, "input_schema": schema, "eager_input_streaming": True}
+
+    def parse(self, raw: Any) -> BaseModel:
+        if not isinstance(raw, dict):
+            raise ValidationError.from_exception_data("input", [])
+        return self.schema.model_validate(raw)
+
+
+TOOLS: list[Tool] = [
+    Tool("search_stories", "read", SearchStories, "Storys (Ereignis-Cluster über viele Quellen) suchen oder die wichtigsten aktuellen auflisten. Liefert Bubble-Abdeckung, Blindspots, ob eine Analyse existiert.", "Suche Storys", search_stories),
+    Tool("get_story", "read", StoryId, "Details einer Story: Abdeckung je Bubble, Originalartikel mit URLs, vorhandene Analyse samt Stand (Datum, Modell, Datenbasis, neuere Artikel).", "Lese Story", get_story),
+    Tool("search_articles", "read", SearchArticles, "Einzelne Artikel/Videos/Podcasts per Volltext suchen, optional je Bubble oder Medientyp.", "Suche Artikel", search_articles),
+    Tool("get_article", "read", ArticleId, "Volltext bzw. Transkript eines Artikels/Videos/Podcasts lesen.", "Lese Artikel", get_article),
+    Tool("topic_overview", "read", Empty, "Alle aktuellen Dachthemen je Ressort (Überblick über die Nachrichtenlage).", "Lese Themenübersicht", topic_overview),
+    Tool("get_topic_group", "read", GroupId, "Storys eines Dachthemas.", "Lese Dachthema", get_topic_group),
+    Tool("list_analyses", "read", ListAnalyses, "Zuletzt erstellte Story- oder Themen-Analysen auflisten.", "Liste Analysen", list_analyses),
+    Tool("get_topic_analysis", "read", TopicId, "Ergebnis und Stand einer Themen-Analyse.", "Lese Themen-Analyse", get_topic_analysis),
+    Tool("list_dossiers", "read", Empty, "Alle Dossiers (beobachtete Themen) auflisten.", "Liste Dossiers", list_dossiers),
+    Tool("get_dossier", "read", DossierId, "Aktueller Lagebericht eines Dossiers und die neuesten Ticker-Meldungen.", "Lese Dossier", get_dossier),
+    Tool("make_pdf", "output", MakePdf, "PDF einer Story-, Themen- oder Dossier-Analyse als Anhang bereitstellen (kostenlos).", "Erzeuge PDF", make_pdf),
+    Tool("export_chat_pdf", "output", Empty, "Dieses Gespräch als PDF-Protokoll bereitstellen (kostenlos).", "Erzeuge Gesprächs-PDF", export_chat_pdf),
+    Tool("analyze_story", "action", StoryId, "Neue LLM-Analyse einer Story erstellen (kostet Geld; der Nutzer bestätigt mit Kostenangebot und Modellwahl).", "Story-Analyse", quote=quote_analyze_story, run=run_analyze_story),
+    Tool("start_topic_analysis", "action", TopicAnalysisIn, "Themen-Analyse über viele Storys starten (kostet Geld; Bestätigung nötig; läuft im Hintergrund).", "Themen-Analyse", quote=quote_topic, run=run_topic),
+    Tool("update_dossier", "action", DossierId, "Lagebericht eines Dossiers mit neuen Meldungen fortschreiben (kostet Geld; Bestätigung nötig).", "Dossier-Update", quote=quote_dossier_update, run=run_dossier_update),
+    Tool("create_dossier", "action", CreateDossier, "Neues Dossier mit Live-Ticker anlegen (Bestätigung nötig).", "Dossier anlegen", quote=quote_create_dossier, run=run_create_dossier),
+    Tool("save_story", "action", StoryId, "Story in der Bibliothek merken (Bestätigung nötig).", "Story merken", quote=quote_save_story, run=run_save_story),
+]
+BY_NAME = {t.name: t for t in TOOLS}
+
+
+def definitions() -> list[dict]:
+    return [t.definition() for t in TOOLS]
+
+
+def label_for(name: str, inp: dict) -> str:
+    t = BY_NAME.get(name)
+    base = t.label if t else name
+    hint = inp.get("query") or inp.get("story_id") or inp.get("article_id") or inp.get("dossier_id") or inp.get("topic_id") or inp.get("group_id")
+    return f"{base}: {hint}" if hint else base
+
+
+async def run_read(s: AsyncSession, tool: Tool, inp: BaseModel, ctx: dict) -> str:
+    return _dump(await tool.fn(s, inp, ctx))

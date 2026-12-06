@@ -1,0 +1,227 @@
+"""Recherche-Assistent: Sitzungen, Nachrichten (SSE-Streaming), Bestätigungen, PDF-Protokoll, Einstellungen."""
+
+import asyncio
+import json
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import ChatAction, ChatMessage, ChatSession, LlmSettings
+from app.db.session import get_session
+
+router = APIRouter(tags=["chat"])
+_running: set[asyncio.Task] = set()  # Hintergrund-Läufe festhalten (laufen weiter, auch wenn die App die Verbindung trennt)
+
+
+def _iso(v):
+    return v.isoformat() if isinstance(v, datetime) else float(v) if isinstance(v, Decimal) else str(v)
+
+
+def _sse(run) -> "EventSourceResponse":  # noqa: F821
+    """Agentenlauf als Task starten und dessen Ereignisse als Server-Sent Events weiterreichen."""
+    from sse_starlette.sse import EventSourceResponse
+
+    q: asyncio.Queue = asyncio.Queue()
+
+    async def emit(event: str, data: dict) -> None:
+        await q.put((event, data))
+
+    async def worker():
+        try:
+            await run(emit)
+        finally:
+            await q.put(None)
+
+    task = asyncio.create_task(worker())
+    _running.add(task)
+    task.add_done_callback(_running.discard)
+
+    async def events():
+        while True:
+            item = await q.get()
+            if item is None:
+                break
+            ev, data = item
+            yield {"event": ev, "data": json.dumps(data, default=_iso, ensure_ascii=False)}
+
+    return EventSourceResponse(events(), ping=15)
+
+
+# ---------------------------------------------------------------- Sitzungen
+class SessionIn(BaseModel):
+    model: str | None = None
+    context: dict = Field(default_factory=dict)  # {"kind": "story"|"topic"|"dossier"|"group", "id": 1, "title": "…"}
+
+
+def _session_out(x: ChatSession) -> dict:
+    return {"id": x.id, "title": x.title, "model": x.model, "context": x.context, "cost_eur": float(x.cost_eur or 0), "status": x.status,
+            "created_at": x.created_at, "updated_at": x.updated_at}
+
+
+@router.get("/chat/sessions")
+async def list_sessions(s: AsyncSession = Depends(get_session)):
+    rows = (await s.scalars(select(ChatSession).order_by(ChatSession.updated_at.desc()).limit(100))).all()
+    return [_session_out(x) for x in rows]
+
+
+@router.post("/chat/sessions", status_code=201)
+async def create_session(body: SessionIn, s: AsyncSession = Depends(get_session)):
+    from app.llm.pricing import DEFAULT_PRICES
+
+    cfg = await s.get(LlmSettings, 1)
+    if not cfg.chat_enabled:
+        raise HTTPException(409, "Der Recherche-Assistent ist in den Einstellungen ausgeschaltet")
+    model = body.model or cfg.chat_model
+    if model not in DEFAULT_PRICES:
+        raise HTTPException(400, "Unbekanntes Modell")
+    x = ChatSession(model=model, context=body.context)
+    s.add(x)
+    await s.commit()
+    await s.refresh(x)
+    return _session_out(x)
+
+
+def render(messages: list[ChatMessage], actions: list[ChatAction]) -> list[dict]:
+    """Gespeicherte API-Blöcke → Anzeige-Elemente (Nutzertext, Antworttext, Werkzeug-Chips, Bestätigungskarten, Anhänge)."""
+    from app.chat.agent import action_out
+    from app.chat.tools import BY_NAME
+
+    by_tool = {a.tool_use_id: a for a in actions}
+    items: list[dict] = []
+    for m in messages:
+        texts = [b.get("text", "") for b in m.content if b.get("type") == "text"]
+        if m.role == "user":
+            if texts:
+                t = texts[-1]
+                if t.startswith("[Kontext:"):
+                    t = t.split("]\n\n", 1)[-1]
+                items.append({"id": m.id, "role": "user", "text": t, "created_at": m.created_at})
+            continue
+        tools, cards, atts = [], [], []
+        for b in m.content:
+            if b.get("type") != "tool_use":
+                continue
+            a = by_tool.get(b["id"])
+            kind = BY_NAME[b["name"]].kind if b["name"] in BY_NAME else "read"
+            if a is None:
+                continue
+            if kind == "action":
+                cards.append(action_out(a))
+            else:
+                tools.append({"label": a.summary, "status": a.status})
+                if kind == "output" and a.status == "done":
+                    try:
+                        path = json.loads((a.result or {}).get("content", "{}")).get("attachment")
+                    except json.JSONDecodeError:
+                        path = None
+                    if path:
+                        atts.append({"type": "pdf", "title": "Gesprächsprotokoll (PDF)" if "/chat/" in path else "PDF", "path": path})
+        items.append({"id": m.id, "role": "assistant", "text": "\n\n".join(t for t in texts if t), "tools": tools, "actions": cards,
+                      "attachments": atts, "cost_eur": float(m.cost_eur or 0), "created_at": m.created_at})
+    return items
+
+
+@router.get("/chat/sessions/{session_id}")
+async def get_session_detail(session_id: int, s: AsyncSession = Depends(get_session)):
+    x = await s.get(ChatSession, session_id)
+    if x is None:
+        raise HTTPException(404)
+    msgs = (await s.scalars(select(ChatMessage).where(ChatMessage.session_id == session_id).order_by(ChatMessage.id))).all()
+    acts = (await s.scalars(select(ChatAction).where(ChatAction.session_id == session_id))).all()
+    return {**_session_out(x), "items": render(list(msgs), list(acts))}
+
+
+@router.delete("/chat/sessions/{session_id}", status_code=204)
+async def delete_session(session_id: int, s: AsyncSession = Depends(get_session)):
+    x = await s.get(ChatSession, session_id)
+    if x:
+        await s.delete(x)
+        await s.commit()
+
+
+class AskIn(BaseModel):
+    text: str = Field(min_length=1, max_length=8000)
+
+
+@router.post("/chat/sessions/{session_id}/messages")
+async def ask(session_id: int, body: AskIn, s: AsyncSession = Depends(get_session)):
+    from app.chat import agent
+
+    x = await s.get(ChatSession, session_id)
+    if x is None:
+        raise HTTPException(404)
+    if x.status == "running":
+        raise HTTPException(409, "Der Assistent arbeitet noch an der letzten Frage")
+    return _sse(lambda emit: agent.ask(session_id, body.text.strip(), emit))
+
+
+class DecisionIn(BaseModel):
+    decision: Literal["confirm", "decline"]
+    model: str | None = None
+    override_budget: bool = False
+
+
+@router.post("/chat/actions/{action_id}")
+async def decide(action_id: int, body: DecisionIn, s: AsyncSession = Depends(get_session)):
+    from app.chat import agent
+
+    a = await s.get(ChatAction, action_id)
+    if a is None:
+        raise HTTPException(404)
+    if a.status != "pending":
+        raise HTTPException(409, "Aktion ist nicht mehr offen")
+    return _sse(lambda emit: agent.resume(action_id, body.decision, body.model or None, body.override_budget, emit))
+
+
+@router.get("/chat/sessions/{session_id}/export.pdf")
+async def export_pdf(session_id: int, s: AsyncSession = Depends(get_session)):
+    from app.export.pdf import chat_pdf
+
+    x = await s.get(ChatSession, session_id)
+    if x is None:
+        raise HTTPException(404)
+    msgs = (await s.scalars(select(ChatMessage).where(ChatMessage.session_id == session_id).order_by(ChatMessage.id))).all()
+    acts = (await s.scalars(select(ChatAction).where(ChatAction.session_id == session_id))).all()
+    data = await asyncio.to_thread(chat_pdf, _session_out(x), render(list(msgs), list(acts)))
+    name = f"Parallax_Recherche_{session_id}.pdf"
+    return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ---------------------------------------------------------------- Einstellungen
+class ChatSettings(BaseModel):
+    enabled: bool
+    model: str
+    effort: Literal["low", "medium", "high"]
+    daily_budget_eur: float = Field(ge=0, le=20)
+    max_rounds: int = Field(ge=2, le=20)
+
+
+async def _chat_settings(s: AsyncSession, cfg: LlmSettings) -> dict:
+    from app.chat.agent import spent_today
+
+    return {"enabled": cfg.chat_enabled, "model": cfg.chat_model, "effort": cfg.chat_effort, "daily_budget_eur": float(cfg.chat_daily_budget_eur),
+            "max_rounds": cfg.chat_max_rounds, "spent_today_eur": float(await spent_today(s))}
+
+
+@router.get("/settings/chat")
+async def get_chat_settings(s: AsyncSession = Depends(get_session)):
+    return await _chat_settings(s, await s.get(LlmSettings, 1))
+
+
+@router.put("/settings/chat")
+async def put_chat_settings(body: ChatSettings, s: AsyncSession = Depends(get_session)):
+    from app.llm.pricing import DEFAULT_PRICES
+
+    if body.model not in DEFAULT_PRICES:
+        raise HTTPException(400, "Unbekanntes Modell")
+    cfg = await s.get(LlmSettings, 1)
+    cfg.chat_enabled, cfg.chat_model, cfg.chat_effort = body.enabled, body.model, body.effort
+    cfg.chat_daily_budget_eur, cfg.chat_max_rounds = Decimal(str(body.daily_budget_eur)), body.max_rounds
+    await s.commit()
+    return await _chat_settings(s, cfg)

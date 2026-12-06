@@ -293,6 +293,12 @@ class LlmSettings(Base):
     whisper_daily_minutes: Mapped[int] = mapped_column(Integer, default=180, server_default="180")
     youtube_transcripts: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     youtube_status: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")  # state, checked_at, error
+    # Recherche-Assistent
+    chat_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    chat_model: Mapped[str] = mapped_column(String(64), default="claude-sonnet-5-5", server_default="claude-sonnet-5-5")
+    chat_effort: Mapped[str] = mapped_column(String(8), default="medium", server_default="medium")
+    chat_daily_budget_eur: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=Decimal("0.50"), server_default="0.50")
+    chat_max_rounds: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
     # Anthropic-Guthaben (manuell, USD wie in der Console); Restguthaben = credit_usd − Kosten seit credit_set_at
     credit_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
     credit_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -401,3 +407,41 @@ class LlmProgress(Base):
     started_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ChatSession(Base):
+    __tablename__ = "chat_sessions"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    title: Mapped[str] = mapped_column(Text, default="Neue Recherche", server_default="Neue Recherche")
+    model: Mapped[str] = mapped_column(String(64))
+    context: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")  # Einstieg: {"kind": "story", "id": 1}
+    cost_eur: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0), server_default="0")
+    status: Mapped[str] = mapped_column(String(16), default="idle", server_default="idle")  # idle | running | waiting
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("chat_sessions.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(12))
+    content: Mapped[list] = mapped_column(JSONB)  # Anthropic-Content-Blöcke, unverändert (Thinking-Blöcke müssen zurückgegeben werden)
+    cost_eur: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0), server_default="0")
+    created_at: Mapped[datetime] = _now()
+
+
+class ChatAction(Base):
+    """Vom Assistenten vorgeschlagene Aktion mit Wirkung/Kosten – wird erst nach Bestätigung ausgeführt."""
+
+    __tablename__ = "chat_actions"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("chat_sessions.id", ondelete="CASCADE"), index=True)
+    tool_use_id: Mapped[str] = mapped_column(String(64))
+    tool: Mapped[str] = mapped_column(String(48))
+    input: Mapped[dict] = mapped_column(JSONB)
+    summary: Mapped[str] = mapped_column(Text)
+    quote: Mapped[dict | None] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(12), default="pending", server_default="pending")
+    result: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _now()
