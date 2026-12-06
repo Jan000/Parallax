@@ -65,6 +65,7 @@ fun StoryScreen(vm: AppViewModel, onBack: () -> Unit, onAsk: (id: Long, title: S
                     (story as? Load.Ok)?.value?.let { st ->
                         ListenButton { onListen(st.id) }
                         IconButton(onClick = { onAsk(st.id, st.analysis?.neutralHeadline ?: st.headline) }) { Icon(ChatIcon, "Fragen") }
+                        AddToProjectButton(vm, "story", refId = st.id)
                         ShareMenu(st.analysis?.neutralHeadline ?: st.headline, pdf = { vm.exportPdf("/stories/${st.id}/export.pdf") }) { level ->
                             storyShareText(st, bubbles, level)
                         }

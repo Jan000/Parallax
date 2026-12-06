@@ -530,3 +530,26 @@ class ActorProfile(Base):
     key: Mapped[str] = mapped_column(String(160), primary_key=True)
     data: Mapped[dict] = mapped_column(JSONB)
     built_at: Mapped[datetime] = _now()
+
+
+class Project(Base):
+    """Recherche-Projekt: bündelt Material zu einem Thema (Storys, Analysen, Gespräche, Studien, Notizen …)."""
+
+    __tablename__ = "projects"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+
+
+class ProjectItem(Base):
+    __tablename__ = "project_items"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(12))  # story | topic | dossier | chat | study | article | actor | url | note
+    ref_id: Mapped[int | None] = mapped_column(BigInteger)
+    ref_text: Mapped[str | None] = mapped_column(Text)
+    title: Mapped[str | None] = mapped_column(Text)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _now()

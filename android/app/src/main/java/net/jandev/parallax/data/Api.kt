@@ -104,6 +104,15 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun translateThinking(kind: String, id: Long): TranslateResult =
         ApiJson.decodeFromString(call(Request.Builder().url(url("/thinking/translate", mapOf("kind" to kind, "id" to id.toString()))).post(ByteArray(0).toRequestBody()).build()))
 
+    suspend fun projects(): List<ProjectSummary> = get("/projects")
+    suspend fun project(id: Long): ProjectDetail = get("/projects/$id")
+    suspend fun createProject(p: ProjectIn): ProjectSummary = post("/projects", p)
+    suspend fun deleteProject(id: Long) = send("DELETE", "/projects/$id")
+    suspend fun addProjectItem(id: Long, i: ProjectItemIn): ProjectItemOut = post("/projects/$id/items", i)
+    suspend fun updateProjectItem(id: Long, itemId: Long, n: ProjectNoteIn): ProjectItemOut = patch("/projects/$id/items/$itemId", n)
+    suspend fun deleteProjectItem(id: Long, itemId: Long) = send("DELETE", "/projects/$id/items/$itemId")
+    suspend fun bibliography(id: Long, style: String): String =
+        call(Request.Builder().url(url("/projects/$id/bibliography", mapOf("style" to style))).get().build())
     suspend fun actor(name: String, days: Int): ActorProfile = get("/actors/profile", mapOf("name" to name, "days" to days.toString()))
     suspend fun verify(kind: String, analysisId: Long) = send("POST", "/verify/$kind/$analysisId")
     suspend fun studies(q: String?, offset: Int): StudyPage = get("/studies", mapOf("q" to q?.ifBlank { null }, "offset" to offset.toString()))

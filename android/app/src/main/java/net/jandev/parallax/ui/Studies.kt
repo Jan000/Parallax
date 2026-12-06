@@ -112,7 +112,7 @@ fun StudyScreen(vm: AppViewModel, id: Long, onBack: () -> Unit) {
     var showFull by rememberSaveable { mutableStateOf(false) }
     var fileMsg by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(id) { vm.study(id).onSuccess { st = it }.onFailure { error = it.message } }
-    Scaffold(topBar = { SimpleTopBar("Studie", onBack) }) { pad ->
+    Scaffold(topBar = { SimpleTopBar("Studie", onBack) { AddToProjectButton(vm, "study", refId = id) } }) { pad ->
         val s = st
         if (s == null) {
             Box(Modifier.padding(pad).padding(24.dp)) { if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error) else CircularProgressIndicator() }

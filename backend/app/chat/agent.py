@@ -65,6 +65,8 @@ Arbeitsweise:
   politician_profile), Bundestag-Dokumente (bundestag_documents). Nenne bei Zahlen Quelle, Stand und Definition.
 - Faktenchecks (search_factchecks) sind eine Quelle unter mehreren: Prüfer und Datum nennen.
 - Wikipedia nur für Hintergrund und Begriffe, nie als einziger Beleg für Strittiges.
+- Recherche-Projekte bündeln Material zu einem Thema. Wenn der Nutzer etwas festhalten will, nutze add_to_project
+  (Notizen in eigenen Worten mit Quelle); ein Quellenverzeichnis entsteht daraus in der App.
 - PDFs (make_pdf, export_chat_pdf) sind kostenlos; biete sie an, wenn ein Ergebnis zum Weitergeben taugt.
 - Antworte auf Deutsch (den Nutzer duzen), klar gegliedert und knapp; ausführlicher nur, wenn danach gefragt wird.
 - Zwischen Werkzeugaufrufen schreibst du keine Arbeitsnotizen oder Pläne (höchstens einen kurzen deutschen Satz);
@@ -398,7 +400,8 @@ async def resume(action_id: int, decision: str, model: str | None, override_budg
             chosen = model or (a.quote or {}).get("default_model")
             await emit("tool", {"name": a.tool, "label": a.summary, "status": "running"})
             try:
-                res = await tool.run(s, tool.parse(a.input), chosen, override_budget)
+                extra = {"ctx": {"session_id": a.session_id}} if tool.name == "add_to_project" else {}
+                res = await tool.run(s, tool.parse(a.input), chosen, override_budget, **extra)
                 a.status, a.result = "done", {"content": T._dump(res)}
             except Exception as e:  # noqa: BLE001
                 log.warning("chat action %s: %s", a.tool, e)

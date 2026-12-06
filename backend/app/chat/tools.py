@@ -127,6 +127,14 @@ class ActorIn(BaseModel):
     days: int = Field(30, ge=1, le=365)
 
 
+class AddToProject(BaseModel):
+    project: str = Field(description="Name eines bestehenden Projekts (list_projects) oder eines neuen, das angelegt wird")
+    kind: Literal["story", "topic", "dossier", "study", "article", "actor", "url", "note", "chat"]
+    ref_id: int | None = Field(None, description="ID bei story/topic/dossier/study(db_id)/article; bei chat leer = dieses Gespräch")
+    ref_text: str | None = Field(None, description="Akteursname bzw. URL")
+    note: str | None = Field(None, description="Notiz/Befund in eigenen Worten (bei kind=note Pflicht)")
+
+
 class ArchiveSearch(BaseModel):
     query: str | None = Field(None, description="Suchbegriffe in Titel/Abstract/Volltext; leer = zuletzt genutzte")
     limit: int = Field(10, ge=1, le=30)
@@ -551,6 +559,40 @@ async def run_save_story(s: AsyncSession, a: StoryId, model: str | None, overrid
     return {"status": "saved"}
 
 
+async def list_projects(s: AsyncSession, a: Empty, ctx: dict) -> dict:
+    from app.api.projects import list_projects as lp
+
+    return {"projects": await lp(s)}
+
+
+async def _project_id(s: AsyncSession, name: str, create: bool) -> int | None:
+    from app.db.models import Project
+
+    p = await s.scalar(select(Project).where(func.lower(Project.name) == name.strip().lower()))
+    if p or not create:
+        return p.id if p else None
+    p = Project(name=name.strip())
+    s.add(p)
+    await s.flush()
+    return p.id
+
+
+async def quote_add_to_project(s: AsyncSession, a: AddToProject) -> tuple[str, dict | None]:
+    exists = await _project_id(s, a.project, create=False)
+    what = {"story": "Story", "topic": "Themen-Analyse", "dossier": "Dossier", "study": "Studie", "article": "Artikel", "actor": "Akteur",
+            "url": "Link", "note": "Notiz", "chat": "dieses Gespräch"}[a.kind]
+    return f"{what} zum Projekt „{a.project}“ hinzufügen" + ("" if exists else " (neues Projekt)"), None
+
+
+async def run_add_to_project(s: AsyncSession, a: AddToProject, model: str | None, override: bool, ctx: dict | None = None) -> dict:
+    from app.api.projects import ItemIn, add
+
+    pid = await _project_id(s, a.project, create=True)
+    ref_id = a.ref_id if a.kind != "chat" else (a.ref_id or (ctx or {}).get("session_id"))
+    x = await add(s, pid, ItemIn(kind=a.kind, ref_id=ref_id, ref_text=a.ref_text, note=a.note, title=(a.note or "")[:80] if a.kind == "note" else None))
+    return {"status": "added", "project_id": pid, "item_id": x.id}
+
+
 # ---------------------------------------------------------------- Register
 class Tool:
     def __init__(self, name: str, kind: str, schema: type[BaseModel], description: str, label: str, fn=None, quote=None, run=None):
@@ -602,6 +644,8 @@ TOOLS: list[Tool] = [
     Tool("start_topic_analysis", "action", TopicAnalysisIn, "Themen-Analyse über viele Storys starten (kostet Geld; Bestätigung nötig; läuft im Hintergrund).", "Themen-Analyse", quote=quote_topic, run=run_topic),
     Tool("update_dossier", "action", DossierId, "Lagebericht eines Dossiers mit neuen Meldungen fortschreiben (kostet Geld; Bestätigung nötig).", "Dossier-Update", quote=quote_dossier_update, run=run_dossier_update),
     Tool("create_dossier", "action", CreateDossier, "Neues Dossier mit Live-Ticker anlegen (Bestätigung nötig).", "Dossier anlegen", quote=quote_create_dossier, run=run_create_dossier),
+    Tool("list_projects", "read", Empty, "Recherche-Projekte des Nutzers auflisten (Name, Anzahl Einträge).", "Liste Projekte", list_projects),
+    Tool("add_to_project", "action", AddToProject, "Material oder eine Notiz zu einem Recherche-Projekt hinzufügen (legt das Projekt bei Bedarf an; Bestätigung nötig, kostenlos).", "Zu Projekt hinzufügen", quote=quote_add_to_project, run=run_add_to_project),
     Tool("save_story", "action", StoryId, "Story in der Bibliothek merken (Bestätigung nötig).", "Story merken", quote=quote_save_story, run=run_save_story),
 ]
 BY_NAME = {t.name: t for t in TOOLS}

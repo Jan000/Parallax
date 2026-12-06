@@ -195,6 +195,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit, onInternalLink: (kind: Stri
 
     Scaffold(topBar = {
         SimpleTopBar(d?.title ?: st.context["title"]?.let { "Fragen: $it" } ?: "Neue Frage", onBack) {
+            if (d != null && d.items.isNotEmpty()) AddToProjectButton(vm, "chat", refId = d.id)
             if (d != null && d.items.isNotEmpty()) ShareMenu(d.title ?: "Recherche", pdf = { vm.chatPdf("/chat/sessions/${d.id}/export.pdf") }) { _ ->
                 all.joinToString("\n\n") { t -> listOfNotNull(t.user?.let { "Frage: $it" }, t.text.ifBlank { null }).joinToString("\n\n") }
             }

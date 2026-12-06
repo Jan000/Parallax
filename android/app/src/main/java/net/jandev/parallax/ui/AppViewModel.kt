@@ -913,6 +913,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun chatPdf(path: String): Pair<String, ByteArray> = (api ?: error("Kein Server")).downloadPdf(path)
 
+    // ---------- Recherche-Projekte ----------
+    private fun req(): net.jandev.parallax.data.Api = api ?: error("Kein Server")
+    suspend fun projects() = runCatching { req().projects() }
+    suspend fun project(id: Long) = runCatching { req().project(id) }
+    suspend fun createProject(name: String) = runCatching { req().createProject(net.jandev.parallax.data.ProjectIn(name, null)) }
+    suspend fun deleteProject(id: Long) = runCatching { req().deleteProject(id) }
+    suspend fun addToProject(projectId: Long, kind: String, refId: Long? = null, refText: String? = null, title: String? = null, note: String? = null) =
+        runCatching { req().addProjectItem(projectId, net.jandev.parallax.data.ProjectItemIn(kind, refId, refText, title, note)) }
+    suspend fun updateProjectNote(projectId: Long, itemId: Long, note: String) =
+        runCatching { req().updateProjectItem(projectId, itemId, net.jandev.parallax.data.ProjectNoteIn(note, null)) }
+    suspend fun deleteProjectItem(projectId: Long, itemId: Long) = runCatching { req().deleteProjectItem(projectId, itemId) }
+    suspend fun bibliography(projectId: Long, style: String) = runCatching { req().bibliography(projectId, style) }
+
     // ---------- Akteure ----------
     suspend fun actor(name: String, days: Int): Result<net.jandev.parallax.data.ActorProfile> =
         runCatching { (api ?: error("Kein Server")).actor(name, days) }

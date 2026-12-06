@@ -61,7 +61,7 @@ fun ActorScreen(
         loading = false
     }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Scaffold(topBar = { SimpleTopBar(name, onBack) }) { pad ->
+    Scaffold(topBar = { SimpleTopBar(name, onBack) { AddToProjectButton(vm, "actor", refText = name, title = name) } }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(7 to "7 Tage", 30 to "30 Tage", 90 to "90 Tage").forEach { (d, l) -> FilterChip(days == d, { days = d }, label = { Text(l) }) }

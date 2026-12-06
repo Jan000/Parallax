@@ -198,6 +198,7 @@ class MainActivity : ComponentActivity() {
                             onBack = { nav.popBackStack() },
                             onOpenStory = { id -> vm.openStory(id); nav.navigate("story") },
                             onOpenStudy = { id -> nav.navigate("study/$id") },
+                            onOpenProject = { id -> nav.navigate("project/$id") },
                             onOpenTopic = { id -> vm.openTopic(id); nav.navigate("topic") },
                             onNewTopic = { nav.navigate("topic_new") },
                             onFavoriteFeed = { f -> vm.setFilter(f); nav.popBackStack("feed", inclusive = false) },
@@ -225,6 +226,20 @@ class MainActivity : ComponentActivity() {
                     composable("sources") { SourcesScreen(vm, onBack = { nav.popBackStack() }, onYoutube = { nav.navigate("youtube_login") }, onLogin = { id -> nav.navigate("source_login/$id") }) }
                     composable("source_login/{id}") { e ->
                         net.jandev.parallax.ui.SourceLoginScreen(vm, e.arguments?.getString("id")?.toIntOrNull() ?: -1, onBack = { nav.popBackStack() })
+                    }
+                    composable("project/{id}") { e ->
+                        net.jandev.parallax.ui.ProjectScreen(
+                            vm, e.arguments?.getString("id")?.toLongOrNull() ?: -1L,
+                            net.jandev.parallax.ui.ProjectNav(
+                                story = { id -> vm.openStory(id); nav.navigate("story") },
+                                topic = { id -> vm.openTopic(id); nav.navigate("topic") },
+                                dossier = { id -> vm.openDossier(id); nav.navigate("dossier") },
+                                chat = { id -> vm.openChat(id); nav.navigate("chat") },
+                                study = { id -> nav.navigate("study/$id") },
+                                actor = { n -> nav.navigate("actor/" + android.net.Uri.encode(n)) },
+                            ),
+                            onBack = { nav.popBackStack() },
+                        )
                     }
                     composable("actor/{name}") { e ->
                         net.jandev.parallax.ui.ActorScreen(

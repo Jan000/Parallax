@@ -101,19 +101,21 @@ fun LibraryScreen(
     onFavoriteFeed: (String) -> Unit,
     onTopicSettings: (Long) -> Unit,
     onOpenStudy: (Long) -> Unit = {},
+    onOpenProject: (Long) -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(0) }
     Scaffold(topBar = { SimpleTopBar("Bibliothek", onBack) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            TabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.background) {
-                listOf("Analysen", "Gemerkt", "Themen", "Studien").forEachIndexed { i, t ->
+            androidx.compose.material3.ScrollableTabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.background, edgePadding = 8.dp) {
+                listOf("Projekte", "Analysen", "Gemerkt", "Themen", "Studien").forEachIndexed { i, t ->
                     Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t, maxLines = 1, softWrap = false) })
                 }
             }
             when (tab) {
-                0 -> AnalysesTab(vm, onOpenStory, onOpenTopic, onNewTopic)
-                1 -> SavedTab(vm, onOpenStory)
-                2 -> FavoritesTab(vm, onFavoriteFeed, onTopicSettings)
+                0 -> ProjectsTab(vm, onOpenProject)
+                1 -> AnalysesTab(vm, onOpenStory, onOpenTopic, onNewTopic)
+                2 -> SavedTab(vm, onOpenStory)
+                3 -> FavoritesTab(vm, onFavoriteFeed, onTopicSettings)
                 else -> StudiesTab(vm, onOpenStudy)
             }
         }

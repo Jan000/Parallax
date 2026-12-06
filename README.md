@@ -76,6 +76,10 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 - Werkzeuge dafür (`app/research/primary.py`): Eurostat (Suche, Daten, Ranglisten), abgeordnetenwatch (Abstimmungen je Fraktion, Abgeordnetenprofile mit Nebentätigkeiten), Faktenchecks, Wikipedia, Webseiten/PDFs lesen (`read_url`), Destatis und Bundestag-DIP mit Zugangsdaten.
 - Kosten mit Sonnet etwa 5–10 Cent je Prüfung.
 
+### Recherche-Projekte & Quellenverzeichnis
+- Bibliothek → Projekte: Ein Projekt bündelt Storys, Themen-Analysen, Dossiers, Gespräche, Studien, Akteure, Links und eigene Notizen. Hinzufügen über das Ordner-Symbol in Story, Themen-Analyse, Studie, Akteursprofil und Chat; der Recherche-Assistent kann nach Bestätigung ebenfalls Material und Notizen ablegen (`add_to_project`).
+- Quellenverzeichnis auf Knopfdruck in APA 7, Harvard, DIN ISO 690, BibTeX oder RIS (Zotero/Citavi), zum Kopieren oder Teilen. Es enthält die Artikel, auf die sich die Analysen stützen, Studien (Autoren, Zeitschrift, DOI) und Links; eigene KI-Analysen sind keine zitierfähigen Quellen. Code: `app/projects/service.py`, API `/projects`.
+
 ### Akteursprofile
 - Tippen auf einen Akteur in der Story (oder ein `parallax://actor/…`-Link im Chat) öffnet sein Profil für 7, 30 oder 90 Tage: Artikelzahl und Berichterstattung je Bubble, **Aussagen** (direkt und sinngemäß, mit Quelle, Datum und „prüfen →“), zugehörige Storys, oft gemeinsam genannte Akteure, dazu abgeordnetenwatch-Profil und Wikipedia-Kurzinfo.
 - Aussagen bestimmt Haiku aus den Textstellen mit dem Namen; der Server prüft, dass jede Aussage wörtlich im Artikel steht. ≈ 0,2 Cent je Profil, 6 Stunden zwischengespeichert (`app/research/actors.py`, Tabelle `actor_profiles`). Chat-Werkzeug `actor_profile`.
@@ -505,8 +509,8 @@ Zielgruppen: Studierende, Privatnutzer, Creator, die über Politik aufklären. R
 - [x] A7 **Akteursprofile:** Wer hat wann was gesagt (Personen, Parteien), belegt mit Zitaten.
 
 **Stufe 2: Themenaufarbeitung und Ausgaben**
-- [ ] B8 **Recherche-Projekte:** Chats, Storys, Studien, Zahlen und Notizen je Thema bündeln.
-- [ ] B9 **Für Studierende:** Quellenverzeichnis (APA, Harvard, DIN), Export für Zotero (BibTeX/RIS), Gliederungshilfe, Medienkompetenz-Erklärungen.
+- [x] B8 **Recherche-Projekte:** Chats, Storys, Studien, Zahlen und Notizen je Thema bündeln.
+- [x] B9 **Für Studierende:** Quellenverzeichnis (APA, Harvard, DIN), Export für Zotero (BibTeX/RIS). Offen: Gliederungshilfe, Medienkompetenz-Erklärungen.
 - [ ] B10 **Creator-Modus:** Sprechskript 30/60/90 s aus belegten Fakten, teilbare Karten (belegt/umstritten) mit Quellen, Quellenblatt für die Videobeschreibung, Neutralitätscheck des eigenen Skripts.
 - [ ] B11 **Erklärstufen** (einfach / Standard / Experte), Begriffsglossar, „Was bisher geschah“.
 - [ ] B12 **Grafiken:** Bubble-Abdeckung, Zeitachsen, Statistik-Diagramme als Bild exportierbar.
