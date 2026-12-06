@@ -56,6 +56,22 @@ class SearchArticles(BaseModel):
     limit: int = Field(20, ge=1, le=50)
 
 
+class SearchStudies(BaseModel):
+    query: str = Field(min_length=3, description="Suchbegriffe; Fachbegriffe auf Englisch finden meist mehr")
+    from_year: int | None = Field(None, ge=1900, le=2100)
+    to_year: int | None = Field(None, ge=1900, le=2100)
+    kind: Literal["all", "peer_reviewed", "preprint", "review"] = Field("all", description="peer_reviewed = Zeitschriftenartikel; review = Übersichtsarbeiten/Meta-Analysen")
+    open_access: bool = Field(False, description="nur frei zugängliche Volltexte")
+    sort: Literal["relevance", "cited", "recent"] = "relevance"
+    limit: int = Field(8, ge=1, le=15)
+
+
+class StudyId(BaseModel):
+    study_id: str = Field(description="OpenAlex-ID (z. B. W4404654398) oder DOI")
+    fulltext: bool = Field(False, description="Open-Access-Volltext laden (PDF/HTML), sonst nur Metadaten und Abstract")
+    max_chars: int = Field(12000, ge=2000, le=40000)
+
+
 class ArticleId(BaseModel):
     article_id: int
     max_chars: int = Field(6000, ge=500, le=20000)
@@ -198,6 +214,26 @@ async def get_article(s: AsyncSession, a: ArticleId, ctx: dict) -> dict:
         "text_kind": "transcript" if art.transcript_state == "done" else ("teaser" if art.is_teaser_only else "fulltext"),
         "text": body[: a.max_chars], "truncated": len(body) > a.max_chars,
     }
+
+
+async def search_studies(s: AsyncSession, a: SearchStudies, ctx: dict) -> dict:
+    from app.research import studies
+
+    try:
+        res = await studies.search(a.query, from_year=a.from_year, to_year=a.to_year, kind=a.kind, open_access=a.open_access, sort=a.sort, limit=a.limit)
+    except studies.StudyError as e:
+        return {"error": str(e)}
+    res["hint"] = "Quelle: OpenAlex. citation_percentile = Zitationen im Vergleich zu Arbeiten gleichen Fachs und Jahrgangs. Details/Volltext mit get_study."
+    return res
+
+
+async def get_study(s: AsyncSession, a: StudyId, ctx: dict) -> dict:
+    from app.research import studies
+
+    try:
+        return await studies.get(a.study_id, fulltext=a.fulltext, max_chars=a.max_chars)
+    except studies.StudyError as e:
+        return {"error": str(e)}
 
 
 async def topic_overview(s: AsyncSession, a: Empty, ctx: dict) -> dict:
@@ -379,6 +415,8 @@ TOOLS: list[Tool] = [
     Tool("get_story", "read", StoryId, "Details einer Story: Abdeckung je Bubble, Originalartikel mit URLs, vorhandene Analyse samt Stand (Datum, Modell, Datenbasis, neuere Artikel).", "Lese Story", get_story),
     Tool("search_articles", "read", SearchArticles, "Einzelne Artikel/Videos/Podcasts per Volltext suchen, optional je Bubble oder Medientyp.", "Suche Artikel", search_articles),
     Tool("get_article", "read", ArticleId, "Volltext bzw. Transkript eines Artikels/Videos/Podcasts lesen.", "Lese Artikel", get_article),
+    Tool("search_studies", "read", SearchStudies, "Wissenschaftliche Studien suchen (OpenAlex: Zeitschriftenartikel, Preprints, Reviews). Liefert Art, Studiendesign, Zitationen, Geldgeber, Rückzüge, Abstract-Auszug, DOI-Link.", "Suche Studien", search_studies),
+    Tool("get_study", "read", StudyId, "Eine Studie im Detail: vollständiger Abstract, optional frei zugänglicher Volltext.", "Lese Studie", get_study),
     Tool("topic_overview", "read", Empty, "Alle aktuellen Dachthemen je Ressort (Überblick über die Nachrichtenlage).", "Lese Themenübersicht", topic_overview),
     Tool("get_topic_group", "read", GroupId, "Storys eines Dachthemas.", "Lese Dachthema", get_topic_group),
     Tool("list_analyses", "read", ListAnalyses, "Zuletzt erstellte Story- oder Themen-Analysen auflisten.", "Liste Analysen", list_analyses),
@@ -403,7 +441,7 @@ def definitions() -> list[dict]:
 def label_for(name: str, inp: dict) -> str:
     t = BY_NAME.get(name)
     base = t.label if t else name
-    hint = inp.get("query") or inp.get("story_id") or inp.get("article_id") or inp.get("dossier_id") or inp.get("topic_id") or inp.get("group_id")
+    hint = inp.get("query") or inp.get("study_id") or inp.get("story_id") or inp.get("article_id") or inp.get("dossier_id") or inp.get("topic_id") or inp.get("group_id")
     return f"{base}: {hint}" if hint else base
 
 

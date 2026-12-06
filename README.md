@@ -62,6 +62,7 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 
 ### Recherche-Assistent (LLM, optional)
 - **Chat mit Werkzeugen:** Claude durchsucht Storys, Artikel und Transkripte (Volltext und semantisch), liest Analysen, Dachthemen und Dossiers und antwortet mit Quellenlinks. Die Links kommen aus der Datenbank. Interne Verweise (`parallax://story/…`) öffnen direkt die App-Ansicht.
+- **Studien:** Über OpenAlex (kostenlos, rund 250 Mio. Arbeiten) sucht der Assistent wissenschaftliche Studien und ordnet sie ein: Art (begutachtet, Preprint, Review), Studiendesign, Zitationen im Fachvergleich, Geldgeber und Rückzüge. Frei zugängliche Volltexte lädt er über Europe PMC oder direkt als PDF/HTML (`app/research/studies.py`, curl_cffi mit Chrome-Fingerabdruck). Bot-Prüfseiten werden erkannt und nicht umgangen. Ohne API-Key gibt es ein gemeinsames Tageskontingent von etwa 100 Suchen; mit kostenlosem Key (`OPENALEX_API_KEY` in `deploy/.env`) etwa zehnmal so viel.
 - **Live:** Die Antwort wird gestreamt (SSE), die laufenden Werkzeuge erscheinen als Chips.
 - **Aktionen nur mit Bestätigung:** neue Story- oder Themen-Analyse, Dossier anlegen oder fortschreiben, Story merken. In der App erscheint eine Karte mit Kostenangebot und Modellwahl.
 - **PDF:** Analysen und das Gesprächsprotokoll lassen sich als Anhang öffnen oder teilen.
