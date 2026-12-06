@@ -93,6 +93,7 @@ data class Analysis(
     val thinking: String? = null,
     val thinkingDe: String? = null,
     val verification: Verification? = null,
+    val citedStudies: CitedStudies? = null,
 )
 
 @Serializable

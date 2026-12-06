@@ -25,3 +25,33 @@ data class EvidenceCheck(
     val quoteSimilarity: Double? = null,
 )
 
+
+/** Zitierte Studien/Berichte einer Story-Analyse (Server: app/research/cited.py). */
+@Serializable
+data class CitedStudies(val checkedAt: String? = null, val items: List<CitedItem> = emptyList())
+
+@Serializable
+data class CitedItem(
+    val kind: String,
+    val by: String = "",
+    val topic: String = "",
+    val finding: String = "",
+    val year: Int? = null,
+    val mentions: List<CitedMention> = emptyList(),
+    val study: CitedStudy? = null,
+)
+
+@Serializable
+data class CitedMention(val articleId: Long? = null, val source: String = "", val quote: String = "")
+
+@Serializable
+data class CitedStudy(
+    val id: String? = null,
+    val dbId: Long? = null,
+    val title: String? = null,
+    val year: Int? = null,
+    val url: String? = null,
+    val venue: String? = null,
+    val type: String? = null,
+    val evidence: StudyEvidence? = null,
+)

@@ -80,6 +80,7 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 - Nach jeder Story- und Themen-Analyse prüft ein günstiges Modell (Standard Haiku, eigenes Tagesbudget 0,30 €) jede Aussage gegen die verlinkten Artikel: belegt, teilweise, nicht belegt oder widersprochen, jeweils mit wörtlichem Beleg-Zitat.
 - Der Server kontrolliert, dass das Zitat tatsächlich im Artikel steht (leichte Abweichungen wie Beugungen ab 90 % Übereinstimmung). Erfundene Belege werden als „Beleg nicht auffindbar“ markiert.
 - Zitierte Formulierungen im Framing werden ohne KI wörtlich im Artikeltext gesucht.
+- **Zitierte Studien & Berichte:** Im selben Durchlauf werden Sätze, die sich auf Studien, Umfragen, Behördenberichte oder Gutachten berufen, ausgewertet (`app/research/cited.py`). Wissenschaftliche Studien werden in OpenAlex gesucht (gezielt über Autor bzw. Institution); ein Modell ordnet nur eindeutige Treffer zu. In der Story: Abschnitt „Zitierte Studien & Berichte“ mit Link zum Original und „Wiedergabe prüfen →“.
 - In der App: Zusammenfassung unter dem Analyse-Stand, Prüfsiegel an jeder Aussage (Tippen zeigt Zitat und Quelle), Knopf zum Nachprüfen älterer Analysen. Kosten etwa 0,2–2 Cent je Analyse. Code: `app/verify/evidence.py`, API `POST /verify/{story|topic}/{id}`.
 
 ### Vorlesen & Audio-Briefings
@@ -496,7 +497,7 @@ Zielgruppen: Studierende, Privatnutzer, Creator, die über Politik aufklären. R
 - [x] A2 **Primärquellen:** Eurostat, abgeordnetenwatch (Abstimmungen, Abgeordnete), Wikipedia (Hintergrund), Webseiten/PDFs lesen. Destatis-Werte und Bundestag-DIP sind eingebaut, brauchen aber Zugangsdaten (`DESTATIS_USER`/`DESTATIS_PASSWORD`, `DIP_API_KEY`). Offen: Bundesagentur für Arbeit, Wahlergebnisse, Parteiprogramme.
 - [x] A3 **Faktenchecks:** tagesschau Faktenfinder (eigener Feed), CORRECTIV und Mimikama (Suche), optional Google Fact Check Tools (`GOOGLE_FACTCHECK_API_KEY`).
 - [x] A5 **Evidenzstufen** bei Studien (Meta-Analyse > Experiment > Beobachtung > Meinung) und Werkzeug „Forschungsstand“ (Konsens/Widersprüche).
-- [ ] A6 **Studien in Story-Analysen:** Wird in Artikeln „eine Studie“ zitiert, das Original suchen und die Wiedergabe prüfen.
+- [x] A6 **Studien in Story-Analysen:** Wird in Artikeln „eine Studie“ zitiert, das Original suchen und die Wiedergabe prüfen.
 - [ ] A7 **Akteursprofile:** Wer hat wann was gesagt (Personen, Parteien), belegt mit Zitaten.
 
 **Stufe 2: Themenaufarbeitung und Ausgaben**

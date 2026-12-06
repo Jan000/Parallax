@@ -53,7 +53,7 @@ import net.jandev.parallax.data.StoryPreview
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StoryScreen(vm: AppViewModel, onBack: () -> Unit, onAsk: (id: Long, title: String) -> Unit = { _, _ -> }, onListen: (Long) -> Unit = {}, onCheckClaim: (String) -> Unit = {}) {
+fun StoryScreen(vm: AppViewModel, onBack: () -> Unit, onAsk: (id: Long, title: String) -> Unit = { _, _ -> }, onListen: (Long) -> Unit = {}, onCheckClaim: (String) -> Unit = {}, onOpenStudy: (Long) -> Unit = {}) {
     val story by vm.story.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
     Scaffold(
@@ -85,14 +85,14 @@ fun StoryScreen(vm: AppViewModel, onBack: () -> Unit, onAsk: (id: Long, title: S
             when (val s = story) {
                 Load.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 is Load.Err -> Text(s.message, Modifier.align(Alignment.Center).padding(24.dp), color = MaterialTheme.colorScheme.error)
-                is Load.Ok -> StoryBody(s.value, bubbles, vm, onCheckClaim)
+                is Load.Ok -> StoryBody(s.value, bubbles, vm, onCheckClaim, onOpenStudy)
             }
         }
     }
 }
 
 @Composable
-private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, onCheckClaim: (String) -> Unit = {}) {
+private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, onCheckClaim: (String) -> Unit = {}, onOpenStudy: (Long) -> Unit = {}) {
     val ctx = LocalContext.current
     val analyzing by vm.analyzing.collectAsStateWithLifecycle()
     val bubbleById = bubbles.associateBy { it.id }
@@ -156,6 +156,7 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, o
                     SectionLabel("Framing je Bubble")
                     a.framing.forEachIndexed { i, f -> FramingItem(f, bubbles, byId, a.verification?.wording?.getOrNull(i)) }
                 }
+                CitedStudiesSection(a.citedStudies, onOpenStudy, onCheckClaim)
                 a.missingContext?.let {
                     SectionLabel("Fehlender Kontext")
                     Text(it, style = MaterialTheme.typography.bodyMedium)

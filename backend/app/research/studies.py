@@ -154,6 +154,27 @@ def summarize(w: dict, abstract_chars: int = 700) -> dict[str, Any]:
     return {k: v for k, v in out.items() if v not in (None, [], "")}
 
 
+async def search_by(s, query: str, *, author: str | None = None, institution: str | None = None,
+                    from_year: int | None = None, limit: int = 3) -> list[dict]:
+    """Gezielte Suche: Thema + Autor bzw. Institution (OpenAlex sucht Namen nicht im Volltext)."""
+    filters = ["is_paratext:false"] + ([f"from_publication_date:{from_year}-01-01"] if from_year else [])
+    if author:
+        a = await _get("/authors", {"search": author, "per_page": 1, "select": "id"})
+        if a.get("results"):
+            filters.append(f"authorships.author.id:{_short_id(a['results'][0])}")
+    elif institution:
+        i = await _get("/institutions", {"search": institution, "per_page": 1, "select": "id"})
+        if i.get("results"):
+            filters.append(f"authorships.institutions.id:{_short_id(i['results'][0])}")
+    if len(filters) == 1 + (1 if from_year else 0):
+        return []
+    d = await _get("/works", {"search": query, "filter": ",".join(filters), "per_page": limit, "select": FIELDS})
+    for w in d.get("results", []):
+        await _upsert(s, w, used=False)
+    await s.commit()
+    return [summarize(w) for w in d.get("results", [])]
+
+
 async def overview(s, query: str, *, from_year: int | None = None) -> dict:
     """Forschungsstand: Übersichtsarbeiten/Meta-Analysen, Experimente, meistzitierte und neueste Arbeiten – nach Evidenzstufe."""
     import asyncio

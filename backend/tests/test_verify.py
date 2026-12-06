@@ -29,3 +29,12 @@ def test_quote_fuzzy_inflection():
     text = "Die vom Landesverfassungsschutz als gesichert rechtsextremistisch eingestufte AfD in Sachsen-Anhalt verfügt über 39 Sitze."
     assert quote_fuzzy("vom Landesverfassungsschutz als gesichert rechtsextremistisch eingestuften AfD in Sachsen-Anhalt", text) >= 0.9
     assert quote_fuzzy("vom Bundesamt als harmlos und demokratisch eingestufte Partei in Bayern", text) < 0.9
+
+
+def test_study_mentions():
+    from app.research.cited import mentions
+
+    arts = [(1, "Q", "Kurz. Laut einer Studie des IW Köln verdienen Beschäftigte im Osten zehn Prozent weniger als im Westen. Das Wetter war schön und sonnig heute im ganzen Land."),
+            (2, "R", "Forscher der Universität Mannheim haben in einer Umfrage 2.000 Menschen befragt und Erstaunliches festgestellt.")]
+    m = mentions(arts)
+    assert [x[0] for x in m] == ["M1", "M2"] and m[0][1] == 1 and "IW Köln" in m[0][3]

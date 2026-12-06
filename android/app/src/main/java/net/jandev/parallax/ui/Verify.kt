@@ -113,3 +113,44 @@ fun VerificationSummary(v: Verification?, busy: Boolean, onVerify: () -> Unit) {
 /** Markierung für zitierte Formulierungen, die nicht wörtlich im Artikel stehen. */
 fun wordingText(words: List<String>, found: List<Boolean>?): String =
     words.mapIndexed { i, w -> "„$w“" + if (found != null && found.getOrNull(i) == false) " (so nicht im Text)" else "" }.joinToString(", ")
+
+
+private val KIND_LABEL = mapOf("studie" to "Studie", "umfrage" to "Umfrage", "behoerdenbericht" to "Behördenbericht", "gutachten" to "Gutachten", "sonstiges" to "Quelle")
+
+/** Abschnitt „Zitierte Studien & Berichte“: worauf sich die Artikel berufen, mit Link zum Original und Prüf-Einstieg. */
+@Composable
+fun CitedStudiesSection(c: net.jandev.parallax.data.CitedStudies?, onOpenStudy: (Long) -> Unit, onCheck: (String) -> Unit) {
+    val items = c?.items.orEmpty()
+    if (items.isEmpty()) return
+    val ctx = LocalContext.current
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Text("ZITIERTE STUDIEN & BERICHTE", style = MaterialTheme.typography.labelLarge, color = muted, modifier = Modifier.padding(top = 20.dp, bottom = 6.dp))
+    items.forEach { it ->
+        Column(Modifier.padding(vertical = 6.dp)) {
+            Text(
+                listOfNotNull(KIND_LABEL[it.kind] ?: it.kind, it.by.takeIf { b -> b.isNotBlank() && b != "nicht genannt" }, it.year?.toString()).joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium, color = muted,
+            )
+            Text(it.topic, style = MaterialTheme.typography.bodyMedium)
+            val src = it.mentions.map { m -> m.source }.distinct().joinToString(", ")
+            if (it.finding.isNotBlank()) Text("laut $src: ${it.finding}", style = MaterialTheme.typography.bodySmall, color = muted)
+            val st = it.study
+            if (st != null) {
+                Text(
+                    "Original: ${st.title}" + (st.year?.let { y -> " ($y)" } ?: "") + (st.evidence?.level?.let { lv -> " · Evidenzstufe $lv" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.padding(top = 2.dp).clickable { st.dbId?.let(onOpenStudy) ?: st.url?.let { u -> openUrl(ctx, u) } },
+                )
+            } else if (it.kind == "studie") {
+                Text("Originalstudie nicht eindeutig gefunden.", style = MaterialTheme.typography.labelSmall, color = muted)
+            }
+            Text(
+                "Wiedergabe prüfen →", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 2.dp).clickable {
+                    onCheck("Laut $src ergab ${KIND_LABEL[it.kind] ?: "eine Quelle"}${it.by.takeIf { b -> b.isNotBlank() && b != "nicht genannt" }?.let { b -> " von $b" } ?: ""} zum Thema „${it.topic}“: ${it.finding}")
+                },
+            )
+        }
+    }
+    Text("Automatisch aus den Artikeltexten ermittelt; die Zuordnung zum Original prüft ein KI-Modell und lässt sie im Zweifel weg.", style = MaterialTheme.typography.labelSmall, color = muted)
+}

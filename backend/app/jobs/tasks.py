@@ -162,6 +162,13 @@ async def run_verification(kind: str, analysis_id: int) -> None:
         await verify_analysis(kind, analysis_id)
     except Exception:
         log.exception("verification %s %s failed", kind, analysis_id)
+    if kind == "story":
+        from app.research.cited import link_studies
+
+        try:
+            await link_studies(analysis_id)
+        except Exception:
+            log.exception("cited studies %s failed", analysis_id)
 
 
 @app.task(queue="llm", queueing_lock="grouping", pass_context=False)

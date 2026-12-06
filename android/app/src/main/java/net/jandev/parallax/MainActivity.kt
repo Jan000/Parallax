@@ -163,7 +163,7 @@ class MainActivity : ComponentActivity() {
                             onDeleted = { vm.closeDossier(); nav.popBackStack("dossiers", inclusive = false) },
                         )
                     }
-                    composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }, onAsk = { id, t -> ask("story", id, t) }, onListen = { id -> vm.listen("story", id) }, onCheckClaim = { checkClaim(it) }) }
+                    composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }, onAsk = { id, t -> ask("story", id, t) }, onListen = { id -> vm.listen("story", id) }, onCheckClaim = { checkClaim(it) }, onOpenStudy = { nav.navigate("study/$it") }) }
                     composable("settings") {
                         SettingsScreen(
                             vm,

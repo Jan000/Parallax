@@ -191,6 +191,7 @@ class StoryAnalysis(Base):
     thinking: Mapped[str | None] = mapped_column(Text)  # Zusammenfassung des Denkprozesses (von der API)
     thinking_de: Mapped[str | None] = mapped_column(Text)  # auf Wunsch übersetzt (die API liefert sie meist englisch)
     verification: Mapped[dict | None] = mapped_column(JSONB)  # Belegprüfung (app/verify/evidence.py)
+    cited_studies: Mapped[dict | None] = mapped_column(JSONB)  # zitierte Studien/Berichte (app/research/cited.py)
     created_at: Mapped[datetime] = _now()
 
 

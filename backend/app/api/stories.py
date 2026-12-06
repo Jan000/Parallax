@@ -83,6 +83,7 @@ class AnalysisOut(BaseModel):
     thinking: str | None = None
     thinking_de: str | None = None
     verification: dict | None = None
+    cited_studies: dict | None = None
 
 
 class StoryDetail(StoryCard):
