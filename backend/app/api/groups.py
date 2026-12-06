@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.stories import StoryCard, _cards
@@ -15,8 +15,9 @@ from app.db.session import get_session
 
 router = APIRouter(tags=["overview"])
 
-TOP_GROUPS = 6  # „Wichtigste Themen“ oben
+TOP_STORIES = 5  # „Wichtigste Meldungen“ oben (einzelne Storys, damit Großereignisse nicht im Dachthema versinken)
 PREVIEW_STORIES = 3
+SINGLES_PER_SECTION = 30
 
 
 class GroupCoverage(BaseModel):
@@ -30,83 +31,103 @@ class GroupCard(BaseModel):
     id: int
     label: str
     category: str
-    story_count: int
-    source_count: int
+    story_count: int  # alle Storys des Dachthemas (bis 7 Tage)
+    recent_count: int  # davon im gewählten Zeitraum
+    source_count: int  # Quellen im gewählten Zeitraum
     relevance: float
     last_updated: datetime | None
     coverage: list[GroupCoverage]
-    stories: list[StoryCard]  # die wichtigsten (max. 3)
+    stories: list[StoryCard]  # relevanteste aktuelle Storys (max. 3)
 
 
 class Section(BaseModel):
     title: str
     groups: list[GroupCard]
+    singles: list[StoryCard]  # Einzelmeldungen (relevanteste zuerst)
+    singles_total: int
 
 
 class Overview(BaseModel):
+    top_stories: list[StoryCard]
     sections: list[Section]
     ungrouped: list[StoryCard]  # noch nicht eingeordnete Storys mit vielen Quellen
     grouping_enabled: bool
     last_run_at: datetime | None
 
 
+def _aggregate(cards: list[StoryCard]) -> list[GroupCoverage]:
+    """Abdeckung je Bubble über alle Storys: höchste Abdeckung, Quellen/Artikel summiert."""
+    agg: dict[int, GroupCoverage] = {}
+    for card in cards:
+        for c in card.coverage:
+            a = agg.get(c.bubble_id)
+            if a is None:
+                agg[c.bubble_id] = GroupCoverage(bubble_id=c.bubble_id, coverage=c.coverage, source_count=c.source_count, article_count=c.article_count)
+            else:
+                a.coverage = max(a.coverage, c.coverage)
+                a.source_count += c.source_count
+                a.article_count += c.article_count
+    return sorted(agg.values(), key=lambda c: c.bubble_id)
+
+
 @router.get("/overview", response_model=Overview)
 async def overview(hours: int = Query(24, ge=6, le=168), min_sources: int = Query(2, ge=1), s: AsyncSession = Depends(get_session)):
     since = datetime.now(UTC) - timedelta(hours=hours)
-    groups = (
-        await s.scalars(select(StoryGroup).where(StoryGroup.status == "active", StoryGroup.last_updated >= since).order_by(StoryGroup.relevance.desc()))
-    ).all()
-    gids = [g.id for g in groups]
-    stories = (
+    recent = (
         await s.scalars(
-            select(Story).where(Story.group_id.in_(gids or [0]), Story.status == "active", Story.source_count >= min_sources)
+            select(Story).where(Story.status == "active", Story.last_updated >= since, Story.source_count >= min_sources)
             .order_by(Story.relevance_score.desc())
         )
     ).all()
+    gids = {st.group_id for st in recent if st.group_id}
+    groups = (await s.scalars(select(StoryGroup).where(StoryGroup.id.in_(gids or {0}), StoryGroup.status == "active").order_by(StoryGroup.relevance.desc()))).all()
     by_group: dict[int, list[Story]] = {}
-    for st in stories:
-        by_group.setdefault(st.group_id, []).append(st)
-    preview = [st for g in groups for st in by_group.get(g.id, [])]
-    cards = {c.id: c for c in await _cards(s, preview)}
+    singles: dict[str, list[Story]] = {}
+    ungrouped: list[Story] = []
+    for st in recent:
+        if st.group_id:
+            by_group.setdefault(st.group_id, []).append(st)
+        elif st.category:
+            singles.setdefault(st.category, []).append(st)
+        elif st.source_count >= 3:
+            ungrouped.append(st)
+    top = [st for st in recent if st.is_top][:TOP_STORIES] or list(recent[:TOP_STORIES])
+    totals = dict((await s.execute(
+        select(Story.group_id, func.count()).where(Story.group_id.in_(gids or {0}), Story.status == "active").group_by(Story.group_id)
+    )).all())
 
-    out_groups: list[GroupCard] = []
+    need = {st.id: st for st in top}
+    for g in groups:
+        for st in by_group.get(g.id, []):
+            need[st.id] = st  # alle für die Abdeckung, Vorschau nur die ersten
+    for lst in singles.values():
+        for st in lst[:SINGLES_PER_SECTION]:
+            need[st.id] = st
+    for st in ungrouped[:20]:
+        need[st.id] = st
+    cards = {c.id: c for c in await _cards(s, list(need.values()))}
+
+    out_groups: dict[str, list[GroupCard]] = {}
     for g in groups:
         members = by_group.get(g.id, [])
         if not members:
             continue
-        # Abdeckung je Bubble über alle Storys des Themas: höchste Abdeckung, Quellen/Artikel summiert
-        agg: dict[int, GroupCoverage] = {}
-        for st in members:
-            for c in cards[st.id].coverage:
-                a = agg.get(c.bubble_id)
-                if a is None:
-                    agg[c.bubble_id] = GroupCoverage(bubble_id=c.bubble_id, coverage=c.coverage, source_count=c.source_count, article_count=c.article_count)
-                else:
-                    a.coverage = max(a.coverage, c.coverage)
-                    a.source_count += c.source_count
-                    a.article_count += c.article_count
-        out_groups.append(GroupCard(
-            id=g.id, label=g.label, category=g.category, story_count=len(members), source_count=g.source_count, relevance=g.relevance,
-            last_updated=g.last_updated, coverage=sorted(agg.values(), key=lambda c: c.bubble_id),
-            stories=[cards[st.id] for st in members[:PREVIEW_STORIES]],
+        mc = [cards[st.id] for st in members]
+        out_groups.setdefault(g.category, []).append(GroupCard(
+            id=g.id, label=g.label, category=g.category, story_count=totals.get(g.id, len(members)), recent_count=len(members),
+            source_count=g.source_count, relevance=g.relevance, last_updated=g.last_updated, coverage=_aggregate(mc), stories=mc[:PREVIEW_STORIES],
         ))
-    top = out_groups[:TOP_GROUPS]
-    top_ids = {g.id for g in top}
-    sections = [Section(title="Wichtigste Themen", groups=top)] if top else []
+    sections = []
     for cat in CATEGORIES:
-        lst = [g for g in out_groups if g.category == cat and g.id not in top_ids]
-        if lst:
-            sections.append(Section(title=cat, groups=lst))
-
-    ungrouped = (
-        await s.scalars(
-            select(Story).where(Story.status == "active", Story.group_id.is_(None), Story.source_count >= max(3, min_sources), Story.last_updated >= since)
-            .order_by(Story.relevance_score.desc()).limit(20)
-        )
-    ).all()
+        gl, sl = out_groups.get(cat, []), singles.get(cat, [])
+        if gl or sl:
+            sections.append(Section(title=cat, groups=gl, singles=[cards[st.id] for st in sl[:SINGLES_PER_SECTION]], singles_total=len(sl)))
+    # feste Ressort-Reihenfolge (Orientierung); Wichtiges steht ohnehin oben unter „Wichtigste Meldungen“
     cfg = await s.get(LlmSettings, 1)
-    return Overview(sections=sections, ungrouped=await _cards(s, list(ungrouped)),
-                    grouping_enabled=bool(cfg and cfg.grouping_enabled and cfg.enabled), last_run_at=cfg.grouping_last_run_at if cfg else None)
+    return Overview(
+        top_stories=[cards[st.id] for st in top], sections=sections, ungrouped=[cards[st.id] for st in ungrouped[:20]],
+        grouping_enabled=bool(cfg and cfg.grouping_enabled and cfg.enabled), last_run_at=cfg.grouping_last_run_at if cfg else None,
+    )
 
 
 @router.get("/groups/{group_id}")

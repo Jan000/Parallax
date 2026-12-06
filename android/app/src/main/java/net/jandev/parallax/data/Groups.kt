@@ -8,6 +8,7 @@ data class GroupCard(
     val label: String,
     val category: String,
     val storyCount: Int,
+    val recentCount: Int = 0,
     val sourceCount: Int,
     val relevance: Double = 0.0,
     val lastUpdated: String? = null,
@@ -16,10 +17,16 @@ data class GroupCard(
 )
 
 @Serializable
-data class OverviewSection(val title: String, val groups: List<GroupCard>)
+data class OverviewSection(
+    val title: String,
+    val groups: List<GroupCard> = emptyList(),
+    val singles: List<StoryCard> = emptyList(),
+    val singlesTotal: Int = 0,
+)
 
 @Serializable
 data class Overview(
+    val topStories: List<StoryCard> = emptyList(),
     val sections: List<OverviewSection> = emptyList(),
     val ungrouped: List<StoryCard> = emptyList(),
     val groupingEnabled: Boolean = true,

@@ -1,11 +1,14 @@
-"""Themen-Gruppierung für die Startseite.
+"""Themen-Einordnung für die Startseite: Ressort → Dachthema → Story.
 
-Ein LLM (Standard: Haiku) ordnet neue Storys bestehenden oder neuen übergeordneten Themen zu und markiert
-Dubletten. Das lokale Embedding allein trennt „dasselbe Ereignis“ nicht zuverlässig von „ähnlichem Thema“
-(gemessen 12/2026: AUC 0,80) – innerhalb eines Themas ist eine lockerere Zusammenführung aber sicher, weil
-fremde Ereignisse mit zufällig ähnlichen Vektoren dort nicht landen.
+- Dachthema: langlebiger Schauplatz/Handlungsstrang („Fußball-Bundesliga“, „Ukraine-Krieg“), bleibt über Tage/Wochen
+  dieselbe ID; entsteht erst ab zwei Storys, wird nach DACH_OPEN_H ohne neue Storys archiviert.
+- Einzelmeldung: Story ohne passendes Dachthema, nur einem Ressort zugeordnet; kann später mit einer neuen Story
+  zusammen ein Dachthema bilden (die jüngsten Einzelmeldungen werden dem Modell dafür mitgeschickt).
+- Dubletten: das lokale Embedding allein trennt „dasselbe Ereignis“ nicht zuverlässig von „ähnlichem Thema“
+  (gemessen 12/2026: AUC 0,80). Zusammengeführt wird daher nur innerhalb eines Dachthemas (Schwelle) oder bei
+  vom Modell markierten Dubletten (etwas lockerere Schwelle).
 
-Inkrementell: Jeder Lauf schickt nur noch nicht eingeordnete Storys plus eine kompakte Liste der offenen Themen.
+Inkrementell: Jeder Lauf schickt nur noch nicht eingeordnete Storys plus kompakte Listen der Dachthemen/Einzelmeldungen.
 """
 
 import asyncio
@@ -25,20 +28,22 @@ log = logging.getLogger(__name__)
 PURPOSE = "story_grouping"
 CATEGORIES = ["Politik Deutschland", "International", "Wirtschaft", "Gesellschaft", "Wissenschaft & Technik", "Kultur & Medien", "Sport", "Panorama"]
 STORY_WINDOW_H = 48  # nur Storys mit Aktivität in diesem Zeitraum werden eingeordnet
-GROUP_OPEN_H = 72  # Themen ohne neue Storys so lange offen, danach archiviert
-MAX_OPEN_GROUPS = 90  # so viele offene Themen bekommt das Modell zur Auswahl
+DACH_OPEN_H = 168  # Dachthemen ohne neue Storys so lange offen, danach archiviert
+SINGLES_H = 24  # Einzelmeldungen dieses Zeitraums kann das Modell in neue Dachthemen ziehen
+MAX_SINGLES = 60
 DUP_SLACK = 0.03  # vom Modell als Dublette markierte Paare dürfen so viel unter der Schwelle liegen
 
 
-class NewGroup(BaseModel):
-    key: str = Field(description="Platzhalter für ein neues Thema: N1, N2, …")
-    label: str = Field(description="Kurzer, neutraler Themenname, 1–5 Wörter, z. B. „Landtagswahl Sachsen-Anhalt“")
+class NewTopic(BaseModel):
+    key: str = Field(description="Platzhalter für ein neues Dachthema: N1, N2, …")
+    label: str = Field(description="Kurzer, neutraler Name des Dachthemas, 1–4 Wörter, z. B. „Fußball-Bundesliga“")
     category: str = Field(description="Ressort, genau eines aus der Liste")
 
 
 class Assignment(BaseModel):
     story: int = Field(description="Story-ID")
-    group: str = Field(description="G<ID> eines bestehenden Themas oder Platzhalter N<k> eines neuen Themas")
+    target: str = Field(description="G<ID> (bestehendes Dachthema), N<k> (neues Dachthema) oder E (Einzelmeldung)")
+    category: str = Field(description="Ressort der Story, genau eines aus der Liste")
 
 
 class Duplicate(BaseModel):
@@ -46,148 +51,70 @@ class Duplicate(BaseModel):
 
 
 class GroupingOut(BaseModel):
-    new_groups: list[NewGroup]
+    new_topics: list[NewTopic]
     assignments: list[Assignment]
     duplicates: list[Duplicate]
 
 
-SYSTEM_PROMPT = f"""Du ordnest Nachrichten-Storys übergeordneten Themen zu, damit eine Startseite verwandte Meldungen bündeln kann.
+SYSTEM_PROMPT = f"""Du ordnest Nachrichten-Storys für eine Startseite ein: Ressort → Dachthema → Story.
 
-- Ein Thema bündelt Storys zum selben konkreten Geschehen oder Handlungsstrang (z. B. „Landtagswahl Sachsen-Anhalt“, „Ukraine-Krieg“, „Wetten, dass..? mit den Kaulitz-Brüdern“, „Bundesliga, 14. Spieltag“).
-- KEINE Sammelthemen nach Ressort oder Art („Unfälle“, „Gesundheit“, „Trump-Regierung“, „Panorama“): Verschiedene Unfälle, Studien oder Einzelentscheidungen sind verschiedene Themen. Eine Story ohne passenden Partner bekommt ein eigenes Thema.
-- Ordne eine Story einem bestehenden Thema (G…) zu, wenn sie dazugehört; sonst lege ein neues an (N1, N2, …) mit kurzem, neutralem Namen und Ressort aus: {", ".join(CATEGORIES)}.
-- Dubletten: Gruppen von Storys, die exakt dasselbe Ereignis beschreiben (gleiche Meldung aus verschiedenen Quellen, etwa „Ralph Siegel gestorben“ zweimal). Andere Aspekte desselben Themas sind KEINE Dubletten.
-- Jede neue Story genau einmal zuordnen. Namen auf Deutsch."""
-
-
-def _usage_today_q(day0: datetime):
-    return select(func.coalesce(func.sum(LlmUsage.cost_eur), 0)).where(LlmUsage.purpose == PURPOSE, LlmUsage.ts >= day0)
+Dachthema = Schauplatz oder Handlungsstrang, der über Tage oder Wochen trägt und viele verschiedene Ereignisse umfasst, z. B. „Fußball-Bundesliga“, „Ski-Weltcup“, „Ukraine-Krieg“, „Nahost-Konflikt“, „Iran-Krieg“, „US-Politik unter Trump“, „Landtagswahl Sachsen-Anhalt“, „Rentenreform“, „Deutsche Autoindustrie“.
+- NICHT nach Art der Meldung bündeln: „Unfälle“, „Kriminalität“, „Gesundheit“, „Wetter“, „Todesfälle“ sind keine Dachthemen.
+- Bestehende Dachthemen (G…) klar bevorzugen; Namen bleiben, wie sie sind.
+- Ein neues Dachthema (N1, N2, …) nur, wenn mindestens ZWEI Storys dazugehören – neue Storys oder bisherige Einzelmeldungen (die du dafür ebenfalls zuordnen darfst).
+- Höchstens etwa 10 Dachthemen je Ressort. Eine Story ohne passendes Dachthema ist eine Einzelmeldung (Ziel „E“).
+- Jede neue Story genau einmal zuordnen und ihr Ressort angeben ({", ".join(CATEGORIES)}). Bisherige Einzelmeldungen nur nennen, wenn sie in ein Dachthema wechseln.
+- Dubletten: Gruppen von Storys (auch über die Listen hinweg), die exakt dasselbe Ereignis beschreiben. Andere Aspekte desselben Themas sind KEINE Dubletten.
+- Namen auf Deutsch."""
 
 
 async def spent_today(s) -> Decimal:
     from app.llm.budget import period_starts
 
     day0, _ = period_starts()
-    return Decimal(str(await s.scalar(_usage_today_q(day0)) or 0))
+    v = await s.scalar(select(func.coalesce(func.sum(LlmUsage.cost_eur), 0)).where(LlmUsage.purpose == PURPOSE, LlmUsage.ts >= day0))
+    return Decimal(str(v or 0))
 
 
-async def _open_groups(s) -> list[tuple[StoryGroup, list[str]]]:
-    since = datetime.now(UTC) - timedelta(hours=GROUP_OPEN_H)
+async def _open_topics(s) -> list[tuple[StoryGroup, list[str]]]:
+    since = datetime.now(UTC) - timedelta(hours=DACH_OPEN_H)
     groups = (
-        await s.scalars(
-            select(StoryGroup).where(StoryGroup.status == "active", StoryGroup.last_updated >= since).order_by(StoryGroup.relevance.desc()).limit(MAX_OPEN_GROUPS)
-        )
+        await s.scalars(select(StoryGroup).where(StoryGroup.status == "active", StoryGroup.last_updated >= since).order_by(StoryGroup.category, StoryGroup.relevance.desc()))
     ).all()
     out = []
     for g in groups:
         titles = (
-            await s.scalars(select(Story.title).where(Story.group_id == g.id, Story.status == "active").order_by(Story.relevance_score.desc()).limit(3))
+            await s.scalars(select(Story.title).where(Story.group_id == g.id, Story.status == "active").order_by(Story.last_updated.desc()).limit(2))
         ).all()
         out.append((g, [t for t in titles if t]))
     return out
 
 
-def build_prompt(groups: list[tuple[StoryGroup, list[str]]], stories: list[Story]) -> str:
-    parts = []
-    if groups:
-        parts.append("BESTEHENDE THEMEN:")
-        for g, titles in groups:
-            parts.append(f"[G{g.id}] {g.label} ({g.category}): " + " | ".join(t[:90] for t in titles))
-    else:
-        parts.append("BESTEHENDE THEMEN: keine")
-    parts.append("\nNEUE STORYS (ID, Quellenzahl, Titel | wichtige Namen):")
-    for st in stories:
-        parts.append(f"[{st.id}] ({st.source_count} Quellen) {st.title or ''} | {', '.join((st.top_entities or [])[:4])}")
-    return "\n".join(parts)
-
-
-async def _links(s, ids: list[int]) -> dict[tuple[int, int], float]:
-    """Average-Linkage aller Story-Paare innerhalb eines Themas (mittlere Ähnlichkeit aller Artikelpaare)."""
-    if len(ids) < 2:
-        return {}
+async def _recent_singles(s, exclude: set[int]) -> list[Story]:
+    since = datetime.now(UTC) - timedelta(hours=SINGLES_H)
     rows = (
-        await s.execute(
-            text(
-                """SELECT x.story_id AS a, y.story_id AS b, avg(1 - (x.embedding <=> y.embedding)) AS link
-                   FROM articles x JOIN articles y ON x.story_id < y.story_id
-                   WHERE x.story_id = ANY(:ids) AND y.story_id = ANY(:ids)
-                   GROUP BY x.story_id, y.story_id"""
-            ),
-            {"ids": ids},
+        await s.scalars(
+            select(Story).where(Story.status == "active", Story.group_id.is_(None), Story.category.is_not(None), Story.last_updated >= since)
+            .order_by(Story.relevance_score.desc()).limit(MAX_SINGLES)
         )
     ).all()
-    return {(r.a, r.b): float(r.link) for r in rows}
+    return [r for r in rows if r.id not in exclude]
 
 
-async def merge_in_groups(s, group_ids: set[int], threshold: float, llm_dups: set[frozenset[int]]) -> int:
-    """Dubletten innerhalb eines Themas zusammenführen (größere Story bleibt)."""
-    from app.cluster.clusterer import merge_into, refresh_story
-
-    merged = 0
-    touched: set[int] = set()
-    for gid in group_ids:
-        members = {st.id: st for st in (await s.scalars(select(Story).where(Story.group_id == gid, Story.status == "active"))).all()}
-        links = await _links(s, list(members))
-        alias: dict[int, int] = {}
-
-        def root(i: int) -> int:
-            while i in alias:
-                i = alias[i]
-            return i
-
-        for (a, b), link in sorted(links.items(), key=lambda kv: -kv[1]):
-            ok = link >= threshold or (frozenset((a, b)) in llm_dups and link >= threshold - DUP_SLACK)
-            if not ok:
-                continue
-            ra, rb = root(a), root(b)
-            if ra == rb:
-                continue
-            keep, drop = (ra, rb) if members[ra].article_count >= members[rb].article_count else (rb, ra)
-            await merge_into(s, keep, drop)
-            members[keep].article_count += members[drop].article_count
-            alias[drop] = keep
-            touched.add(keep)
-            merged += 1
-    for sid in touched:
-        await refresh_story(s, sid)
-    if touched:
-        await s.flush()
-    return merged
+def _line(st: Story) -> str:
+    return f"[{st.id}] ({st.source_count} Quellen) {st.title or ''} | {', '.join((st.top_entities or [])[:4])}"
 
 
-REFRESH_SQL = """
-UPDATE story_groups g SET
-  story_count = x.n, source_count = x.src, relevance = x.rel, last_updated = x.lu
-FROM (
-  SELECT st.group_id AS gid, count(DISTINCT st.id) AS n,
-         (SELECT count(DISTINCT a.source_id) FROM articles a JOIN stories s2 ON s2.id = a.story_id
-           WHERE s2.group_id = st.group_id AND s2.status = 'active') AS src,
-         coalesce(max(st.relevance_score), 0) + 0.15 * coalesce(sum(st.relevance_score), 0) AS rel,
-         max(st.last_updated) AS lu
-  FROM stories st WHERE st.status = 'active' AND st.group_id IS NOT NULL
-    AND (CAST(:ids AS bigint[]) IS NULL OR st.group_id = ANY(CAST(:ids AS bigint[])))
-  GROUP BY st.group_id
-) x WHERE g.id = x.gid
-"""
-
-
-async def refresh_groups(s, ids: list[int] | None = None) -> None:
-    """Kennzahlen der Themen neu berechnen; leere/alte Themen archivieren."""
-    await s.execute(text(REFRESH_SQL), {"ids": ids})
-    await s.execute(
-        text(
-            """UPDATE story_groups g SET status = 'archived'
-               WHERE g.status = 'active' AND (g.last_updated < now() - make_interval(hours => :h)
-                 OR NOT EXISTS (SELECT 1 FROM stories st WHERE st.group_id = g.id AND st.status = 'active'))"""
-        ),
-        {"h": GROUP_OPEN_H},
-    )
-
-
-async def refresh_all_groups() -> None:
-    async with SessionLocal() as s:
-        await refresh_groups(s)
-        await s.commit()
+def build_prompt(topics: list[tuple[StoryGroup, list[str]]], singles: list[Story], stories: list[Story]) -> str:
+    parts = ["BESTEHENDE DACHTHEMEN:" if topics else "BESTEHENDE DACHTHEMEN: keine"]
+    for g, titles in topics:
+        parts.append(f"[G{g.id}] {g.label} ({g.category}): " + " | ".join(t[:80] for t in titles))
+    if singles:
+        parts.append("\nBISHERIGE EINZELMELDUNGEN (nur zuordnen, wenn sie in ein Dachthema wechseln):")
+        parts += [f"{_line(st)} | {st.category}" for st in singles]
+    parts.append("\nNEUE STORYS:")
+    parts += [_line(st) for st in stories]
+    return "\n".join(parts)
 
 
 def _norm_category(c: str) -> str:
@@ -199,6 +126,144 @@ def _norm_category(c: str) -> str:
         if c and (c.lower() in cat.lower() or cat.lower().split()[0] in c.lower()):
             return cat
     return "Panorama"
+
+
+def plan_assignments(out: GroupingOut, new_ids: set[int], single_ids: set[int], existing: set[str]) -> tuple[dict[int, tuple[str, str]], dict[str, NewTopic]]:
+    """LLM-Ausgabe → {story_id: (ziel, ressort)} mit ziel = G<id> | N<k> | E. Neue Dachthemen mit weniger als zwei
+    Storys werden aufgelöst (Storys → Einzelmeldung). Nicht genannte neue Storys werden Einzelmeldungen."""
+    topics = {t.key.strip().upper(): t for t in out.new_topics if t.label.strip()}
+    plan: dict[int, tuple[str, str]] = {}
+    for a in out.assignments:
+        if a.story not in new_ids and a.story not in single_ids:
+            continue
+        tgt = re.sub(r"\s", "", a.target).upper()
+        if tgt.startswith("G"):
+            tgt = tgt if tgt in existing else "E"
+        elif tgt.startswith("N"):
+            tgt = tgt if tgt in topics else "E"
+        else:
+            tgt = "E"
+        if a.story in single_ids and tgt == "E":
+            continue  # bleibt einfach Einzelmeldung
+        plan.setdefault(a.story, (tgt, _norm_category(a.category)))
+    counts: dict[str, int] = {}
+    for tgt, _ in plan.values():
+        counts[tgt] = counts.get(tgt, 0) + 1
+    for sid, (tgt, cat) in list(plan.items()):
+        if tgt.startswith("N") and counts.get(tgt, 0) < 2:
+            if sid in single_ids:
+                del plan[sid]
+            else:
+                plan[sid] = ("E", cat)
+    for sid in new_ids:
+        plan.setdefault(sid, ("E", "Panorama"))
+    used = {tgt for tgt, _ in plan.values()}
+    return plan, {k: t for k, t in topics.items() if k in used}
+
+
+async def _pair_link(s, a: int, b: int) -> float:
+    v = await s.scalar(
+        text("SELECT avg(1 - (x.embedding <=> y.embedding)) FROM articles x, articles y WHERE x.story_id = :a AND y.story_id = :b"), {"a": a, "b": b}
+    )
+    return float(v or 0)
+
+
+async def _merge_pairs(s, pairs: list[tuple[float, int, int]]) -> int:
+    """Paare (Linkage, a, b) absteigend zusammenführen; größere Story bleibt."""
+    from app.cluster.clusterer import merge_into, refresh_story
+
+    if not pairs:
+        return 0
+    alias: dict[int, int] = {}
+
+    def root(i: int) -> int:
+        while i in alias:
+            i = alias[i]
+        return i
+
+    ids = {x for _, a, b in pairs for x in (a, b)}
+    size = dict((await s.execute(select(Story.id, Story.article_count).where(Story.id.in_(ids)))).all())
+    merged, touched = 0, set()
+    for _, a, b in sorted(pairs, reverse=True):
+        ra, rb = root(a), root(b)
+        if ra == rb:
+            continue
+        keep, drop = (ra, rb) if size.get(ra, 0) >= size.get(rb, 0) else (rb, ra)
+        await merge_into(s, keep, drop)
+        size[keep] = size.get(keep, 0) + size.get(drop, 0)
+        alias[drop] = keep
+        touched.add(keep)
+        merged += 1
+    for sid in touched:
+        await refresh_story(s, sid)
+    await s.flush()
+    return merged
+
+
+async def find_merges(s, group_ids: set[int], threshold: float, llm_dups: set[frozenset[int]]) -> list[tuple[float, int, int]]:
+    """Kandidaten: alle Paare innerhalb der Dachthemen über der Schwelle + vom Modell markierte Dubletten knapp darunter."""
+    pairs: dict[frozenset[int], tuple[float, int, int]] = {}
+    if group_ids:
+        rows = (
+            await s.execute(
+                text(
+                    """SELECT x.story_id AS a, y.story_id AS b, avg(1 - (x.embedding <=> y.embedding)) AS link
+                       FROM articles x JOIN articles y ON x.story_id < y.story_id
+                       JOIN stories sx ON sx.id = x.story_id JOIN stories sy ON sy.id = y.story_id
+                       WHERE sx.group_id = ANY(:g) AND sy.group_id = sx.group_id AND sx.status = 'active' AND sy.status = 'active'
+                       GROUP BY x.story_id, y.story_id"""
+                ),
+                {"g": list(group_ids)},
+            )
+        ).all()
+        for r in rows:
+            if float(r.link) >= threshold:
+                pairs[frozenset((r.a, r.b))] = (float(r.link), r.a, r.b)
+    for d in llm_dups:
+        if d in pairs or len(d) != 2:
+            continue
+        a, b = sorted(d)
+        link = await _pair_link(s, a, b)
+        if link >= threshold - DUP_SLACK:
+            pairs[d] = (link, a, b)
+    return list(pairs.values())
+
+
+REFRESH_SQL = """
+UPDATE story_groups g SET
+  story_count = x.n, source_count = x.src, relevance = x.rel, last_updated = x.lu
+FROM (
+  SELECT st.group_id AS gid, count(DISTINCT st.id) AS n,
+         (SELECT count(DISTINCT a.source_id) FROM articles a JOIN stories s2 ON s2.id = a.story_id
+           WHERE s2.group_id = st.group_id AND s2.status = 'active' AND s2.last_updated >= now() - interval '24 hours') AS src,
+         -- aktuelle Bedeutung: nur Storys der letzten 24 h zählen
+         coalesce(max(st.relevance_score) FILTER (WHERE st.last_updated >= now() - interval '24 hours'), 0)
+           + 0.15 * coalesce(sum(st.relevance_score) FILTER (WHERE st.last_updated >= now() - interval '24 hours'), 0) AS rel,
+         max(st.last_updated) AS lu
+  FROM stories st WHERE st.status = 'active' AND st.group_id IS NOT NULL
+    AND (CAST(:ids AS bigint[]) IS NULL OR st.group_id = ANY(CAST(:ids AS bigint[])))
+  GROUP BY st.group_id
+) x WHERE g.id = x.gid
+"""
+
+
+async def refresh_groups(s, ids: list[int] | None = None) -> None:
+    """Kennzahlen der Dachthemen neu berechnen; leere/alte archivieren."""
+    await s.execute(text(REFRESH_SQL), {"ids": ids})
+    await s.execute(
+        text(
+            """UPDATE story_groups g SET status = 'archived'
+               WHERE g.status = 'active' AND (g.last_updated < now() - make_interval(hours => :h)
+                 OR NOT EXISTS (SELECT 1 FROM stories st WHERE st.group_id = g.id AND st.status = 'active'))"""
+        ),
+        {"h": DACH_OPEN_H},
+    )
+
+
+async def refresh_all_groups() -> None:
+    async with SessionLocal() as s:
+        await refresh_groups(s)
+        await s.commit()
 
 
 _lock = asyncio.Lock()  # automatischer und manueller Lauf laufen im selben Worker-Prozess
@@ -246,7 +311,8 @@ async def _run_grouping(force: bool) -> dict:
         stories = (
             await s.scalars(
                 select(Story)
-                .where(Story.status == "active", Story.group_id.is_(None), Story.source_count >= cfg.grouping_min_sources, Story.last_updated >= since)
+                .where(Story.status == "active", Story.category.is_(None), Story.group_id.is_(None),
+                       Story.source_count >= cfg.grouping_min_sources, Story.last_updated >= since)
                 .order_by(Story.relevance_score.desc())
                 .limit(cfg.grouping_max_stories)
             )
@@ -254,9 +320,11 @@ async def _run_grouping(force: bool) -> dict:
         if not stories:
             await refresh_groups(s)
             return await done("Keine neuen Storys – nichts zu tun")
-        groups = await _open_groups(s)
-        user = build_prompt(groups, list(stories))
-        exp_out, _ = await expected_output(s, PURPOSE, cfg.grouping_model, None, 25 * len(stories) + 300)
+        topics = await _open_topics(s)
+        new_ids = {st.id for st in stories}
+        singles = await _recent_singles(s, new_ids)
+        user = build_prompt(topics, singles, list(stories))
+        exp_out, _ = await expected_output(s, PURPOSE, cfg.grouping_model, None, 30 * len(stories) + 400)
         res = await structured_call(
             s, cfg, system=SYSTEM_PROMPT, user=user, schema=GroupingOut, purpose=PURPOSE, model=cfg.grouping_model,
             max_tokens=min(32000, 120 * len(stories) + 8000), effort="low", expected_output_tokens=exp_out,
@@ -266,51 +334,45 @@ async def _run_grouping(force: bool) -> dict:
             return await done(f"Fehler: {res.status} {res.detail or ''}".strip())
         out: GroupingOut = res.parsed
 
-        by_id = {st.id: st for st in stories}
-        existing = {f"G{g.id}": g for g, _ in groups}
+        existing = {f"G{g.id}": g for g, _ in topics}
+        by_id = {st.id: st for st in list(stories) + singles}
+        plan, new_topics = plan_assignments(out, new_ids, {st.id for st in singles}, set(existing))
         created: dict[str, StoryGroup] = {}
-        for ng in out.new_groups:
-            key = ng.key.strip().upper()
-            if key in created or not ng.label.strip():
-                continue
-            g = StoryGroup(label=ng.label.strip()[:96], category=_norm_category(ng.category), status="active")
+        for key, t in new_topics.items():
+            g = StoryGroup(label=t.label.strip()[:96], category=_norm_category(t.category), status="active")
             s.add(g)
             created[key] = g
         await s.flush()
         touched: set[int] = set()
-        assigned = 0
-        for a in out.assignments:
-            st = by_id.get(a.story)
-            key = re.sub(r"\s", "", a.group).upper()
-            g = existing.get(key) or created.get(key)
-            if st is None or g is None or st.group_id is not None:
-                continue
-            st.group_id = g.id
-            touched.add(g.id)
-            assigned += 1
-        # vom Modell vergessene Storys bekommen ein eigenes Thema (sonst würden sie bei jedem Lauf erneut geschickt)
-        for st in stories:
-            if st.group_id is None:
-                g = StoryGroup(label=(st.title or "Meldung")[:96], category="Panorama", status="active")
-                s.add(g)
-                await s.flush()
+        moved = 0
+        for sid, (tgt, cat) in plan.items():
+            st = by_id[sid]
+            g = existing.get(tgt) or created.get(tgt)
+            if g is not None:
+                if sid not in new_ids:
+                    moved += 1
                 st.group_id = g.id
+                st.category = g.category
                 touched.add(g.id)
+            else:
+                st.category = cat
         await s.flush()
 
         merged = 0
         if cfg.grouping_merge:
-            dups = {frozenset((a, b)) for d in out.duplicates for a in d.story_ids for b in d.story_ids if a != b}
-            merged = await merge_in_groups(s, touched, cfg.grouping_merge_threshold, dups)
+            dups = {frozenset((a, b)) for d in out.duplicates for a in d.story_ids for b in d.story_ids if a < b and a in by_id and b in by_id}
+            merged = await _merge_pairs(s, await find_merges(s, touched, cfg.grouping_merge_threshold, dups))
         await refresh_groups(s)
-        status = (f"{len(stories)} Storys eingeordnet ({assigned} vom Modell), {len(created)} neue Themen, {merged} Dubletten zusammengeführt · "
+        in_topics = sum(1 for sid in new_ids if plan[sid][0] != "E")
+        status = (f"{len(stories)} Storys eingeordnet ({in_topics} in Dachthemen, {len(stories) - in_topics} Einzelmeldungen), "
+                  f"{len(created)} neue Dachthemen, {moved} Einzelmeldungen umgezogen, {merged} Dubletten zusammengeführt · "
                   f"{float(res.cost_eur or 0):.4f} €")
-        result = await done(status, stories=len(stories), new_groups=len(created), merged=merged)
+        result = await done(status, stories=len(stories), new_topics=len(created), merged=merged)
     if merged:
         from app.scoring.scorer import score_stories
 
         async with SessionLocal() as s2:
-            ids = [r for r in (await s2.scalars(select(Story.id).where(Story.group_id.in_(touched), Story.status == "active"))).all()]
+            ids = (await s2.scalars(select(Story.id).where(Story.group_id.in_(touched or {0}), Story.status == "active"))).all()
         await score_stories(set(ids))
     log.info("grouping: %s", status)
     return result
@@ -330,12 +392,12 @@ async def grouping_status(s, cfg: LlmSettings) -> dict:
     since = datetime.now(UTC) - timedelta(hours=STORY_WINDOW_H)
     pending = await s.scalar(
         select(func.count()).select_from(Story).where(
-            Story.status == "active", Story.group_id.is_(None), Story.source_count >= cfg.grouping_min_sources, Story.last_updated >= since
+            Story.status == "active", Story.category.is_(None), Story.group_id.is_(None),
+            Story.source_count >= cfg.grouping_min_sources, Story.last_updated >= since,
         )
     ) or 0
     groups = await s.scalar(select(func.count()).select_from(StoryGroup).where(StoryGroup.status == "active")) or 0
     active = cfg.grouping_enabled and cfg.enabled
-    # pro Tag gedeckelt durch das eigene Tagesbudget
     per_day = min(per_run * runs_day, float(cfg.grouping_daily_budget_eur)) if per_run is not None else None
     return {
         "last_run_at": cfg.grouping_last_run_at,

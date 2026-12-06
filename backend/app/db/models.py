@@ -72,7 +72,7 @@ class Source(Base):
 
 
 class StoryGroup(Base):
-    """Übergeordnetes Thema (z. B. „Landtagswahl Sachsen-Anhalt“), bündelt verwandte Storys für die Startseite."""
+    """Dachthema: langlebiger Schauplatz/Handlungsstrang (z. B. „Fußball-Bundesliga“, „Ukraine-Krieg“), bündelt Storys für die Startseite."""
 
     __tablename__ = "story_groups"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -105,7 +105,8 @@ class Story(Base):
     is_top: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(16), default="active")  # active | merged | archived
     merged_into: Mapped[int | None] = mapped_column(ForeignKey("stories.id"))
-    group_id: Mapped[int | None] = mapped_column(ForeignKey("story_groups.id", ondelete="SET NULL"), index=True)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("story_groups.id", ondelete="SET NULL"), index=True)  # Dachthema
+    category: Mapped[str | None] = mapped_column(String(32), index=True)  # Ressort; gesetzt = eingeordnet (auch als Einzelmeldung)
     analysis_needed: Mapped[bool] = mapped_column(Boolean, default=False)
 
     __table_args__ = (

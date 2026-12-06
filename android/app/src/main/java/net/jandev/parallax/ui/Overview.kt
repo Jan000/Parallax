@@ -55,9 +55,9 @@ import net.jandev.parallax.data.GroupCard
 import net.jandev.parallax.data.GroupingConfig
 import net.jandev.parallax.data.GroupingSettings
 
-private const val SECTION_PREVIEW = 4  // je Ressort zunächst so viele Themen, Rest aufklappbar
+private const val SINGLES_PREVIEW = 3  // Einzelmeldungen je Ressort zunächst, Rest aufklappbar
 
-// ---------------- Überblick (Startseite) ----------------
+// ---------------- Überblick (Startseite): Wichtigste Meldungen → Ressort → Dachthema / Einzelmeldungen ----------------
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,37 +78,48 @@ fun OverviewList(vm: AppViewModel, onOpenStory: (Long) -> Unit, onOpenGroup: (Lo
                 val o = s.value
                 item {
                     Text(
-                        (if (o.groupingEnabled) "Themen der letzten 24 Stunden" else "Themen-Gruppierung ist ausgeschaltet") +
+                        (if (o.groupingEnabled) "Letzte 24 Stunden" else "Themen-Einordnung ist ausgeschaltet") +
                             (o.lastRunAt?.let { " · eingeordnet ${relativeTime(it)}" } ?: ""),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.fillMaxWidth().clickable(onClick = onGroupingSettings).padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
-                if (o.sections.isEmpty() && o.ungrouped.isEmpty()) item {
-                    Text("Noch keine Themen. Die Einordnung läuft automatisch, oder starte sie in den Einstellungen der Gruppierung.",
-                        Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                o.sections.forEach { sec ->
-                    val open = expanded[sec.title] == true || sec.title == "Wichtigste Themen"
-                    val shown = if (open) sec.groups else sec.groups.take(SECTION_PREVIEW)
-                    item(key = "h_${sec.title}") { SectionHeader(sec.title, sec.groups.size) }
-                    items(shown, key = { "g${it.id}" }) { g ->
-                        GroupItem(g, bubbles, onOpenStory, onOpenGroup)
-                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                    if (sec.groups.size > shown.size || (open && sec.groups.size > SECTION_PREVIEW && sec.title != "Wichtigste Themen")) item(key = "m_${sec.title}") {
-                        TextButton(onClick = { expanded[sec.title] = !open }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                            Text(if (open) "Weniger anzeigen" else "${sec.groups.size - shown.size} weitere Themen in ${sec.title}")
-                        }
-                    }
-                }
-                if (o.ungrouped.isNotEmpty()) {
-                    item(key = "h_ungrouped") { SectionHeader("Noch nicht eingeordnet", o.ungrouped.size) }
-                    items(o.ungrouped, key = { "u${it.id}" }) { st ->
+                if (o.topStories.isNotEmpty()) {
+                    item(key = "h_top") { SectionHeader("Wichtigste Meldungen", null) }
+                    items(o.topStories, key = { "t${it.id}" }) { st ->
                         StoryRow(st, bubbles) { onOpenStory(st.id) }
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     }
+                }
+                o.sections.forEach { sec ->
+                    item(key = "h_${sec.title}") {
+                        SectionHeader(sec.title, "${sec.groups.size} Themen · ${sec.singlesTotal} Einzelmeldungen".replace("1 Themen", "1 Thema"))
+                    }
+                    items(sec.groups, key = { "g${it.id}" }) { g -> GroupItem(g, bubbles, onOpenStory, onOpenGroup) }
+                    if (sec.singles.isNotEmpty()) {
+                        val open = expanded[sec.title] == true
+                        val shown = if (open) sec.singles else sec.singles.take(SINGLES_PREVIEW)
+                        item(key = "sh_${sec.title}") {
+                            Text(if (sec.groups.isEmpty()) "Meldungen" else "Einzelmeldungen", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp))
+                        }
+                        items(shown, key = { "s${it.id}" }) { st -> SingleRow(st) { onOpenStory(st.id) } }
+                        if (sec.singles.size > SINGLES_PREVIEW) item(key = "m_${sec.title}") {
+                            TextButton(onClick = { expanded[sec.title] = !open }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                Text(if (open) "Weniger anzeigen" else "${sec.singlesTotal - SINGLES_PREVIEW} weitere Einzelmeldungen")
+                            }
+                        }
+                    }
+                    item(key = "d_${sec.title}") { HorizontalDivider(Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)) }
+                }
+                if (o.ungrouped.isNotEmpty()) {
+                    item(key = "h_ungrouped") { SectionHeader("Noch nicht eingeordnet", "${o.ungrouped.size}") }
+                    items(o.ungrouped, key = { "u${it.id}" }) { st -> SingleRow(st) { onOpenStory(st.id) } }
+                }
+                if (o.sections.isEmpty() && o.topStories.isEmpty()) item {
+                    Text("Noch keine Themen. Die Einordnung läuft automatisch, oder starte sie in den Einstellungen der Themen-Einordnung.",
+                        Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -116,46 +127,56 @@ fun OverviewList(vm: AppViewModel, onOpenStory: (Long) -> Unit, onOpenGroup: (Lo
 }
 
 @Composable
-private fun SectionHeader(title: String, count: Int) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun SectionHeader(title: String, meta: String?) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title.uppercase(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
-        Text("$count", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        meta?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
-/** Ein Thema: mit nur einer Story wie eine normale Story-Karte, sonst Themenkarte mit den wichtigsten Storys. */
+/** Einzelmeldung kompakt: eine Zeile Schlagzeile + Quellen/Zeit. */
+@Composable
+private fun SingleRow(st: net.jandev.parallax.data.StoryCard, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(st.headline, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Text("${st.sourceCount} Q · ${relativeTime(st.lastUpdated).removePrefix("vor ")}", style = MaterialTheme.typography.labelSmall,
+            color = if (st.blindspotScore > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Dachthema: Karte mit den relevantesten aktuellen Storys; mit nur einer aktuellen Story wie eine normale Story-Karte. */
 @Composable
 private fun GroupItem(g: GroupCard, bubbles: List<Bubble>, onOpenStory: (Long) -> Unit, onOpenGroup: (Long, String) -> Unit) {
     if (g.storyCount <= 1 && g.stories.isNotEmpty()) {
         val st = g.stories.first()
         StoryRow(st, bubbles) { onOpenStory(st.id) }
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
         return
     }
-    Column(Modifier.fillMaxWidth().clickable { onOpenGroup(g.id, g.label) }.padding(horizontal = 16.dp, vertical = 14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (g.stories.any { it.isTop }) Tag("Top", MaterialTheme.colorScheme.primary)
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp).clickable { onOpenGroup(g.id, g.label) },
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(g.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("${g.storyCount} ›", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
+            }
             Text(
-                "${g.storyCount} Storys · ${g.sourceCount} Quellen · ${relativeTime(g.lastUpdated)}",
-                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+                (if (g.storyCount > g.recentCount) "${g.recentCount} neu heute · " else "${g.recentCount} Storys · ") +
+                    "${g.sourceCount} Quellen · ${relativeTime(g.lastUpdated)}",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(g.label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(8.dp))
-        BubbleBar(bubbles, g.coverage, emptyList())
-        Spacer(Modifier.height(6.dp))
-        g.stories.forEach { st ->
-            Row(Modifier.fillMaxWidth().clickable { onOpenStory(st.id) }.padding(vertical = 5.dp)) {
-                Text("•", Modifier.width(14.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Column(Modifier.weight(1f)) {
-                    Text(st.headline, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text("${st.sourceCount} Quellen · ${relativeTime(st.lastUpdated)}" + if (st.blindspotScore > 0) " · ${blindspotLabel(st.blindspotSide)}" else "",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+            BubbleBar(bubbles, g.coverage, emptyList(), height = 5)
+            Spacer(Modifier.height(4.dp))
+            g.stories.take(2).forEach { st ->
+                Row(Modifier.fillMaxWidth().clickable { onOpenStory(st.id) }.padding(vertical = 4.dp)) {
+                    Text("•", Modifier.width(12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(st.headline, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
             }
-        }
-        if (g.storyCount > g.stories.size) {
-            Text("Alle ${g.storyCount} Storys →", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 4.dp))
         }
     }
 }

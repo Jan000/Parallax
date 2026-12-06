@@ -150,7 +150,11 @@ async def merge_into(s, keep: int, drop: int) -> None:
     """Story `drop` in `keep` aufgehen lassen (Artikel, Lesezeichen und Themenzuordnung wandern mit)."""
     await s.execute(text("UPDATE articles SET story_id = :k WHERE story_id = :d"), {"k": keep, "d": drop})
     await s.execute(
-        text("UPDATE stories SET group_id = coalesce(group_id, (SELECT group_id FROM stories WHERE id = :d)) WHERE id = :k"), {"k": keep, "d": drop}
+        text(
+            """UPDATE stories SET group_id = coalesce(group_id, (SELECT group_id FROM stories WHERE id = :d)),
+                                 category = coalesce(category, (SELECT category FROM stories WHERE id = :d)) WHERE id = :k"""
+        ),
+        {"k": keep, "d": drop},
     )
     await s.execute(text("UPDATE stories SET status = 'merged', merged_into = :k WHERE id = :d"), {"k": keep, "d": drop})
     await s.execute(
