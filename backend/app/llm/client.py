@@ -1,9 +1,9 @@
-"""Strukturierte Claude-Aufrufe mit Budget-Guard und lückenlosem Verbrauchsprotokoll (llm_usage).
+"""Strukturierte Claude-Aufrufe mit Guthaben-/Budget-Prüfung und lückenlosem Verbrauchsprotokoll (llm_usage).
 
-- Modell kommt aus llm_settings (primär/Fallback), nie hart codiert.
+- Modell kommt aus llm_settings (primär/Fallback) bzw. wird bei manuellen Analysen explizit gewählt.
 - Ausgabe per Structured Outputs gegen ein Pydantic-Schema validiert.
-- Opus/Sonnet 5.5: serverseitiger Refusal-Fallback (fallbacks="default") – lehnt das Modell aus
-  Sicherheitsgründen ab, beantwortet ein anderes Modell im selben Aufruf.
+- Opus/Sonnet 5.5: serverseitiger Refusal-Fallback (fallbacks="default").
+- Vor jedem Aufruf: Guthaben muss die Schätzung decken (immer); Budget wird je nach Modus geprüft.
 """
 
 import logging
@@ -11,7 +11,7 @@ import os
 import time
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import TypeVar
+from typing import Literal, TypeVar
 
 import anthropic
 from pydantic import BaseModel
@@ -19,12 +19,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import LlmSettings, LlmUsage
 from app.llm.budget import budget_state, choose_model
+from app.llm.credit import CREDIT_ERROR_MARKER, credit_state
 from app.llm.pricing import SERVER_FALLBACK_MODELS, cost_usd, price_for, to_eur
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
-EXPECTED_OUTPUT_TOKENS = 4000  # inkl. Thinking; nur für die Vorab-Schätzung
+EXPECTED_OUTPUT_TOKENS = 4000  # Story-Analyse inkl. Thinking; nur für die Vorab-Schätzung
 CHARS_PER_TOKEN = 3.2  # konservativ für Deutsch
 
 _client: anthropic.AsyncAnthropic | None = None
@@ -33,7 +34,7 @@ _client: anthropic.AsyncAnthropic | None = None
 def get_client() -> anthropic.AsyncAnthropic:
     global _client
     if _client is None:
-        _client = anthropic.AsyncAnthropic(timeout=300.0, max_retries=2)
+        _client = anthropic.AsyncAnthropic(timeout=900.0, max_retries=2)
     return _client
 
 
@@ -51,11 +52,32 @@ class CallResult[R]:
     usage_id: int | None = None
 
 
-def estimate_eur(cfg: LlmSettings, model: str, prompt_chars: int) -> Decimal:
+def estimate_usd(cfg: LlmSettings, model: str, input_tokens: int, output_tokens: int) -> Decimal:
     price = price_for(model, cfg.price_overrides)
-    if price is None:
-        return Decimal(0)
-    return to_eur(cost_usd(price, int(prompt_chars / CHARS_PER_TOKEN), EXPECTED_OUTPUT_TOKENS), cfg.usd_eur_rate)
+    return Decimal(str(cost_usd(price, input_tokens, output_tokens))) if price else Decimal(0)
+
+
+def estimate_eur(cfg: LlmSettings, model: str, prompt_chars: int, output_tokens: int = EXPECTED_OUTPUT_TOKENS) -> Decimal:
+    return (estimate_usd(cfg, model, int(prompt_chars / CHARS_PER_TOKEN), output_tokens) * cfg.usd_eur_rate).quantize(Decimal("0.000001"))
+
+
+async def count_input_tokens(model: str, system: str, user: str) -> int | None:
+    """Exakte Input-Tokenzahl über die (kostenlose) Token-Counting-API; None ohne Key oder bei Fehler."""
+    if not api_key_configured():
+        return None
+    try:
+        res = await get_client().messages.count_tokens(model=model, system=system, messages=[{"role": "user", "content": user}])
+        return res.input_tokens
+    except anthropic.APIError as e:
+        log.info("count_tokens fehlgeschlagen: %s", e)
+        return None
+
+
+async def _blocked(s: AsyncSession, model: str, purpose: str, ref_id: int | None, reason: str) -> CallResult:
+    row = LlmUsage(model=model or "-", purpose=purpose, ref_id=ref_id, status="blocked", detail=reason)
+    s.add(row)
+    await s.flush()
+    return CallResult("blocked", None, detail=reason, usage_id=row.id)
 
 
 async def structured_call(
@@ -70,27 +92,35 @@ async def structured_call(
     model: str | None = None,
     dry_run: bool = False,
     max_tokens: int = 16000,
+    effort: str | None = None,
+    expected_output_tokens: int = EXPECTED_OUTPUT_TOKENS,
+    budget_mode: Literal["auto", "enforce", "ignore"] = "auto",
 ) -> CallResult[T]:
-    prompt_chars = len(system) + len(user)
+    """budget_mode: auto = Modellwahl per Budget-Guard (Hintergrundjobs); enforce = gewähltes Modell, Budget-Cap gilt;
+    ignore = gewähltes Modell, nur das Guthaben wird geprüft (bewusst bestätigte manuelle Analysen)."""
+    in_tokens = int((len(system) + len(user)) / CHARS_PER_TOKEN)
     state = await budget_state(s, cfg)
+
     if model is None:
-        candidates = {m: estimate_eur(cfg, m, prompt_chars) for m in (cfg.primary_model, cfg.fallback_model) if m}
+        candidates = {m: estimate_usd(cfg, m, in_tokens, expected_output_tokens) * cfg.usd_eur_rate for m in (cfg.primary_model, cfg.fallback_model) if m}
         model, reason = choose_model(cfg, state, candidates)
-    else:
-        # Auch ein explizit gewähltes Modell (manueller Test) unterliegt dem Hard-Cap
+        if model is None:
+            return await _blocked(s, cfg.primary_model, purpose, ref_id, reason)
+    elif budget_mode != "ignore" and not dry_run:
         rest = min(state.daily_budget - state.spent_day, state.monthly_budget - state.spent_month)
-        if not dry_run and (state.level == "blocked" or estimate_eur(cfg, model, prompt_chars) > rest):
-            model, reason = None, "Budget erschöpft bzw. Schätzung übersteigt Restbudget"
-    if model is None:
-        row = LlmUsage(model=cfg.primary_model or "-", purpose=purpose, ref_id=ref_id, status="blocked", detail=reason)
-        s.add(row)
-        await s.flush()
-        return CallResult("blocked", None, detail=reason, usage_id=row.id)
+        if state.level == "blocked" or estimate_usd(cfg, model, in_tokens, expected_output_tokens) * cfg.usd_eur_rate > rest:
+            return await _blocked(s, model, purpose, ref_id, "Budget erschöpft bzw. Schätzung übersteigt Restbudget")
+
+    est_usd = estimate_usd(cfg, model, in_tokens, expected_output_tokens)
+    credit = await credit_state(s, cfg)
+    if not dry_run and not credit.allows(est_usd):
+        why = "Anthropic-Guthaben erschöpft" if credit.exhausted else f"Restguthaben {credit.remaining_usd:.2f} $ reicht nicht (Schätzung {est_usd:.2f} $)"
+        return await _blocked(s, model, purpose, ref_id, why)
 
     if dry_run or not api_key_configured():
-        est = estimate_eur(cfg, model, prompt_chars)
-        detail = f"~{int(prompt_chars / CHARS_PER_TOKEN)} Input-Tokens, ca. {est:.3f} €".replace(".", ",") + ("" if dry_run else " (kein API-Key gesetzt)")
-        row = LlmUsage(model=model, purpose=purpose, ref_id=ref_id, status="dry_run", detail=detail, tokens_in=int(prompt_chars / CHARS_PER_TOKEN))
+        est = (est_usd * cfg.usd_eur_rate).quantize(Decimal("0.001"))
+        detail = f"~{in_tokens} Input-Tokens, ca. {est} €".replace(".", ",") + ("" if dry_run else " (kein API-Key gesetzt)")
+        row = LlmUsage(model=model, purpose=purpose, ref_id=ref_id, status="dry_run", detail=detail, tokens_in=in_tokens)
         s.add(row)
         await s.flush()
         return CallResult("dry_run", model, detail=detail, usage_id=row.id)
@@ -101,7 +131,7 @@ async def structured_call(
         system=system,
         messages=[{"role": "user", "content": user}],
         output_format=schema,
-        output_config={"effort": cfg.effort},
+        output_config={"effort": effort or cfg.effort},
         cache_control={"type": "ephemeral"},
     )
     if model in SERVER_FALLBACK_MODELS:
@@ -110,9 +140,17 @@ async def structured_call(
     t0 = time.monotonic()
     row = LlmUsage(model=model, purpose=purpose, ref_id=ref_id, status="error")
     try:
-        resp = await get_client().beta.messages.parse(**kwargs)
+        if max_tokens > 16000:
+            # große Ausgaben streamen, damit keine HTTP-Timeouts entstehen
+            async with get_client().beta.messages.stream(**kwargs) as stream:
+                resp = await stream.get_final_message()
+        else:
+            resp = await get_client().beta.messages.parse(**kwargs)
     except anthropic.APIStatusError as e:
         row.detail = f"HTTP {e.status_code}: {e.message}"[:500]
+        if CREDIT_ERROR_MARKER in str(e.message).lower():
+            cfg.credit_exhausted = True
+            row.detail = "Anthropic-Guthaben aufgebraucht (laut API)"
     except anthropic.APIConnectionError as e:
         row.detail = f"Verbindungsfehler: {e}"[:500]
     else:
@@ -122,13 +160,16 @@ async def structured_call(
         cr, cw = u.cache_read_input_tokens or 0, u.cache_creation_input_tokens or 0
         row.served_model = served
         row.tokens_in, row.tokens_out, row.cache_read_tokens, row.cache_write_tokens = u.input_tokens, u.output_tokens, cr, cw
-        row.cost_eur = to_eur(cost_usd(price, u.input_tokens, u.output_tokens, cr, cw), cfg.usd_eur_rate) if price else Decimal(0)
+        usd = cost_usd(price, u.input_tokens, u.output_tokens, cr, cw) if price else 0.0
+        row.cost_usd = Decimal(str(usd)).quantize(Decimal("0.000001"))
+        row.cost_eur = to_eur(usd, cfg.usd_eur_rate)
+        parsed = getattr(resp, "parsed_output", None)
         if resp.stop_reason == "refusal":
             cat = getattr(resp.stop_details, "category", None) if resp.stop_details else None
             row.status, row.detail = "refused", f"Abgelehnt (Kategorie: {cat})"
         elif resp.stop_reason == "max_tokens":
             row.status, row.detail = "truncated", "max_tokens erreicht"
-        elif resp.parsed_output is None:
+        elif parsed is None:
             row.status, row.detail = "error", "Antwort nicht parsebar"
         else:
             row.status = "ok"
@@ -141,4 +182,4 @@ async def structured_call(
     if row.status != "ok":
         log.warning("LLM %s %s: %s", purpose, row.status, row.detail)
         return CallResult(row.status, model, cost_eur=row.cost_eur, detail=row.detail, usage_id=row.id)
-    return CallResult("ok", row.served_model, parsed=resp.parsed_output, cost_eur=row.cost_eur, detail=row.detail, usage_id=row.id)
+    return CallResult("ok", row.served_model, parsed=parsed, cost_eur=row.cost_eur, detail=row.detail, usage_id=row.id)

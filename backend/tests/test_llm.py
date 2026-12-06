@@ -57,3 +57,40 @@ def test_select_articles_balanced():
     assert len(picked) <= 10
     assert {r[3] for r in picked} == {"left", "right"}
     assert len({r[0].source_id for r in picked}) == len(picked)
+
+
+def test_credit_state_allows():
+    from app.llm.credit import CreditState
+
+    cs = CreditState(True, Decimal("10"), Decimal("9.5"), Decimal("0.5"), Decimal("1"), False)
+    assert cs.allows(Decimal("0.4")) and not cs.allows(Decimal("0.6"))
+    assert cs.low  # 0,50 $ <= Warnschwelle 1 $
+    assert not CreditState(True, Decimal("10"), Decimal("0"), Decimal("10"), Decimal("1"), True).allows(Decimal("0.01"))  # laut API erschöpft
+    assert CreditState(False, None, Decimal("0"), None, Decimal("5"), False).allows(Decimal("100"))  # nicht eingetragen -> keine Sperre
+
+
+def test_haiku_long_context_tier():
+    p = price_for("claude-haiku-5-5")
+    short = cost_usd(p, 100_000, 0)
+    long = cost_usd(p, 100_001, 0)
+    assert abs(short - 0.01) < 1e-9 and long > 4 * short
+
+
+def test_topic_balanced_selection_limits():
+    from datetime import UTC, datetime
+
+    from app.llm.topics import DEPTHS, balanced_selection
+
+    class A:
+        def __init__(self, i, src):
+            self.id, self.source_id, self.is_teaser_only = i, src, False
+            self.published_at = self.fetched_at = datetime(2026, 12, 1 + i % 5, tzinfo=UTC)
+
+    # 40 Artikel aus 4 Quellen, alle in Bubble "x", plus 3 aus Bubble "y"
+    found = [(A(i, i % 4), "s", "X", "x", 0.9 - i * 0.001) for i in range(40)] + [(A(100 + i, 50 + i), "s", "Y", "y", 0.81) for i in range(3)]
+    sel = balanced_selection(found, DEPTHS["kompakt"])
+    assert len(sel) <= 12
+    assert sum(1 for r in sel if r[3] == "y") == 3  # kleine Bubble kommt voll zum Zug
+    from collections import Counter
+
+    assert max(Counter(r[0].source_id for r in sel).values()) <= DEPTHS["kompakt"].per_source

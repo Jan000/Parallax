@@ -1,0 +1,116 @@
+from datetime import datetime
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import Article, Source, TopicAnalysis
+from app.db.session import get_session
+from app.llm import topics
+from app.llm.pricing import DEFAULT_PRICES
+
+router = APIRouter(tags=["topics"])
+
+DepthKey = Literal["kompakt", "standard", "gruendlich", "maximal"]
+
+
+class TopicRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=300)
+    days: int = Field(7, ge=1, le=365)
+    depth: DepthKey = "standard"
+    model: str
+
+
+class TopicCreate(TopicRequest):
+    override_budget: bool = Field(False, description="Tages-/Monatsbudget bewusst überschreiten (Guthaben wird trotzdem geprüft)")
+
+
+def _check_model(m: str) -> None:
+    if m not in DEFAULT_PRICES:
+        raise HTTPException(400, f"Unbekanntes Modell: {m}")
+
+
+@router.get("/topics/depths")
+async def depths():
+    return [
+        {"key": k, "label": d.label, "description": d.description, "max_articles": d.max_articles, "effort": d.effort}
+        for k, d in topics.DEPTHS.items()
+    ]
+
+
+@router.post("/topics/preview")
+async def preview(body: TopicRequest):
+    _check_model(body.model)
+    return await topics.preview(body.query.strip(), body.days, body.depth, body.model)
+
+
+@router.post("/topics", status_code=202)
+async def create(body: TopicCreate):
+    _check_model(body.model)
+    p = await topics.preview(body.query.strip(), body.days, body.depth, body.model)
+    if p["selected_articles"] == 0:
+        raise HTTPException(422, "Keine passenden Artikel im Zeitraum gefunden")
+    if not p["credit_ok"]:
+        raise HTTPException(402, "Anthropic-Guthaben reicht für diese Analyse nicht")
+    if not p["within_budget"] and not body.override_budget:
+        raise HTTPException(409, "Analyse übersteigt das Restbudget – mit override_budget bestätigen")
+    ta = await topics.create(body.query.strip(), body.days, body.depth, body.model, body.override_budget)
+    from app.jobs.tasks import run_topic_analysis
+
+    await run_topic_analysis.defer_async(topic_id=ta.id)
+    return {"id": ta.id, "status": ta.status, "est_cost_eur": p["est_cost_eur"]}
+
+
+class TopicSummary(BaseModel):
+    id: int
+    query: str
+    days: int
+    depth: str
+    model: str
+    status: str
+    title: str | None
+    cost_eur: float | None
+    est_cost_eur: float | None
+    created_at: datetime
+    finished_at: datetime | None
+    error: str | None
+
+
+def _summary(t: TopicAnalysis) -> TopicSummary:
+    return TopicSummary(
+        id=t.id, query=t.query, days=t.days, depth=t.depth, model=t.model, status=t.status,
+        title=(t.result or {}).get("title"), cost_eur=float(t.cost_eur) if t.cost_eur is not None else None,
+        est_cost_eur=float(t.est_cost_eur) if t.est_cost_eur is not None else None,
+        created_at=t.created_at, finished_at=t.finished_at, error=t.error,
+    )
+
+
+@router.get("/topics", response_model=list[TopicSummary])
+async def list_topics(s: AsyncSession = Depends(get_session)):
+    return [_summary(t) for t in (await s.scalars(select(TopicAnalysis).order_by(TopicAnalysis.created_at.desc()).limit(50))).all()]
+
+
+@router.get("/topics/{topic_id}")
+async def get_topic(topic_id: int, s: AsyncSession = Depends(get_session)):
+    t = await s.get(TopicAnalysis, topic_id)
+    if t is None:
+        raise HTTPException(404)
+    rows = (
+        await s.execute(
+            select(Article.id, Article.title, Article.url_canonical, Article.published_at, Source.name, Source.bubble_id)
+            .join(Source, Source.id == Article.source_id)
+            .where(Article.id.in_(t.article_ids or [0]))
+            .order_by(Article.published_at)
+        )
+    ).all()
+    return {
+        **_summary(t).model_dump(),
+        "stats": t.stats,
+        "result": t.result,
+        "articles": [
+            {"id": r.id, "title": r.title, "url": r.url_canonical, "published_at": r.published_at, "source_name": r.name, "bubble_id": r.bubble_id}
+            for r in rows
+        ],
+    }

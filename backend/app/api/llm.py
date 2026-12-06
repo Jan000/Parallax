@@ -11,6 +11,7 @@ from app.db.models import LlmSettings, LlmUsage, Story
 from app.db.session import get_session
 from app.llm.budget import TZ, budget_state, period_starts
 from app.llm.client import api_key_configured
+from app.llm.credit import credit_state
 from app.llm.pricing import DEFAULT_PRICES, price_for
 
 router = APIRouter(tags=["llm"])
@@ -28,6 +29,12 @@ class LlmSettingsOut(BaseModel):
     min_sources: int
     usd_eur_rate: float
     api_key_configured: bool
+    credit_usd: float | None = None
+    credit_set_at: datetime | None = None
+    credit_warn_usd: float = 5.0
+    credit_remaining_usd: float | None = None
+    credit_low: bool = False
+    credit_exhausted: bool = False
 
 
 class LlmSettingsUpdate(BaseModel):
@@ -41,6 +48,8 @@ class LlmSettingsUpdate(BaseModel):
     top_n_per_day: int | None = Field(None, ge=0, le=500)
     min_sources: int | None = Field(None, ge=2, le=50)
     usd_eur_rate: Decimal | None = Field(None, gt=0)
+    credit_usd: Decimal | None = Field(None, ge=0, description="Aktueller Stand laut Console (USD); setzt Zählung neu")
+    credit_warn_usd: Decimal | None = Field(None, ge=0)
 
 
 class ModelInfo(BaseModel):
@@ -50,27 +59,41 @@ class ModelInfo(BaseModel):
     est_eur_per_analysis: float
 
 
-def _out(cfg: LlmSettings) -> LlmSettingsOut:
+_COMPUTED = {"api_key_configured", "credit_remaining_usd", "credit_low"}
+
+
+async def _out(s: AsyncSession, cfg: LlmSettings) -> LlmSettingsOut:
+    cs = await credit_state(s, cfg)
     return LlmSettingsOut(
-        **{k: getattr(cfg, k) for k in LlmSettingsOut.model_fields if k != "api_key_configured"}, api_key_configured=api_key_configured()
+        **{k: getattr(cfg, k) for k in LlmSettingsOut.model_fields if k not in _COMPUTED},
+        api_key_configured=api_key_configured(),
+        credit_remaining_usd=float(cs.remaining_usd) if cs.remaining_usd is not None else None,
+        credit_low=cs.low,
     )
 
 
 @router.get("/settings/llm", response_model=LlmSettingsOut)
 async def get_llm_settings(s: AsyncSession = Depends(get_session)):
-    return _out(await s.get(LlmSettings, 1))
+    return await _out(s, await s.get(LlmSettings, 1))
 
 
 @router.put("/settings/llm", response_model=LlmSettingsOut)
 async def update_llm_settings(body: LlmSettingsUpdate, s: AsyncSession = Depends(get_session)):
     cfg = await s.get(LlmSettings, 1)
-    for k, v in body.model_dump(exclude_unset=True).items():
+    data = body.model_dump(exclude_unset=True)
+    # App sendet beim Speichern immer alle Felder: Guthaben nur neu setzen, wenn sich der Wert ändert
+    if "credit_usd" in data and data["credit_usd"] is not None and cfg.credit_usd is not None and Decimal(data["credit_usd"]) == cfg.credit_usd:
+        data.pop("credit_usd")
+    for k, v in data.items():
         if k in ("primary_model", "fallback_model") and v and not v.startswith("claude-"):
             raise HTTPException(400, f"Unbekanntes Modell: {v}")
         setattr(cfg, k, v)
+        if k == "credit_usd":
+            cfg.credit_set_at = datetime.now(UTC) if v is not None else None
+            cfg.credit_exhausted = False
     cfg.updated_at = datetime.now(UTC)
     await s.commit()
-    return _out(cfg)
+    return await _out(s, cfg)
 
 
 @router.get("/llm/models", response_model=list[ModelInfo])
@@ -99,7 +122,18 @@ async def usage(s: AsyncSession = Depends(get_session)):
     ).all()
     recent = (await s.scalars(select(LlmUsage).order_by(LlmUsage.ts.desc()).limit(25))).all()
     calls_today = await s.scalar(select(func.count()).where(LlmUsage.ts >= day0, LlmUsage.status == "ok"))
+    cs = await credit_state(s, cfg)
     return {
+        "credit": {
+            "configured": cs.configured,
+            "balance_usd": cs.balance_usd,
+            "spent_since_usd": cs.spent_since_usd,
+            "remaining_usd": cs.remaining_usd,
+            "warn_usd": cs.warn_usd,
+            "low": cs.low,
+            "exhausted": cs.exhausted,
+            "set_at": cfg.credit_set_at,
+        },
         "level": st.level,
         "spent_day_eur": st.spent_day,
         "spent_month_eur": st.spent_month,

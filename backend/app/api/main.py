@@ -1,11 +1,22 @@
+from contextlib import asynccontextmanager
+
 from fastapi import Depends, FastAPI
 from sqlalchemy import text
 
-from app.api import llm, sources, stories
+from app.api import llm, sources, stories, topics
 from app.core.auth import require_token
 from app.db.session import SessionLocal
 
-app = FastAPI(title="Parallax", version="0.1.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Procrastinate-Verbindung, damit die API Hintergrundjobs (Themen-Analysen) einreihen kann
+    from app.jobs.app import app as job_app
+
+    async with job_app.open_async():
+        yield
+
+
+app = FastAPI(title="Parallax", version="0.2.0", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -19,3 +30,4 @@ protected = [Depends(require_token)]
 app.include_router(sources.router, dependencies=protected)
 app.include_router(stories.router, dependencies=protected)
 app.include_router(llm.router, dependencies=protected)
+app.include_router(topics.router, dependencies=protected)

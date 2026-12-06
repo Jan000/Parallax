@@ -213,6 +213,11 @@ class LlmSettings(Base):
     top_n_per_day: Mapped[int] = mapped_column(SmallInteger, default=20)
     effort: Mapped[str] = mapped_column(String(8), default="medium", server_default="medium")  # low | medium | high
     min_sources: Mapped[int] = mapped_column(SmallInteger, default=4, server_default="4")  # Mindestquellen für Analyse
+    # Anthropic-Guthaben (manuell, USD wie in der Console); Restguthaben = credit_usd − Kosten seit credit_set_at
+    credit_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    credit_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    credit_warn_usd: Mapped[Decimal] = mapped_column(Numeric(12, 4), default=Decimal("5"), server_default="5")
+    credit_exhausted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     usd_eur_rate: Mapped[Decimal] = mapped_column(Numeric(8, 4), default=Decimal("0.92"))
     # optionale Preis-Overrides: {"model": {"in": usd_per_mtok, "out": usd_per_mtok}}
     price_overrides: Mapped[dict] = mapped_column(JSONB, default=dict)
@@ -233,7 +238,29 @@ class LlmUsage(Base):
     served_model: Mapped[str | None] = mapped_column(String(128))  # bei Refusal-Fallback abweichend
     duration_ms: Mapped[int | None] = mapped_column(Integer)
     cost_eur: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0))
-    status: Mapped[str] = mapped_column(String(16))  # ok | error | blocked | dry_run
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0), server_default="0")
+    status: Mapped[str] = mapped_column(String(16))  # ok | error | blocked | dry_run | refused | truncated
     detail: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (Index("ix_llm_usage_ts", "ts"),)
+
+
+class TopicAnalysis(Base):
+    """Manuell angestoßene Themen-Analyse über viele Artikel (Umfang wählbar)."""
+
+    __tablename__ = "topic_analyses"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    query: Mapped[str] = mapped_column(Text)
+    days: Mapped[int] = mapped_column(SmallInteger)
+    depth: Mapped[str] = mapped_column(String(16))
+    model: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(16))  # queued | running | done | error | blocked
+    article_ids: Mapped[list[int]] = mapped_column(ARRAY(BigInteger), default=list)
+    stats: Mapped[dict] = mapped_column(JSONB, default=dict)
+    est_cost_eur: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    cost_eur: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    result: Mapped[dict | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    usage_id: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = _now()
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

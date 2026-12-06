@@ -70,3 +70,11 @@ async def analyze_stories(timestamp: int) -> None:
     from app.llm.analysis import run_analysis_batch
 
     log.info("analysis: %s", await run_analysis_batch())
+
+
+@app.task(queue="llm", pass_context=False)
+async def run_topic_analysis(topic_id: int) -> None:
+    from app.llm.topics import run
+
+    await run(topic_id)
+    log.info("topic analysis %s finished", topic_id)
