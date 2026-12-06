@@ -56,7 +56,7 @@ class LlmSettingsUpdate(BaseModel):
     warn_pct: int | None = Field(None, ge=1, le=100)
     top_n_per_day: int | None = Field(None, ge=0, le=500)
     min_sources: int | None = Field(None, ge=2, le=50)
-    story_max_articles: int | None = Field(None, ge=4, le=60)
+    story_max_articles: int | None = Field(None, ge=4, le=2000)
     auto_enabled: bool | None = None
     auto_from_hour: int | None = Field(None, ge=0, le=23)
     auto_to_hour: int | None = Field(None, ge=1, le=24)
@@ -246,7 +246,7 @@ async def usage(s: AsyncSession = Depends(get_session)):
 @router.get("/stories/{story_id}/analyze/preview")
 async def analyze_preview(
     story_id: int,
-    max_articles: int | None = Query(None, ge=2, le=60, description="Anzahl auszuwertender Artikel; ohne Angabe Standard aus den Einstellungen"),
+    max_articles: int | None = Query(None, ge=2, le=2000, description="Anzahl auszuwertender Artikel; ohne Angabe Standard aus den Einstellungen"),
     s: AsyncSession = Depends(get_session),
 ):
     """Kostenangebot je Modell (keine Kosten): Eingabe exakt gezählt, Ausgabe aus bisherigen Aufrufen, Obergrenze."""
@@ -263,7 +263,7 @@ async def analyze(
     model: str | None = Query(None, description="Modell wählen; ohne Angabe Standardmodell mit Budget-Guard"),
     dry_run: bool = False,
     override_budget: bool = Query(False, description="Budget bewusst überschreiten (Guthaben wird trotzdem geprüft)"),
-    max_articles: int | None = Query(None, ge=2, le=60, description="Anzahl auszuwertender Artikel; ohne Angabe Standard"),
+    max_articles: int | None = Query(None, ge=2, le=2000, description="Anzahl auszuwertender Artikel; ohne Angabe Standard"),
     s: AsyncSession = Depends(get_session),
 ):
     if await s.get(Story, story_id) is None:

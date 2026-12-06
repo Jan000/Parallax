@@ -307,7 +307,7 @@ fun openUrl(ctx: Context, url: String) {
 @Composable
 private fun ArticleCountPicker(pv: StoryPreview, refreshing: Boolean, onChange: (Int) -> Unit) {
     val total = pv.articlesTotal ?: pv.articles
-    val hi = minOf(60, total)
+    val hi = total
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     if (hi <= 4) {
         Text("Alle ${pv.articles} Artikel werden ausgewertet.", style = MaterialTheme.typography.bodySmall, color = muted)
