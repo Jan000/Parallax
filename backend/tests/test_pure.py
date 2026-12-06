@@ -64,3 +64,28 @@ def test_entity_casing():
 def test_relevance_decays():
     assert relevance(10, 1.0, 0) > relevance(10, 1.0, 24) > 0
     assert relevance(10, 1.0, 0) > relevance(10, 0.2, 0)
+
+
+# ---------- Zeitplan automatischer Analysen ----------
+def test_schedule_due_and_spread():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from app.llm import schedule
+
+    tz = ZoneInfo("Europe/Berlin")
+    at = lambda h, m: datetime(2026, 12, 6, h, m, tzinfo=tz)  # noqa: E731
+    # vor dem Fenster nichts fällig, im Takt fällig, gleicher Takt nicht doppelt
+    assert schedule.due_slot(at(5, 0), 6, 23, 60, None) is None
+    assert schedule.due_slot(at(6, 3), 6, 23, 60, None) == at(6, 0)
+    assert schedule.due_slot(at(6, 5), 6, 23, 60, at(6, 0)) is None
+    assert schedule.due_slot(at(6, 30), 6, 23, 60, None) is None
+    assert schedule.due_slot(at(23, 0), 6, 23, 60, None) is None  # Ende exklusiv
+    # 17 Läufe 6–22 Uhr; um 20:00 noch 3 (20, 21, 22)
+    assert schedule.runs_left(at(5, 0), 6, 23, 60) == 17
+    assert schedule.runs_left(at(20, 0), 6, 23, 60) == 3
+    # 20 Analysen auf 17 Läufe → 2 pro Lauf (max 3); am Abend Rest nachholen, aber höchstens max_per_run
+    assert schedule.per_run_limit(20, 17, 3) == 2
+    assert schedule.per_run_limit(10, 3, 3) == 3
+    assert schedule.per_run_limit(0, 5, 3) == 0
+    assert schedule.next_run(at(23, 30), 6, 23, 60, at(22, 0)) == datetime(2026, 12, 7, 6, 0, tzinfo=tz)

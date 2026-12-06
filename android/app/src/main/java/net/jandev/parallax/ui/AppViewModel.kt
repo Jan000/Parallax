@@ -20,6 +20,7 @@ import net.jandev.parallax.data.Prefs
 import net.jandev.parallax.data.ServerConfig
 import net.jandev.parallax.data.Source
 import net.jandev.parallax.data.AnalysisItem
+import net.jandev.parallax.data.AutoStatus
 import net.jandev.parallax.data.Favorite
 import net.jandev.parallax.data.FavoriteIn
 import net.jandev.parallax.data.StoryCard
@@ -170,7 +171,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _analyzing = MutableStateFlow<AnalyzeResult?>(null)
     val analyzing: StateFlow<AnalyzeResult?> = _analyzing.asStateFlow()
 
+    private val _autoStatus = MutableStateFlow<AutoStatus?>(null)
+    val autoStatus: StateFlow<AutoStatus?> = _autoStatus.asStateFlow()
+
+    fun loadAutoStatus() {
+        val a = api ?: return
+        viewModelScope.launch { runCatching { a.autoStatus() }.onSuccess { _autoStatus.value = it } }
+    }
+
     fun loadLlm() {
+        loadAutoStatus()
         val a = api ?: return
         viewModelScope.launch {
             _llm.value = runCatching { Load.Ok(a.llmSettings() to a.models()) }.getOrElse { Load.Err(it.message ?: "Fehler") }
@@ -183,6 +193,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val saved = a.saveLlmSettings(cfg)
             val models = (_llm.value as? Load.Ok)?.value?.second ?: a.models()
             _llm.value = Load.Ok(saved to models)
+            loadAutoStatus()
             "Gespeichert"
         }.getOrElse { "Fehler: ${it.message}" }
     }

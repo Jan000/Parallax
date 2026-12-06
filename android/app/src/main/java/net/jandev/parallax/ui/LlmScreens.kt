@@ -84,7 +84,7 @@ fun LlmSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun LlmForm(vm: AppViewModel, initial: LlmSettings, models: List<ModelInfo>) {
     val scope = rememberCoroutineScope()
@@ -94,6 +94,11 @@ private fun LlmForm(vm: AppViewModel, initial: LlmSettings, models: List<ModelIn
     var warn by remember(initial) { mutableStateOf(initial.warnPct.toString()) }
     var topN by remember(initial) { mutableStateOf(initial.topNPerDay.toString()) }
     var minSrc by remember(initial) { mutableStateOf(initial.minSources.toString()) }
+    var fromH by remember(initial) { mutableStateOf(initial.autoFromHour.toString()) }
+    var toH by remember(initial) { mutableStateOf(initial.autoToHour.toString()) }
+    var perRun by remember(initial) { mutableStateOf(initial.autoPerRun.toString()) }
+    var minBub by remember(initial) { mutableStateOf(initial.autoMinBubbles.toString()) }
+    val auto by vm.autoStatus.collectAsStateWithLifecycle()
     var credit by remember(initial) { mutableStateOf(initial.creditUsd?.let { String.format(Locale.GERMANY, "%.2f", it) } ?: "") }
     var creditWarn by remember(initial) { mutableStateOf(String.format(Locale.GERMANY, "%.2f", initial.creditWarnUsd)) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -108,6 +113,80 @@ private fun LlmForm(vm: AppViewModel, initial: LlmSettings, models: List<ModelIn
                 Text("Aus: Feed, Bubbles und Blindspots laufen ohne LLM weiter", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(checked = cfg.enabled, onCheckedChange = { cfg = cfg.copy(enabled = it) })
+        }
+
+        SectionLabel("Automatische Analysen")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Automatisch analysieren", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "Aus: nur noch manuelle Analysen (Story-Knopf, Themen-Analysen)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = cfg.autoEnabled, enabled = cfg.enabled, onCheckedChange = { cfg = cfg.copy(autoEnabled = it) })
+        }
+        auto?.let { a ->
+            val next = a.nextRunAt?.let { absoluteTime(it) }
+            Text(
+                "Heute ${a.doneToday} von ${a.perDay} automatisch analysiert · " +
+                    (if (next != null && initial.autoEnabled && initial.enabled) "nächster Lauf $next" else "kein Lauf geplant") +
+                    " · ${a.candidates} Storys erfüllen gerade die Kriterien",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        if (cfg.autoEnabled && cfg.enabled) {
+            Text("Zeitfenster (Uhr) und Takt", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumField("von", fromH, Modifier.weight(1f), decimal = false) { fromH = it }
+                NumField("bis", toH, Modifier.weight(1f), decimal = false) { toH = it }
+            }
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                listOf(30 to "30 Min.", 60 to "1 h", 120 to "2 h", 180 to "3 h", 240 to "4 h", 360 to "6 h", 720 to "12 h").forEach { (m, l) ->
+                    androidx.compose.material3.FilterChip(
+                        selected = cfg.autoIntervalMin == m,
+                        onClick = { cfg = cfg.copy(autoIntervalMin = m) },
+                        label = { Text(l) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumField("Analysen/Tag", topN, Modifier.weight(1f), decimal = false) { topN = it }
+                NumField("Max. je Lauf", perRun, Modifier.weight(1f), decimal = false) { perRun = it }
+            }
+            Text("Welche Storys", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumField("Min. Quellen", minSrc, Modifier.weight(1f), decimal = false) { minSrc = it }
+                NumField("Min. Bubbles", minBub, Modifier.weight(1f), decimal = false) { minBub = it }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Bei deutlicher Änderung neu analysieren", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "wenn eine neue Bubble berichtet oder die Quellen um 50 % wachsen",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = cfg.autoReanalyze, onCheckedChange = { cfg = cfg.copy(autoReanalyze = it) })
+            }
+            val per = models.firstOrNull { it.id == cfg.primaryModel }?.estEurPerAnalysis
+            val n = topN.toIntOrNull()
+            Text(
+                "Analysiert werden nur Top-Storys der letzten 36 Stunden, die die Kriterien erfüllen – die relevantesten zuerst. " +
+                    "Das Tageskontingent wird gleichmäßig auf die Läufe im Zeitfenster verteilt. Manuelle Analysen zählen nicht " +
+                    "zum Kontingent, aber zum Budget. Budget und Guthaben begrenzen immer zusätzlich." +
+                    (if (per != null && n != null) " Volles Kontingent mit ${modelName(cfg.primaryModel)}: ca. ${euro(per * n)} pro Tag." else ""),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
         }
 
         SectionLabel("Hauptmodell")
@@ -146,8 +225,6 @@ private fun LlmForm(vm: AppViewModel, initial: LlmSettings, models: List<ModelIn
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             NumField("Warnung ab %", warn, Modifier.weight(1f), decimal = false) { warn = it }
-            NumField("Analysen/Tag", topN, Modifier.weight(1f), decimal = false) { topN = it }
-            NumField("Min. Quellen", minSrc, Modifier.weight(1f), decimal = false) { minSrc = it }
         }
         val primary = models.firstOrNull { it.id == cfg.primaryModel }
         val month = monthly.toAmount()
@@ -192,14 +269,22 @@ private fun LlmForm(vm: AppViewModel, initial: LlmSettings, models: List<ModelIn
             onClick = {
                 val d = daily.toAmount(); val m = monthly.toAmount()
                 val w = warn.toIntOrNull(); val t = topN.toIntOrNull(); val ms = minSrc.toIntOrNull()
+                val fh = fromH.toIntOrNull(); val th = toH.toIntOrNull(); val pr = perRun.toIntOrNull(); val mb = minBub.toIntOrNull()
                 val cr = if (credit.isBlank()) null else credit.toAmount()
                 val cw = creditWarn.toAmount()
                 if (d == null || m == null || w == null || t == null || ms == null || w !in 1..100 || ms < 2 || cw == null || (credit.isNotBlank() && cr == null)) {
                     status = "Bitte gültige Werte eingeben (Warnung 1–100 %, mind. 2 Quellen)"
+                } else if (fh == null || th == null || fh !in 0..23 || th !in 1..24 || fh >= th) {
+                    status = "Zeitfenster: volle Stunden, „von“ 0–23 vor „bis“ 1–24"
+                } else if (pr == null || pr !in 1..20 || mb == null || mb !in 1..8) {
+                    status = "Max. je Lauf 1–20, Min. Bubbles 1–8"
                 } else {
                     scope.launch {
                         status = vm.saveLlm(
-                            cfg.copy(dailyBudgetEur = d, monthlyBudgetEur = m, warnPct = w, topNPerDay = t, minSources = ms, creditUsd = cr, creditWarnUsd = cw),
+                            cfg.copy(
+                                dailyBudgetEur = d, monthlyBudgetEur = m, warnPct = w, topNPerDay = t, minSources = ms, creditUsd = cr, creditWarnUsd = cw,
+                                autoFromHour = fh, autoToHour = th, autoPerRun = pr, autoMinBubbles = mb,
+                            ),
                         )
                         vm.refreshCreditBanner()
                     }

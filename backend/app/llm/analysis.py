@@ -169,7 +169,9 @@ async def preview_story(story_id: int) -> dict:
         }
 
 
-async def analyze_story(story_id: int, *, model: str | None = None, dry_run: bool = False, override_budget: bool = False) -> CallResult:
+async def analyze_story(
+    story_id: int, *, model: str | None = None, dry_run: bool = False, override_budget: bool = False, trigger: str = "manual"
+) -> CallResult:
     from app.llm.quote import expected_output
 
     async with SessionLocal() as s:
@@ -199,6 +201,7 @@ async def analyze_story(story_id: int, *, model: str | None = None, dry_run: boo
                     missing_context=out.missing_context.strip() or None,
                     input_article_ids=list(ref_map.values()),
                     usage_id=res.usage_id,
+                    trigger=trigger,
                 )
             )
             story.analysis_needed = False
@@ -212,7 +215,10 @@ async def stories_needing_analysis(s: AsyncSession, cfg: LlmSettings, limit: int
     cands = (
         await s.execute(
             select(Story.id, Story.source_count, Story.bubble_count)
-            .where(Story.status == "active", Story.is_top, Story.source_count >= cfg.min_sources, Story.bubble_count >= 2, Story.last_updated >= since)
+            .where(
+                Story.status == "active", Story.is_top, Story.source_count >= cfg.min_sources,
+                Story.bubble_count >= cfg.auto_min_bubbles, Story.last_updated >= since,
+            )
             .order_by(Story.relevance_score.desc())
         )
     ).all()
@@ -221,7 +227,7 @@ async def stories_needing_analysis(s: AsyncSession, cfg: LlmSettings, limit: int
         last = await s.scalar(select(StoryAnalysis).where(StoryAnalysis.story_id == sid).order_by(StoryAnalysis.version.desc()).limit(1))
         if last is None:
             out.append(sid)
-        else:
+        elif cfg.auto_reanalyze:
             # Re-Analyse nur bei deutlicher Änderung seit der letzten Analyse: neue Bubble oder +50 % Quellen
             then = (
                 await s.execute(
@@ -237,21 +243,60 @@ async def stories_needing_analysis(s: AsyncSession, cfg: LlmSettings, limit: int
     return out
 
 
-async def run_analysis_batch(max_calls: int = 3) -> dict:
+async def auto_status(s: AsyncSession, cfg: LlmSettings) -> dict:
+    """Stand der automatischen Analysen heute: erledigt, Kontingent, nächster Lauf, aktuelle Kandidaten."""
+    from app.llm.budget import TZ
+    from app.llm import schedule
+
+    day0, _ = period_starts()
+    done = await s.scalar(
+        select(func.count()).select_from(StoryAnalysis).where(StoryAnalysis.created_at >= day0, StoryAnalysis.trigger == "auto")
+    ) or 0
+    now = datetime.now(UTC).astimezone(TZ)
+    last = cfg.auto_last_run_at.astimezone(TZ) if cfg.auto_last_run_at else None
+    nxt = schedule.next_run(now, cfg.auto_from_hour, cfg.auto_to_hour, cfg.auto_interval_min, last) if cfg.auto_enabled and cfg.enabled else None
+    cands = await stories_needing_analysis(s, cfg, 100)
+    return {
+        "done_today": done,
+        "per_day": cfg.top_n_per_day,
+        "runs_left_today": schedule.runs_left(now, cfg.auto_from_hour, cfg.auto_to_hour, cfg.auto_interval_min),
+        "next_run_at": nxt,
+        "last_run_at": cfg.auto_last_run_at,
+        "candidates": len(cands),
+    }
+
+
+async def run_analysis_batch(force: bool = False) -> dict:
+    """Wird vom Worker alle 10 Min. aufgerufen; analysiert nur, wenn laut Zeitplan ein Takt fällig ist."""
+    from app.llm.budget import TZ
+    from app.llm import schedule
+
     async with SessionLocal() as s:
         cfg = await s.get(LlmSettings, 1)
         if not cfg or not cfg.enabled:
-            return {"skipped": "disabled"}
+            return {"skipped": "LLM deaktiviert"}
+        if not cfg.auto_enabled:
+            return {"skipped": "automatische Analysen aus"}
         if not api_key_configured():
             return {"skipped": "kein API-Key"}
+        now = datetime.now(UTC).astimezone(TZ)
+        last = cfg.auto_last_run_at.astimezone(TZ) if cfg.auto_last_run_at else None
+        if not force and schedule.due_slot(now, cfg.auto_from_hour, cfg.auto_to_hour, cfg.auto_interval_min, last) is None:
+            return {"skipped": "kein Takt fällig"}
+        cfg.auto_last_run_at = datetime.now(UTC)
         day0, _ = period_starts()
-        done_today = await s.scalar(select(func.count()).select_from(StoryAnalysis).where(StoryAnalysis.created_at >= day0)) or 0
+        done_today = await s.scalar(
+            select(func.count()).select_from(StoryAnalysis).where(StoryAnalysis.created_at >= day0, StoryAnalysis.trigger == "auto")
+        ) or 0
         room = max(0, cfg.top_n_per_day - done_today)
-        ids = await stories_needing_analysis(s, cfg, min(room, max_calls)) if room else []
+        left = max(1, schedule.runs_left(now, cfg.auto_from_hour, cfg.auto_to_hour, cfg.auto_interval_min))
+        limit = schedule.per_run_limit(room, left, cfg.auto_per_run)
+        ids = await stories_needing_analysis(s, cfg, limit) if limit else []
+        await s.commit()
     results = {}
     for sid in ids:
-        res = await analyze_story(sid)
+        res = await analyze_story(sid, trigger="auto")
         results[sid] = res.status
         if res.status in ("blocked", "dry_run"):
-            break  # Budget erschöpft bzw. kein Key → nicht weiter versuchen
-    return {"analyzed": results, "remaining_today": room - sum(1 for v in results.values() if v == "ok")}
+            break  # Budget/Guthaben erschöpft bzw. kein Key → nicht weiter versuchen
+    return {"analyzed": results, "limit": limit, "room_before": room}

@@ -111,6 +111,13 @@ data class LlmSettings(
     val warnPct: Int,
     val topNPerDay: Int,
     val minSources: Int,
+    val autoEnabled: Boolean = true,
+    val autoFromHour: Int = 6,
+    val autoToHour: Int = 23,
+    val autoIntervalMin: Int = 60,
+    val autoPerRun: Int = 3,
+    val autoMinBubbles: Int = 2,
+    val autoReanalyze: Boolean = true,
     val usdEurRate: Double = 0.92,
     val apiKeyConfigured: Boolean = false,
     val creditUsd: Double? = null,
@@ -119,6 +126,16 @@ data class LlmSettings(
     val creditRemainingUsd: Double? = null,
     val creditLow: Boolean = false,
     val creditExhausted: Boolean = false,
+)
+
+@Serializable
+data class AutoStatus(
+    val doneToday: Int,
+    val perDay: Int,
+    val runsLeftToday: Int,
+    val nextRunAt: String? = null,
+    val lastRunAt: String? = null,
+    val candidates: Int,
 )
 
 @Serializable

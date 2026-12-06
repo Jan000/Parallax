@@ -13,6 +13,7 @@ from app.llm.budget import TZ, budget_state, period_starts
 from app.llm.client import api_key_configured
 from app.llm.credit import credit_state
 from app.llm.pricing import DEFAULT_PRICES, price_for
+from app.llm.schedule import INTERVALS
 
 router = APIRouter(tags=["llm"])
 
@@ -27,6 +28,13 @@ class LlmSettingsOut(BaseModel):
     warn_pct: int
     top_n_per_day: int
     min_sources: int
+    auto_enabled: bool
+    auto_from_hour: int
+    auto_to_hour: int
+    auto_interval_min: int
+    auto_per_run: int
+    auto_min_bubbles: int
+    auto_reanalyze: bool
     usd_eur_rate: float
     api_key_configured: bool
     credit_usd: float | None = None
@@ -47,6 +55,13 @@ class LlmSettingsUpdate(BaseModel):
     warn_pct: int | None = Field(None, ge=1, le=100)
     top_n_per_day: int | None = Field(None, ge=0, le=500)
     min_sources: int | None = Field(None, ge=2, le=50)
+    auto_enabled: bool | None = None
+    auto_from_hour: int | None = Field(None, ge=0, le=23)
+    auto_to_hour: int | None = Field(None, ge=1, le=24)
+    auto_interval_min: int | None = None
+    auto_per_run: int | None = Field(None, ge=1, le=20)
+    auto_min_bubbles: int | None = Field(None, ge=1, le=8)
+    auto_reanalyze: bool | None = None
     usd_eur_rate: Decimal | None = Field(None, gt=0)
     credit_usd: Decimal | None = Field(None, ge=0, description="Aktueller Stand laut Console (USD); setzt Zählung neu")
     credit_warn_usd: Decimal | None = Field(None, ge=0)
@@ -84,6 +99,11 @@ async def update_llm_settings(body: LlmSettingsUpdate, s: AsyncSession = Depends
     # App sendet beim Speichern immer alle Felder: Guthaben nur neu setzen, wenn sich der Wert ändert
     if "credit_usd" in data and data["credit_usd"] is not None and cfg.credit_usd is not None and Decimal(data["credit_usd"]) == cfg.credit_usd:
         data.pop("credit_usd")
+    if "auto_interval_min" in data and data["auto_interval_min"] not in INTERVALS:
+        raise HTTPException(422, f"Intervall muss einer von {INTERVALS} Minuten sein")
+    frm, to = data.get("auto_from_hour", cfg.auto_from_hour), data.get("auto_to_hour", cfg.auto_to_hour)
+    if frm >= to:
+        raise HTTPException(422, "Startzeit muss vor der Endzeit liegen")
     for k, v in data.items():
         if k in ("primary_model", "fallback_model") and v and not v.startswith("claude-"):
             raise HTTPException(400, f"Unbekanntes Modell: {v}")
@@ -94,6 +114,14 @@ async def update_llm_settings(body: LlmSettingsUpdate, s: AsyncSession = Depends
     cfg.updated_at = datetime.now(UTC)
     await s.commit()
     return await _out(s, cfg)
+
+
+@router.get("/llm/auto")
+async def auto_status(s: AsyncSession = Depends(get_session)):
+    """Stand der automatischen Analysen: heute erledigt, Kontingent, nächster Lauf, aktuelle Kandidaten."""
+    from app.llm.analysis import auto_status as status
+
+    return await status(s, await s.get(LlmSettings, 1))
 
 
 @router.get("/llm/models", response_model=list[ModelInfo])

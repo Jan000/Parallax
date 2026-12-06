@@ -75,6 +75,7 @@ class Api(private val baseUrl: String, private val token: String) {
         return ApiJson.decodeFromString(call(Request.Builder().url(url("/settings/llm")).put(json).build()))
     }
     suspend fun models(): List<ModelInfo> = get("/llm/models")
+    suspend fun autoStatus(): AutoStatus = get("/llm/auto")
     suspend fun usage(): Usage = get("/usage")
     suspend fun topicDepths(): List<TopicDepth> = get("/topics/depths")
     suspend fun topics(): List<TopicSummary> = get("/topics")

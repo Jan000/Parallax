@@ -152,6 +152,7 @@ class StoryAnalysis(Base):
     missing_context: Mapped[str | None] = mapped_column(Text)
     input_article_ids: Mapped[list[int]] = mapped_column(ARRAY(BigInteger), default=list)
     usage_id: Mapped[int | None] = mapped_column(BigInteger)  # Verweis auf llm_usage (Kosten)
+    trigger: Mapped[str] = mapped_column(String(8), default="manual", server_default="manual")  # auto | manual
     created_at: Mapped[datetime] = _now()
 
 
@@ -214,6 +215,15 @@ class LlmSettings(Base):
     top_n_per_day: Mapped[int] = mapped_column(SmallInteger, default=20)
     effort: Mapped[str] = mapped_column(String(8), default="medium", server_default="medium")  # low | medium | high
     min_sources: Mapped[int] = mapped_column(SmallInteger, default=4, server_default="4")  # Mindestquellen für Analyse
+    # Automatische Story-Analysen (Zeitplan in Europe/Berlin, siehe app/llm/schedule.py)
+    auto_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    auto_from_hour: Mapped[int] = mapped_column(SmallInteger, default=6, server_default="6")
+    auto_to_hour: Mapped[int] = mapped_column(SmallInteger, default=23, server_default="23")
+    auto_interval_min: Mapped[int] = mapped_column(SmallInteger, default=60, server_default="60")
+    auto_per_run: Mapped[int] = mapped_column(SmallInteger, default=3, server_default="3")
+    auto_min_bubbles: Mapped[int] = mapped_column(SmallInteger, default=2, server_default="2")
+    auto_reanalyze: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    auto_last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Anthropic-Guthaben (manuell, USD wie in der Console); Restguthaben = credit_usd − Kosten seit credit_set_at
     credit_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
     credit_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
