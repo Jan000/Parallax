@@ -346,6 +346,7 @@ private fun TopicBody(
 
         r.list("timeline").takeIf { it.isNotEmpty() }?.let { tl ->
             SectionLabel("Zeitleiste")
+            if (vm != null) ShareImageLink(vm, "/topics/${t.id}/timeline.png", t.title ?: t.query)
             tl.forEachIndexed { i, e ->
                 Row(Modifier.padding(vertical = 3.dp)) {
                     Text(e.str("date") ?: "", style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(92.dp))

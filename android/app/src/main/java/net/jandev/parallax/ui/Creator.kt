@@ -185,3 +185,17 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
         }
     }
 }
+
+/** Kleiner Link „Als Bild teilen“: lädt eine Server-Grafik (PNG) und öffnet das Teilen-Menü. */
+@Composable
+fun ShareImageLink(vm: AppViewModel, path: String, subject: String, label: String = "Als Bild teilen") {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(vertical = 6.dp).clickable {
+            scope.launch {
+                runCatching { vm.exportPdf(path) }.onSuccess { (n, b) -> shareImage(ctx, n, b, subject) }
+                    .onFailure { e -> android.widget.Toast.makeText(ctx, e.message, android.widget.Toast.LENGTH_LONG).show() }
+            }
+        })
+}

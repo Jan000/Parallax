@@ -84,6 +84,7 @@ fun ActorScreen(
 
             SectionTitle2("Berichterstattung")
             Text("${a.mentions} Artikel in den letzten ${a.days} Tagen", style = MaterialTheme.typography.bodyMedium)
+            ShareImageLink(vm, "/actors/chart.png?name=" + android.net.Uri.encode(a.name) + "&days=${a.days}", a.name)
             val max = (a.byBubble.values.maxOrNull() ?: 1).coerceAtLeast(1)
             a.byBubble.forEach { (bn, n) ->
                 val b = bubbles.firstOrNull { it.name == bn }

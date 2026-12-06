@@ -87,6 +87,9 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 - **Neutralitätscheck:** Eigenes Skript einfügen → markierte Stellen (wertend, zugespitzt, unbelegt, Gegenposition fehlt) mit belegtem Formulierungsvorschlag.
 - Kostenangebot mit Modellwahl wie bei Analysen; mit Sonnet etwa 2–3 Cent. Code: `app/creator/`, API `/creator`.
 
+### Grafiken zum Teilen
+- „Als Bild teilen“ bei der Bubble-Abdeckung einer Story, der Zeitachse einer Themen-Analyse und der Berichterstattung über einen Akteur: PNG (1080 breit) mit Quelle und Stand, Zeilenumbruch nach Pixelbreite (`app/creator/charts.py`; `/stories/{id}/coverage.png`, `/topics/{id}/timeline.png`, `/actors/chart.png`).
+
 ### Recherche-Projekte & Quellenverzeichnis
 - Bibliothek → Projekte: Ein Projekt bündelt Storys, Themen-Analysen, Dossiers, Gespräche, Studien, Akteure, Links und eigene Notizen. Hinzufügen über das Ordner-Symbol in Story, Themen-Analyse, Studie, Akteursprofil und Chat; der Recherche-Assistent kann nach Bestätigung ebenfalls Material und Notizen ablegen (`add_to_project`).
 - Quellenverzeichnis auf Knopfdruck in APA 7, Harvard, DIN ISO 690, BibTeX oder RIS (Zotero/Citavi), zum Kopieren oder Teilen. Es enthält die Artikel, auf die sich die Analysen stützen, Studien (Autoren, Zeitschrift, DOI) und Links; eigene KI-Analysen sind keine zitierfähigen Quellen. Code: `app/projects/service.py`, API `/projects`.
@@ -524,7 +527,7 @@ Zielgruppen: Studierende, Privatnutzer, Creator, die über Politik aufklären. R
 - [x] B9 **Für Studierende:** Quellenverzeichnis (APA, Harvard, DIN), Export für Zotero (BibTeX/RIS), Gliederungshilfe und Medienkompetenz-Erklärung (in „Verstehen“).
 - [x] B10 **Creator-Modus:** Sprechskript 30/60/90 s aus belegten Fakten, teilbare Karten (belegt/umstritten) mit Quellen, Quellenblatt für die Videobeschreibung, Neutralitätscheck des eigenen Skripts.
 - [x] B11 **Erklärstufen** (einfach / Standard / Experte), Begriffsglossar, „Was bisher geschah“.
-- [ ] B12 **Grafiken:** Bubble-Abdeckung, Zeitachsen, Statistik-Diagramme als Bild exportierbar.
+- [x] B12 **Grafiken:** Bubble-Abdeckung, Zeitachsen, Statistik-Diagramme als Bild exportierbar.
 
 **Stufe 3: Öffnung für alle (erst nach eigener Entscheidung und Plan)**
 - [ ] C13 Web-App (iPhone, Laptop) zusätzlich zur Android-App.

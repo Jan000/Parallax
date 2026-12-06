@@ -131,6 +131,7 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, o
 
             SectionLabel("Abdeckung nach Bubble")
             bubbles.forEach { b -> BubbleLegendRow(b, covById[b.id], b.id in s.blindBubbleIds) }
+            ShareImageLink(vm, "/stories/${s.id}/coverage.png", s.analysis?.neutralHeadline ?: s.headline)
         }
 
         val a = s.analysis
