@@ -44,6 +44,32 @@ data class ArticleOut(
     val bubbleId: Int,
     val publishedAt: String? = null,
     val isTeaserOnly: Boolean,
+    val inAnalysis: Boolean = false,
+    val afterAnalysis: Boolean = false,
+)
+
+/** Datenbasis und Aktualität einer Story-Analyse. */
+@Serializable
+data class AnalysisBasis(
+    val articles: Int,
+    val sources: Int,
+    val oldest: String? = null,
+    val newest: String? = null,
+    val newArticles: Int = 0,
+    val newSources: Int = 0,
+    val notUsed: Int = 0,
+)
+
+@Serializable
+data class TopicFreshness(
+    val analyzedAt: String,
+    val articles: Int,
+    val sources: Int,
+    val oldest: String? = null,
+    val newest: String? = null,
+    val newArticles: Int = 0,
+    val newSources: Int = 0,
+    val newerAnalysisId: Long? = null,
 )
 
 @Serializable
@@ -83,6 +109,7 @@ data class StoryDetail(
     val isSaved: Boolean = false,
     val articles: List<ArticleOut>,
     val analysis: Analysis? = null,
+    val analysisBasis: AnalysisBasis? = null,
 )
 
 @Serializable
@@ -290,6 +317,7 @@ data class TopicDetail(
     val error: String? = null,
     val result: kotlinx.serialization.json.JsonObject? = null,
     val articles: List<TopicArticle> = emptyList(),
+    val freshness: TopicFreshness? = null,
     val thinking: String? = null,
     val thinkingDe: String? = null,
 )
@@ -361,6 +389,8 @@ data class AnalysisItem(
     val status: String,
     val version: Int? = null,
     val trigger: String = "manual",
+    val newArticles: Int = 0,
+    val superseded: Boolean = false,
 )
 
 @Serializable

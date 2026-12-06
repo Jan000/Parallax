@@ -121,6 +121,19 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
         val a = s.analysis
         if (a != null) {
             item {
+                val basis = s.analysisBasis
+                val outdated = (basis?.newArticles ?: 0) > 0
+                AnalysisStamp(
+                    label = "KI-Analyse",
+                    analyzedAt = a.createdAt,
+                    model = a.model,
+                    basis = basis?.let { basisText(it.articles, it.sources, it.oldest, it.newest) } ?: "unbekannt",
+                    newCount = basis?.newArticles ?: 0,
+                    newSources = basis?.newSources ?: 0,
+                    extra = basis?.notUsed?.takeIf { it > 0 }?.let { "$it ältere Artikel der Story flossen nicht ein (Auswahl je Bubble bzw. später zusammengeführt)." },
+                )
+                // Bei veralteter Analyse den Knopf direkt hier anbieten, sonst wie bisher unten
+                if (outdated) AnalyzePanel(s.id, vm, openLabel = "Mit den neuen Artikeln neu analysieren …")
                 a.summary?.let {
                     SectionLabel("Zusammenfassung")
                     Text(it, style = MaterialTheme.typography.bodyLarge)
@@ -138,9 +151,10 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
                     Text(it, style = MaterialTheme.typography.bodyMedium)
                 }
                 Spacer(Modifier.height(4.dp))
-                Text("Analyse: ${modelName(a.model)} · ${relativeTime(a.createdAt)} · KI-generiert, Quellen prüfen", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("KI-generiert – Quellen prüfen. Belege verweisen nur auf die ${basis?.articles ?: ""} verwendeten Artikel (unten mit ✓ markiert).",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 ThinkingSection(a.thinking, a.thinkingDe) { vm.translateThinking("story", a.id) }
-                AnalyzePanel(s.id, vm, openLabel = "Neu analysieren …")
+                if (!outdated) AnalyzePanel(s.id, vm, openLabel = "Neu analysieren …")
             }
         } else {
             item {
@@ -154,7 +168,15 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel) {
             }
         }
 
-        item { SectionLabel("Originalquellen") }
+        item {
+            SectionLabel("Originalquellen")
+            s.analysisBasis?.let { b ->
+                Text(
+                    "✓ = in der Analyse verwendet (${b.articles})" + if (b.newArticles > 0) " · NEU = nach der Analyse eingegangen (${b.newArticles})" else "",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         grouped.forEach { (bid, arts) ->
             val b = bubbleById[bid]
             item(key = "h$bid") {
@@ -185,6 +207,8 @@ private fun ArticleRow(a: ArticleOut, b: Bubble?, onClick: () -> Unit) {
                     append(" · ")
                     append(relativeTime(a.publishedAt))
                     if (a.isTeaserOnly) append(" · nur Teaser")
+                    if (a.inAnalysis) append(" · ✓ in Analyse")
+                    if (a.afterAnalysis) append(" · NEU seit Analyse")
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

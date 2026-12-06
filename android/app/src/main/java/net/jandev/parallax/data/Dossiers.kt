@@ -102,6 +102,7 @@ data class DossierDetail(
     val nextUpdateAt: String? = null,
     val tickerTotal: Int = 0,
     @SerialName("ticker_24h") val ticker24h: Int = 0,
+    val newSinceCurrent: Int = 0,
     val current: DossierVersion? = null,
     val articles: List<TopicArticle> = emptyList(),
     val versions: List<VersionInfo> = emptyList(),

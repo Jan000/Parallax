@@ -48,6 +48,19 @@ class ArticleOut(BaseModel):
     bubble_id: int
     published_at: datetime | None
     is_teaser_only: bool
+    in_analysis: bool = False  # floss in die aktuelle Analyse ein
+    after_analysis: bool = False  # erst nach der Analyse eingegangen
+
+
+class AnalysisBasis(BaseModel):
+    """Datenbasis und Aktualität der Analyse."""
+    articles: int  # verwendete Artikel
+    sources: int  # davon verschiedene Quellen
+    oldest: datetime | None  # Zeitraum der verwendeten Artikel
+    newest: datetime | None
+    new_articles: int  # seit der Analyse eingegangen
+    new_sources: int  # davon Quellen, die in der Analyse noch nicht vertreten waren
+    not_used: int  # ältere Artikel der Story, die nicht eingeflossen sind (Auswahl/zusammengeführt)
 
 
 class AnalysisOut(BaseModel):
@@ -69,6 +82,7 @@ class StoryDetail(StoryCard):
     summary_teaser: str | None = None
     articles: list[ArticleOut]
     analysis: AnalysisOut | None
+    analysis_basis: AnalysisBasis | None = None
 
 
 class StoryPage(BaseModel):
@@ -187,14 +201,26 @@ async def get_story(story_id: int, s: AsyncSession = Depends(get_session)):
             .order_by(Article.published_at.desc().nulls_last())
         )
     ).all()
-    articles = [
-        ArticleOut(
-            id=a.id, title=a.title, lead=a.lead, url=a.url_canonical, source_id=a.source_id, source_name=name, bubble_id=bid, published_at=a.published_at, is_teaser_only=a.is_teaser_only
-        )
-        for a, name, bid in rows
-    ]
     an = await s.scalar(select(StoryAnalysis).where(StoryAnalysis.story_id == story_id).order_by(StoryAnalysis.version.desc()).limit(1))
-    return StoryDetail(**card.model_dump(), articles=articles, analysis=AnalysisOut.model_validate(an, from_attributes=True) if an else None)
+    used = set(an.input_article_ids or []) if an else set()
+    articles, basis = [], None
+    for a, name, bid in rows:
+        after = bool(an) and a.id not in used and (a.fetched_at or a.published_at) is not None and (a.fetched_at or a.published_at) > an.created_at
+        articles.append(ArticleOut(
+            id=a.id, title=a.title, lead=a.lead, url=a.url_canonical, source_id=a.source_id, source_name=name, bubble_id=bid,
+            published_at=a.published_at, is_teaser_only=a.is_teaser_only, in_analysis=a.id in used, after_analysis=after,
+        ))
+    if an:
+        used_rows = [(a, name) for a, name, _ in rows if a.id in used]
+        used_sources = {a.source_id for a, _ in used_rows}
+        times = [a.published_at or a.fetched_at for a, _ in used_rows if (a.published_at or a.fetched_at)]
+        new = [a for a, _, _ in rows if a.id not in used and (a.fetched_at or a.published_at) and (a.fetched_at or a.published_at) > an.created_at]
+        basis = AnalysisBasis(
+            articles=len(used_rows), sources=len(used_sources), oldest=min(times) if times else None, newest=max(times) if times else None,
+            new_articles=len(new), new_sources=len({a.source_id for a in new} - used_sources), not_used=len(rows) - len(used_rows) - len(new),
+        )
+    return StoryDetail(**card.model_dump(), articles=articles, analysis=AnalysisOut.model_validate(an, from_attributes=True) if an else None,
+                       analysis_basis=basis)
 
 
 @router.get("/stats")

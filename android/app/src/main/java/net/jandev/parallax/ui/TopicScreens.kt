@@ -240,7 +240,7 @@ private fun PreviewCard(p: TopicPreview, vm: AppViewModel) {
 // ---------------- Ergebnis ----------------
 
 @Composable
-fun TopicDetailScreen(vm: AppViewModel, onBack: () -> Unit) {
+fun TopicDetailScreen(vm: AppViewModel, onBack: () -> Unit, onReanalyze: (String, Int) -> Unit = { _, _ -> }) {
     val state by vm.topic.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
@@ -257,7 +257,10 @@ fun TopicDetailScreen(vm: AppViewModel, onBack: () -> Unit) {
                 is Load.Err -> Text(s.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
                 is Load.Ok -> {
                     val progress by vm.progress.collectAsStateWithLifecycle()
-                    TopicBody(s.value, bubbles, progress) { vm.translateThinking("topic", s.value.id) }
+                    TopicBody(s.value, bubbles, progress, onFreshAction = { t ->
+                        val newer = t.freshness?.newerAnalysisId
+                        if (newer != null) vm.openTopic(newer) else onReanalyze(t.query, t.days)
+                    }) { vm.translateThinking("topic", s.value.id) }
                 }
             }
         }
@@ -273,6 +276,7 @@ private fun TopicBody(
     t: TopicDetail,
     bubbles: List<Bubble>,
     progress: net.jandev.parallax.data.LlmProgress? = null,
+    onFreshAction: (TopicDetail) -> Unit = {},
     onTranslate: suspend () -> Result<String> = { Result.failure(IllegalStateException()) },
 ) {
     val ctx = LocalContext.current
@@ -310,6 +314,20 @@ private fun TopicBody(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        t.freshness?.let { f ->
+            AnalysisStamp(
+                label = "Themen-Analyse",
+                analyzedAt = f.analyzedAt,
+                model = t.model,
+                basis = basisText(f.articles, f.sources, f.oldest, f.newest),
+                newCount = f.newArticles,
+                newSources = f.newSources,
+                newerHint = f.newerAnalysisId?.let { "Es gibt eine neuere Analyse zu diesem Thema." },
+                extra = "Suchbegriff „${t.query}“ · Zeitraum ${t.days} Tage vor der Analyse",
+                actionLabel = if (f.newerAnalysisId != null) "Neuere Analyse öffnen" else "Neu analysieren …",
+                onAction = { onFreshAction(t) },
             )
         }
         r.str("overview")?.let { SectionLabel("Überblick"); Text(it, style = MaterialTheme.typography.bodyLarge) }

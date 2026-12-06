@@ -3,7 +3,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Article, Source, TopicAnalysis
@@ -104,6 +104,30 @@ async def list_topics(s: AsyncSession = Depends(get_session)):
     return [_summary(t) for t in (await s.scalars(select(TopicAnalysis).order_by(TopicAnalysis.created_at.desc()).limit(50))).all()]
 
 
+async def _freshness(s: AsyncSession, t: TopicAnalysis, used_rows) -> dict | None:
+    """Datenbasis und Aktualität: seit der Analyse eingegangene passende Artikel, neuere Analyse zum selben Thema."""
+    if t.status not in ("done", "error") or not t.result:
+        return None
+    from app.llm.topics import find_articles
+
+    done_at = t.finished_at or t.created_at
+    used_ids = set(t.article_ids or [])
+    used_sources = {r.name for r in used_rows}
+    found = await find_articles(s, t.query, t.days)
+    new = [f for f in found if f[0].id not in used_ids and (f[0].fetched_at or f[0].published_at) and (f[0].fetched_at or f[0].published_at) > done_at]
+    times = [r.published_at for r in used_rows if r.published_at]
+    newer = await s.scalar(
+        select(TopicAnalysis.id).where(
+            func.lower(TopicAnalysis.query) == t.query.lower(), TopicAnalysis.status == "done", TopicAnalysis.created_at > t.created_at
+        ).order_by(TopicAnalysis.created_at.desc()).limit(1)
+    )
+    return {
+        "analyzed_at": done_at, "articles": len(used_rows), "sources": len(used_sources),
+        "oldest": min(times) if times else None, "newest": max(times) if times else None,
+        "new_articles": len(new), "new_sources": len({f[1] for f in new} - used_sources), "newer_analysis_id": newer,
+    }
+
+
 @router.get("/topics/{topic_id}")
 async def get_topic(topic_id: int, s: AsyncSession = Depends(get_session)):
     t = await s.get(TopicAnalysis, topic_id)
@@ -119,6 +143,7 @@ async def get_topic(topic_id: int, s: AsyncSession = Depends(get_session)):
     ).all()
     return {
         **_summary(t).model_dump(),
+        "freshness": await _freshness(s, t, rows),
         "stats": t.stats,
         "result": t.result,
         "thinking": t.thinking,

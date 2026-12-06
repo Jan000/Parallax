@@ -390,13 +390,22 @@ private fun LageTab(vm: AppViewModel, d: DossierDetail, bubbles: List<Bubble>) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(10.dp))
         if (v != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Stand ${v.version} · ${absoluteTime(v.createdAt)} · ${v.newArticleCount} neue Artikel · ${modelName(v.model)}" + (v.costEur?.let { " · ${euro(it, 3)}" } ?: ""),
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
-                )
-                if (d.versions.size > 1) VersionMenu(d) { vm.openDossier(d.id, it) }
-            }
+            val latest = v.version == (d.versions.firstOrNull()?.version ?: v.version)
+            val running = d.lastUpdateStatus == "running"
+            AnalysisStamp(
+                label = "Dossier-Stand ${v.version}",
+                analyzedAt = v.createdAt,
+                model = v.model,
+                basis = "${v.newArticleCount} neue Artikel ausgewertet, Belege aus " +
+                    basisText(d.articles.size, d.articles.map { it.sourceName }.distinct().size, d.articles.minOfOrNull { it.publishedAt ?: "9" }, d.articles.maxOfOrNull { it.publishedAt ?: "" }),
+                newCount = if (latest && !running) d.newSinceCurrent else 0,
+                newSources = 0,
+                newerHint = if (!latest) "Es gibt einen neueren Stand (Stand ${d.versions.first().version})." else null,
+                extra = v.costEur?.let { "Kosten dieses Stands: ${euro(it, 3)}" },
+                actionLabel = if (!latest) "Neuesten Stand öffnen" else "Jetzt aktualisieren …",
+                onAction = { if (!latest) vm.openDossier(d.id) else vm.loadDossierPreview() },
+            )
+            if (d.versions.size > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { VersionMenu(d) { vm.openDossier(d.id, it) } }
         }
         Text(
             buildString {
@@ -413,10 +422,6 @@ private fun LageTab(vm: AppViewModel, d: DossierDetail, bubbles: List<Bubble>) {
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp),
             )
             return@Column
-        }
-        if (v.version != d.versions.firstOrNull()?.version) {
-            Text("Ältere Version – Neuester Stand ist ${d.versions.first().version}.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.clickable { vm.openDossier(d.id) }.padding(top = 6.dp))
         }
         SectionLabel("Aktueller Stand")
         Text(v.statusSummary, style = MaterialTheme.typography.bodyLarge)

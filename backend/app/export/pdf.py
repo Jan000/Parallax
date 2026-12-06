@@ -167,6 +167,29 @@ def _thinking(d: _Doc, thinking: str | None, thinking_de: str | None) -> None:
         d.p(_e(para).replace("\n", "<br/>"), "think")
 
 
+def _day(v) -> str | None:
+    if not v:
+        return None
+    if isinstance(v, str):
+        v = datetime.fromisoformat(v.replace("Z", "+00:00"))
+    return v.astimezone(TZ).strftime("%d.%m.")
+
+
+def _stamp(d: "_Doc", label: str, when, model: str | None, articles: int, sources: int, oldest, newest, new: int, new_sources: int, note: str | None = None) -> None:
+    """Analyse-Stand: wann, womit, auf welcher Grundlage, und ob es seitdem Neues gibt."""
+    rng = " – ".join(x for x in dict.fromkeys([_day(oldest), _day(newest)]) if x)
+    txt = f"<b>{_e(label)} vom {_when(when)}</b>" + (f" · {_e(MODEL_NAMES.get(model, model))}" if model else "")
+    txt += f"<br/>Grundlage: {articles} Artikel aus {sources} Quellen" + (f" ({rng})" if rng else "")
+    if note:
+        txt += f"<br/>{_e(note)}"
+    if new > 0:
+        extra = f", davon aus {new_sources} bisher nicht berücksichtigten Quellen" if new_sources else ""
+        txt += f'<br/><font color="#a8650f"><b>Seitdem {new} neue Artikel{extra} – in dieser Analyse nicht berücksichtigt.</b></font>'
+    else:
+        txt += "<br/>Bis zur Erstellung dieses PDFs keine neueren Artikel."
+    d.p(txt, "small")
+
+
 def story_pdf(s: dict, bubbles: list[dict]) -> bytes:
     """s: Story-Detail wie /stories/{id} (dict), bubbles: [{id, slug, name, color}]."""
     a = s.get("analysis")
@@ -180,6 +203,12 @@ def story_pdf(s: dict, bubbles: list[dict]) -> bytes:
     d.p(_e(" · ".join(tags + [f'{s["source_count"]} Quellen', f'{s["article_count"]} Artikel', f'zuletzt {_when(s["last_updated"])}'])), "meta")
     if s.get("original_title") and a:
         d.p(f'Original: {_e(s["original_title"])}', "meta")
+    b = s.get("analysis_basis")
+    if a and b:
+        _stamp(d, "KI-Analyse", a["created_at"], a["model"], b["articles"], b["sources"], b["oldest"], b["newest"], b["new_articles"], b["new_sources"],
+               "Quellen mit ✓ flossen in die Analyse ein, NEU = danach eingegangen.")
+        for x in s["articles"]:
+            x["title"] = ("✓ " if x.get("in_analysis") else "NEU · " if x.get("after_analysis") else "") + x["title"]
 
     d.h2("Abdeckung nach Bubble")
     cov = {c["bubble_id"]: c for c in s["coverage"]}
@@ -241,6 +270,10 @@ def topic_pdf(t: dict, bubbles: list[dict]) -> bytes:
     d.p(_e(r.get("title") or t["query"]), "title")
     d.p(_e(f'Thema „{t["query"]}“ · letzte {t["days"]} Tage · {DEPTH_LABEL.get(t["depth"], t["depth"])} · {len(t["articles"])} Artikel · '
            f'{MODEL_NAMES.get(t["model"], t["model"])} · {_when(t.get("finished_at") or t["created_at"])}'), "meta")
+    f = t.get("freshness")
+    if f:
+        _stamp(d, "Themen-Analyse", f["analyzed_at"], None, f["articles"], f["sources"], f["oldest"], f["newest"], f["new_articles"], f["new_sources"],
+               "Es gibt eine neuere Analyse zu diesem Thema." if f.get("newer_analysis_id") else None)
     if r.get("incomplete"):
         d.p(f'<font color="#b3261e">{_e(t.get("error") or "Unvollständig: Ausgabegrenze erreicht.")}</font>', "small")
     if r.get("overview"):
@@ -298,6 +331,11 @@ def dossier_pdf(data: dict, bubbles: list[dict]) -> bytes:
     d.p(_e(data["name"]), "title")
     d.p(_e(f'Stand Version {v["version"]} vom {_when(v["created_at"])} · {v["new_article_count"]} neue Artikel ausgewertet · '
            f'{MODEL_NAMES.get(v["model"], v["model"])} · {data["ticker_total"]} Artikel im Ticker'), "meta")
+    latest = not data.get("versions") or data["versions"][0]["version"] == v["version"]
+    if not latest:
+        d.p(f'<font color="#a8650f"><b>Älterer Stand – neuester ist Stand {data["versions"][0]["version"]}.</b></font>', "small")
+    elif data.get("new_since_current"):
+        d.p(f'<font color="#a8650f"><b>Seit diesem Stand {data["new_since_current"]} neue Artikel im Ticker – noch nicht eingearbeitet.</b></font>', "small")
     if data.get("description"):
         d.p(_e(data["description"]), "small")
     d.h2("Aktueller Stand")

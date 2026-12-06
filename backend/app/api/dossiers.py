@@ -225,8 +225,11 @@ async def get_dossier(dossier_id: int, version: int | None = None, s: AsyncSessi
         )
     ).all()
     total, day = await _counts(s, d.id)
+    new_since = await s.scalar(
+        select(func.count()).where(DossierTicker.dossier_id == d.id, DossierTicker.matched_at > v.created_at)
+    ) if v else total
     return {
-        **_definition(d), "ticker_total": total, "ticker_24h": day,
+        **_definition(d), "ticker_total": total, "ticker_24h": day, "new_since_current": new_since or 0,
         "current": _version_out(v) if v else None,
         "articles": await _articles_for(s, v) if v else [],
         "versions": [

@@ -97,6 +97,12 @@ fun storyShareText(s: StoryDetail, bubbles: List<Bubble>, level: ShareLevel): St
     val arts = s.articles.associateBy { it.id }
     val src: (Long) -> String? = { arts[it]?.sourceName }
     append('*').append(a?.neutralHeadline ?: s.headline).append("*\n")
+    val basis = s.analysisBasis
+    if (a != null && basis != null) {
+        append("_KI-Analyse vom ${absoluteTime(a.createdAt)} · Grundlage: ${basisText(basis.articles, basis.sources, basis.oldest, basis.newest)}")
+        if (basis.newArticles > 0) append(" · seitdem ${basis.newArticles} neue Artikel (nicht berücksichtigt)")
+        append("_\n")
+    }
     if (full) {
         val tags = listOfNotNull(if (s.isTop) "Top-Story" else null, if (s.blindspotScore > 0) blindspotLabel(s.blindspotSide).replace(" · ", ": ") else null)
         append('_').append((tags + "${s.sourceCount} Quellen · ${s.articleCount} Artikel · ${relativeTime(s.lastUpdated)}").joinToString(" · ")).append("_\n")
@@ -161,8 +167,10 @@ fun topicShareText(t: TopicDetail, bubbles: List<Bubble>, level: ShareLevel): St
     val src: (Long) -> String? = { arts[it]?.sourceName }
     val names = bubbles.associate { it.slug to it.name }
     append('*').append(r.str("title") ?: t.query).append("*\n")
-    append("_Themen-Analyse „${t.query}“ · ${t.days} Tage · ${t.articles.size} Artikel")
-    if (full) append(" · ").append(modelName(t.model)).append(" · ").append(absoluteTime(t.finishedAt ?: t.createdAt))
+    append("_Themen-Analyse „${t.query}“ vom ${absoluteTime(t.freshness?.analyzedAt ?: t.finishedAt ?: t.createdAt)} · ${t.days} Tage · ")
+    t.freshness?.let { f -> append("Grundlage: ").append(basisText(f.articles, f.sources, f.oldest, f.newest)) } ?: append("${t.articles.size} Artikel")
+    if (full) append(" · ").append(modelName(t.model))
+    t.freshness?.newArticles?.takeIf { it > 0 }?.let { append(" · seitdem $it neue Artikel (nicht berücksichtigt)") }
     append("_\n")
     if (full) block("Überblick", r.str("overview")) else r.str("overview")?.let { append('\n').append(it).append('\n') }
     block("Aktueller Stand", r.str("current_state"))
@@ -214,6 +222,7 @@ fun dossierShareText(d: net.jandev.parallax.data.DossierDetail, bubbles: List<Bu
     append("*Dossier: ").append(d.name).append("*\n")
     append("_Stand ${v.version} vom ${absoluteTime(v.createdAt)} · ${v.newArticleCount} neue Artikel")
     if (full) append(" · ").append(modelName(v.model))
+    if (v.version == d.versions.firstOrNull()?.version && d.newSinceCurrent > 0) append(" · seitdem ${d.newSinceCurrent} neue Artikel im Ticker")
     append("_\n\n").append(v.statusSummary).append('\n')
     section(if (v.version == 1) "Wichtigste Entwicklungen" else "Neu seit dem letzten Stand", v.changesSinceLast.mapNotNull { statement(it, src, full) })
     section("Gesicherte Fakten", v.confirmedFacts.mapNotNull { f -> statement(f, src, full)?.let { neu(f) + it } }.let { if (long) it else it.take(5) })

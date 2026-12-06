@@ -147,7 +147,7 @@ private fun AnalysesTab(vm: AppViewModel, onOpenStory: (Long) -> Unit, onOpenTop
                     listOfNotNull(
                         if (a.kind == "story") "Story" + (a.version?.takeIf { it > 1 }?.let { " v$it" } ?: "") else "Thema",
                         when (a.trigger) { "auto" -> "automatisch"; "topic" -> "Themen-Automatik"; else -> null },
-                        relativeTime(a.createdAt),
+                        absoluteTime(a.createdAt),
                         modelName(a.model),
                         a.costEur?.let { euro(it, 3) },
                         if (a.kind == "topic" && a.status != "done") topicStatus(a.status) else null,
@@ -156,6 +156,10 @@ private fun AnalysesTab(vm: AppViewModel, onOpenStory: (Long) -> Unit, onOpenTop
                     color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(a.title ?: "–", style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                when {
+                    a.superseded -> Text("Neuere Analyse dieser Story vorhanden", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD08A2E))
+                    a.newArticles > 0 -> Text("Seitdem ${a.newArticles} neue Artikel", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD08A2E))
+                }
                 a.subtitle?.takeIf { it != a.title }?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }

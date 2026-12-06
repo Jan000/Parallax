@@ -8,8 +8,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from app.db.models import FavoriteTopic, LlmUsage, SavedStory, Story, StoryAnalysis, TopicAnalysis
+from app.db.models import Article, FavoriteTopic, LlmUsage, SavedStory, Story, StoryAnalysis, TopicAnalysis
 from app.db.session import get_session
 
 router = APIRouter(tags=["library"])
@@ -176,6 +177,9 @@ async def unsave_story(story_id: int, s: AsyncSession = Depends(get_session)):
 
 
 # ---------- Alle Analysen ----------
+_newer = aliased(StoryAnalysis)
+
+
 @router.get("/analyses")
 async def list_analyses(
     kind: str = Query("all", description="all | story | topic"),
@@ -186,7 +190,17 @@ async def list_analyses(
     items: list[dict] = []
     if kind in ("all", "story"):
         q = (
-            select(StoryAnalysis, LlmUsage.cost_eur, LlmUsage.duration_ms, Story.title)
+            select(
+                StoryAnalysis, LlmUsage.cost_eur, LlmUsage.duration_ms, Story.title,
+                # Aktualität: seither eingegangene Artikel bzw. neuere Version derselben Story
+                select(func.count(Article.id)).where(
+                    Article.story_id == StoryAnalysis.story_id, Article.fetched_at > StoryAnalysis.created_at,
+                    ~(Article.id == func.any(StoryAnalysis.input_article_ids)),
+                ).correlate(StoryAnalysis).scalar_subquery().label("new_articles"),
+                select(func.count()).select_from(_newer).where(
+                    _newer.story_id == StoryAnalysis.story_id, _newer.version > StoryAnalysis.version
+                ).correlate(StoryAnalysis).scalar_subquery().label("newer"),
+            )
             .join(Story, Story.id == StoryAnalysis.story_id)
             .outerjoin(LlmUsage, LlmUsage.id == StoryAnalysis.usage_id)
             .order_by(StoryAnalysis.created_at.desc())
@@ -194,12 +208,13 @@ async def list_analyses(
         )
         if before:
             q = q.where(StoryAnalysis.created_at < before)
-        for a, cost, dur, title in (await s.execute(q)).all():
+        for a, cost, dur, title, new_articles, newer in (await s.execute(q)).all():
             items.append(
                 {
                     "kind": "story", "id": a.id, "ref_id": a.story_id, "title": a.neutral_headline, "subtitle": title,
                     "model": a.model, "cost_eur": float(cost) if cost is not None else None, "duration_ms": dur,
                     "created_at": a.created_at, "status": "done", "version": a.version, "trigger": a.trigger,
+                    "new_articles": new_articles or 0, "superseded": bool(newer),
                 }
             )
     if kind in ("all", "topic"):

@@ -97,7 +97,12 @@ class MainActivity : ComponentActivity() {
                             nav.navigate("topic") { popUpTo("topic_new") { inclusive = true } }
                         })
                     }
-                    composable("topic") { TopicDetailScreen(vm, onBack = { vm.closeTopic(); nav.popBackStack() }) }
+                    composable("topic") {
+                        TopicDetailScreen(vm, onBack = { vm.closeTopic(); nav.popBackStack() }, onReanalyze = { q, d ->
+                            vm.topicDraft = q to d
+                            nav.navigate("topic_new")
+                        })
+                    }
                     composable("llm") { LlmSettingsScreen(vm, onBack = { nav.popBackStack() }) }
                     composable("usage") { UsageScreen(vm, onBack = { nav.popBackStack() }, onHistory = { nav.navigate("history") }) }
                     composable("library") {
