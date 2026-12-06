@@ -194,6 +194,7 @@ private fun LlmForm(vm: AppViewModel, initial: LlmSettings, models: List<ModelIn
                 }
                 Switch(checked = cfg.verifyEnabled != false, onCheckedChange = { cfg = cfg.copy(verifyEnabled = it) })
             }
+            VerifyStatsSection(vm)
             val per = models.firstOrNull { it.id == cfg.primaryModel }?.estEurPerAnalysis
             val n = topN.toIntOrNull()
             Text(

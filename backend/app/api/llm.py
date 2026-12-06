@@ -282,6 +282,14 @@ async def analyze(
     return {"status": res.status, "model": res.model, "cost_eur": res.cost_eur, "detail": res.detail}
 
 
+@router.get("/verify/stats")
+async def verify_stats(days: int = Query(90, ge=1, le=730), s: AsyncSession = Depends(get_session)):
+    """Qualität der Analysen laut Belegprüfung: Quote „belegt“ und Problemarten je Analyse-Modell, Abschnitt und Woche."""
+    from app.verify.evidence import stats
+
+    return await stats(s, days)
+
+
 @router.post("/verify/{kind}/{analysis_id}", status_code=202)
 async def verify(kind: Literal["story", "topic"], analysis_id: int, s: AsyncSession = Depends(get_session)):
     """Belegprüfung einer (älteren) Analyse anstoßen; läuft im Hintergrund (Haiku, ca. 1 Cent)."""

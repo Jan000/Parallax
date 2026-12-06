@@ -119,6 +119,7 @@ class Api(private val baseUrl: String, private val token: String) {
         call(Request.Builder().url(url("/projects/$id/bibliography", mapOf("style" to style))).get().build())
     suspend fun actor(name: String, days: Int): ActorProfile = get("/actors/profile", mapOf("name" to name, "days" to days.toString()))
     suspend fun verify(kind: String, analysisId: Long) = send("POST", "/verify/$kind/$analysisId")
+    suspend fun verifyStats(days: Int): VerifyStats = get("/verify/stats", mapOf("days" to days.toString()))
     suspend fun studies(q: String?, offset: Int): StudyPage = get("/studies", mapOf("q" to q?.ifBlank { null }, "offset" to offset.toString()))
     suspend fun study(id: Long): StudyDetail = get("/studies/$id")
 

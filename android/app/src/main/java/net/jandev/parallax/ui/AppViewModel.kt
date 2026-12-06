@@ -336,6 +336,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- Belegprüfung ----------
+    suspend fun verifyStats(days: Int) = runCatching { req().verifyStats(days) }
+
     private val _verifying = MutableStateFlow<String?>(null)  // "story:<id>" bzw. "topic:<id>" während der Prüfung
     val verifying: StateFlow<String?> = _verifying.asStateFlow()
     private var verifyJob: kotlinx.coroutines.Job? = null

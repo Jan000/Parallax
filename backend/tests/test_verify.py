@@ -62,3 +62,29 @@ def test_contradiction_with_hedging_note_becomes_partial():
     c2 = c.model_copy(update={"note": "Die Quelle nennt 12 statt 39 Sitze."})
     _apply(chunk, [c2], {"Q1": 711}, {711: ("FAZ.NET", text)}, items)
     assert items["opinions"][0]["verdict"] == "widerspricht"
+
+
+def test_verification_aggregate():
+    from datetime import UTC, datetime
+
+    from app.verify.evidence import aggregate
+
+    v1 = {"items": {"facts": [{"verdict": "belegt"}, {"verdict": "belegt"}, {"verdict": "ohne_quelle"}],
+                    "opinions": [{"verdict": "teilweise"}, {"verdict": "belegt"}]}}
+    v2 = {"items": {"facts": [{"verdict": "widerspricht"}]}}
+    r = aggregate([("story", "claude-sonnet-5-5", datetime(2026, 12, 6, tzinfo=UTC), v1),
+                   ("topic", "claude-opus-5-5", datetime(2026, 11, 20, tzinfo=UTC), v2)])
+    assert r["analyses"] == 2 and r["checked"] == 5 and r["belegt"] == 3 and r["rate"] == 0.6
+    assert r["by_section"]["opinions"]["teilweise"] == 1 and r["by_section"]["facts"]["rate"] == round(2 / 3, 3)
+    assert [w["week"] for w in r["by_week"]] == ["2026-W47", "2026-W49"]
+    assert r["by_model"][0]["analyses"] == 1
+
+
+def test_prompt_has_publication_date():
+    from datetime import datetime
+
+    from app.verify.evidence import build_prompt
+
+    stmts = [("timeline", 0, {"article_ids": [5], "date": "04.12.2026", "event": "Ankunft"})]
+    user, _ = build_prompt(stmts, {5: ("ORF.at", "Gestern kam sie an.")}, {5: datetime(2026, 12, 5, 9, 0)})
+    assert "veröffentlicht Samstag, 05.12.2026" in user

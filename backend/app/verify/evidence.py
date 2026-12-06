@@ -30,8 +30,8 @@ log = logging.getLogger(__name__)
 
 PURPOSE = "verification"
 SECTIONS = ("facts", "claims", "opinions", "timeline")
-SOURCE_CHARS = 4000  # je Quelle; die Analysen sahen höchstens so viel (Story 1500, Thema bis 8000 → gekürzt)
-TOTAL_CHARS = 160_000  # Obergrenze für den gesamten Prüf-Prompt
+SOURCE_CHARS = 8000  # je Quelle – mindestens so viel, wie die Analyse sah (Story 1500, Thema bis 8000)
+TOTAL_CHARS = 200_000  # Obergrenze je Prüf-Block
 BATCH = 15  # Aussagen je Prüfaufruf (sonst verbraucht das Denken die Ausgabegrenze)
 VERDICTS = ("belegt", "teilweise", "nicht_belegt", "widerspricht")
 # Formulierungen, mit denen die Begründung ein „widerspricht“ selbst relativiert
@@ -112,7 +112,7 @@ Prüfe jede Aussage ausschließlich gegen ihre genannten Quellen – nicht gegen
 - nicht_belegt: Steht in den genannten Quellen nicht.
 - widerspricht: Die Quelle sagt ausdrücklich das Gegenteil (z. B. andere Zahl, Person bestreitet genau das, Ereignis fand nicht statt). Ungenaue, verkürzte oder zugespitzte Wiedergabe, abweichende Formulierung oder unpräzise Zuschreibung ist NICHT widerspricht, sondern teilweise.
 Bei Behauptungen und Meinungen (mit „von:“) prüfst du die Zuschreibung: Berichtet die Quelle, dass genau diese Person/Institution das sagt? Ob die Behauptung inhaltlich wahr ist, spielt keine Rolle.
-Bei Zeitachsen-Einträgen prüfst du Ereignis und Datum.
+Bei Zeitachsen-Einträgen prüfst du Ereignis und Datum. Relative Zeitangaben der Quelle („gestern“, „am Donnerstag“, „Anfang Januar“) löst du mit ihrem Veröffentlichungsdatum auf – ein so errechnetes Datum gilt als belegt.
 
 Zu jedem Urteil außer nicht_belegt gibst du die Quellen-ID und eine WÖRTLICH kopierte Textstelle (Zeichen für Zeichen, ohne Umformulierung, höchstens 300 Zeichen) an, die dein Urteil trägt. Kurze Auslassungen markierst du mit „…“. Erfinde nie ein Zitat; findest du keines, ist das Urteil nicht_belegt.
 Urteil und Abgleich müssen zusammenpassen: Stützt die Textstelle die Aussage im Kern, ist das Urteil belegt oder teilweise.
@@ -140,15 +140,22 @@ def _stmt_text(sec: str, it: dict) -> str:
 LABEL = {"facts": "Fakt", "claims": "Behauptung", "opinions": "Meinung", "timeline": "Zeitachse"}
 
 
-def build_prompt(stmts: list[tuple[str, int, dict]], texts: dict[int, tuple[str, str]]) -> tuple[str, dict[str, int]]:
-    """texts: article_id → (Quellenname, Text). Liefert Prompt und Q-ID → article_id."""
+WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+
+
+def build_prompt(stmts: list[tuple[str, int, dict]], texts: dict[int, tuple[str, str]],
+                 dates: dict[int, datetime] | None = None) -> tuple[str, dict[str, int]]:
+    """texts: article_id → (Quellenname, Text); dates: Erscheinungsdatum (für „gestern“, „am Donnerstag“ …).
+    Liefert Prompt und Q-ID → article_id."""
     used = sorted({a for _s, _i, it in stmts for a in it["article_ids"] if a in texts})
     per = min(SOURCE_CHARS, max(800, TOTAL_CHARS // max(1, len(used))))
     qid = {a: f"Q{n}" for n, a in enumerate(used, 1)}
     parts = ["Quellen:"]
     for a in used:
         name, txt = texts[a]
-        parts.append(f"\n[{qid[a]}] {name}\n{txt[:per]}")
+        d = (dates or {}).get(a)
+        when = f" · veröffentlicht {WEEKDAYS[d.weekday()]}, {d:%d.%m.%Y}" if d else ""
+        parts.append(f"\n[{qid[a]}] {name}{when}\n{txt[:per]}")
     parts.append("\nAussagen:")
     for n, (sec, _i, it) in enumerate(stmts, 1):
         refs = ", ".join(qid[a] for a in it["article_ids"] if a in qid)
@@ -156,13 +163,15 @@ def build_prompt(stmts: list[tuple[str, int, dict]], texts: dict[int, tuple[str,
     return "\n".join(parts), {v: k for k, v in qid.items()}
 
 
-async def _texts(s, ids: set[int]) -> dict[int, tuple[str, str]]:
+async def _texts(s, ids: set[int]) -> tuple[dict[int, tuple[str, str]], dict[int, datetime]]:
     rows = (await s.execute(select(Article, Source.name).join(Source, Source.id == Article.source_id).where(Article.id.in_(ids)))).all()
-    out = {}
+    out, dates = {}, {}
     for a, name in rows:
         txt = "\n".join(x for x in (a.title, a.lead, a.body_text) if x)
         out[a.id] = (name, txt)
-    return out
+        if a.published_at or a.fetched_at:
+            dates[a.id] = (a.published_at or a.fetched_at).astimezone()
+    return out, dates
 
 
 async def spent_today(s) -> Decimal:
@@ -188,7 +197,7 @@ async def verify_result(s, cfg: LlmSettings, result: dict, ref_id: int, kind: st
     stmts = statements(result)
     framing = result.get("framing") or result.get("bubble_views") or []
     ids = {a for _s, _i, it in stmts for a in it["article_ids"]} | {a for f in framing for a in (f.get("article_ids") or [])}
-    texts = await _texts(s, ids)
+    texts, dates = await _texts(s, ids)
 
     wording = [wording_found(f.get("wording") or [], [texts[a][1] for a in (f.get("article_ids") or []) if a in texts]) for f in framing]
     items: dict[str, list[dict]] = {sec: [{"verdict": "ohne_quelle"} for _ in (result.get(sec) or [])] for sec in SECTIONS}
@@ -207,7 +216,7 @@ async def verify_result(s, cfg: LlmSettings, result: dict, ref_id: int, kind: st
     statuses = []
     for b in range(0, len(stmts), BATCH):
         chunk = stmts[b:b + BATCH]
-        user, qmap = build_prompt(chunk, texts)
+        user, qmap = build_prompt(chunk, texts, dates)
         res = await structured_call(
             s, cfg, system=SYSTEM_PROMPT, user=user, schema=VerifyOut, purpose=PURPOSE, ref_id=ref_id, model=cfg.verify_model,
             max_tokens=12000, effort="low", expected_output_tokens=90 * len(chunk) + 300, budget_mode="ignore",
@@ -276,3 +285,68 @@ async def verify_analysis(kind: Literal["story", "topic"], analysis_id: int) -> 
         await s.commit()
         log.info("verification %s %s: %s", kind, analysis_id, v.get("summary"))
         return v
+
+
+# ---------------------------------------------------------------- Statistik
+PROBLEMS = ("teilweise", "nicht_belegt", "widerspricht", "zitat_fehlt")
+
+
+def aggregate(rows: list[tuple[str, str, datetime, dict]]) -> dict:
+    """Prüfergebnisse zusammenfassen: (Art, Analyse-Modell, Datum, verification) → Quoten je Modell, Abschnitt und Woche.
+    Quote „belegt“ = belegt / geprüfte Aussagen (ohne Aussagen ohne Quellenangabe)."""
+    def bucket() -> dict:
+        return {"analyses": 0, "checked": 0, "belegt": 0, **{p: 0 for p in PROBLEMS}}
+
+    def add(b: dict, counts: dict, analysis: bool = True) -> None:
+        b["analyses"] += 1 if analysis else 0
+        for k, v in counts.items():
+            if k in b:
+                b[k] += v
+            if k in ("belegt", *PROBLEMS):
+                b["checked"] += v
+
+    total, by_model, by_kind, by_week, by_section = bucket(), {}, {}, {}, {}
+    for kind, model, created, v in rows:
+        items = (v or {}).get("items") or {}
+        sec_counts: dict[str, dict] = {}
+        for sec, its in items.items():
+            c = sec_counts.setdefault(sec, {})
+            for it in its:
+                c[it.get("verdict")] = c.get(it.get("verdict"), 0) + 1
+        counts: dict[str, int] = {}
+        for c in sec_counts.values():
+            for k, n in c.items():
+                counts[k] = counts.get(k, 0) + n
+        add(total, counts)
+        add(by_model.setdefault(model, bucket()), counts)
+        add(by_kind.setdefault(kind, bucket()), counts)
+        wk = created.strftime("%G-W%V")
+        add(by_week.setdefault(wk, bucket()), counts)
+        for sec, c in sec_counts.items():
+            add(by_section.setdefault(sec, bucket()), c, analysis=False)
+
+    def fin(b: dict) -> dict:
+        return {**b, "rate": round(b["belegt"] / b["checked"], 3) if b["checked"] else None}
+
+    return {
+        **fin(total),
+        "by_model": [{"model": m, **fin(b)} for m, b in sorted(by_model.items(), key=lambda x: -x[1]["analyses"])],
+        "by_kind": {k: fin(b) for k, b in by_kind.items()},
+        "by_section": {k: fin(b) for k, b in by_section.items()},
+        "by_week": [{"week": w, **fin(b)} for w, b in sorted(by_week.items())],
+    }
+
+
+async def stats(s, days: int = 90) -> dict:
+    from datetime import UTC, timedelta
+
+    from sqlalchemy import select
+
+    from app.db.models import StoryAnalysis, TopicAnalysis
+
+    since = datetime.now(UTC) - timedelta(days=days)
+    rows: list = []
+    for kind, m in (("story", StoryAnalysis), ("topic", TopicAnalysis)):
+        res = await s.execute(select(m.model, m.created_at, m.verification).where(m.created_at >= since, m.verification.is_not(None)))
+        rows += [(kind, mo, c, v) for mo, c, v in res.all() if (v or {}).get("status") == "ok"]
+    return {"days": days, **aggregate(rows)}

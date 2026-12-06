@@ -55,3 +55,23 @@ data class CitedStudy(
     val type: String? = null,
     val evidence: StudyEvidence? = null,
 )
+
+/** Qualität der Analysen laut Belegprüfung (GET /verify/stats). */
+@Serializable
+data class VerifyBucket(
+    val analyses: Int = 0, val checked: Int = 0, val belegt: Int = 0, val teilweise: Int = 0,
+    @kotlinx.serialization.SerialName("nicht_belegt") val nichtBelegt: Int = 0,
+    val widerspricht: Int = 0, @kotlinx.serialization.SerialName("zitat_fehlt") val zitatFehlt: Int = 0,
+    val rate: Double? = null, val model: String? = null, val week: String? = null,
+)
+
+@Serializable
+data class VerifyStats(
+    val days: Int = 90, val analyses: Int = 0, val checked: Int = 0, val belegt: Int = 0, val teilweise: Int = 0,
+    @kotlinx.serialization.SerialName("nicht_belegt") val nichtBelegt: Int = 0,
+    val widerspricht: Int = 0, @kotlinx.serialization.SerialName("zitat_fehlt") val zitatFehlt: Int = 0,
+    val rate: Double? = null,
+    val byModel: List<VerifyBucket> = emptyList(),
+    val bySection: Map<String, VerifyBucket> = emptyMap(),
+    val byWeek: List<VerifyBucket> = emptyList(),
+)

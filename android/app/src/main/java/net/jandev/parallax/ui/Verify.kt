@@ -154,3 +154,43 @@ fun CitedStudiesSection(c: net.jandev.parallax.data.CitedStudies?, onOpenStudy: 
     }
     Text("Automatisch aus den Artikeltexten ermittelt; die Zuordnung zum Original prüft ein KI-Modell und lässt sie im Zweifel weg.", style = MaterialTheme.typography.labelSmall, color = muted)
 }
+
+private val SECTION_NAMES = linkedMapOf("facts" to "Fakten", "claims" to "Behauptungen", "opinions" to "Meinungen", "timeline" to "Zeitachse")
+
+/** Qualität der Analysen laut Belegprüfung: Anteil belegter Aussagen gesamt, je Abschnitt, Modell und Woche. */
+@Composable
+fun VerifyStatsSection(vm: AppViewModel) {
+    var days by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(30) }
+    var st by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<net.jandev.parallax.data.VerifyStats?>(null) }
+    androidx.compose.runtime.LaunchedEffect(days) { st = null; vm.verifyStats(days).onSuccess { st = it } }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.padding(top = 10.dp)) {
+        Text("Qualität der Analysen", style = MaterialTheme.typography.labelLarge)
+        androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+            listOf(7, 30, 90).forEach { d -> androidx.compose.material3.FilterChip(days == d, { days = d }, label = { Text("$d Tage") }) }
+        }
+        val s = st ?: return@Column
+        if (s.checked == 0) { Text("Noch keine geprüften Analysen im Zeitraum.", style = MaterialTheme.typography.bodySmall, color = muted); return@Column }
+        fun pct(r: Double?) = r?.let { "${Math.round(it * 100)} %" } ?: "–"
+        Text("${pct(s.rate)} der Aussagen belegt · ${s.checked} Aussagen aus ${s.analyses} Analysen", style = MaterialTheme.typography.bodyMedium)
+        val probs = listOfNotNull(
+            s.teilweise.takeIf { it > 0 }?.let { "$it teilweise" }, s.nichtBelegt.takeIf { it > 0 }?.let { "$it nicht belegt" },
+            s.widerspricht.takeIf { it > 0 }?.let { "$it widersprochen" }, s.zitatFehlt.takeIf { it > 0 }?.let { "$it Zitat fehlt" },
+        )
+        if (probs.isNotEmpty()) Text(probs.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = muted)
+        fun row(label: String, b: net.jandev.parallax.data.VerifyBucket, extra: String = "") =
+            "$label: ${pct(b.rate)} belegt (${b.checked} Aussagen$extra)"
+        Text("Je Abschnitt", style = MaterialTheme.typography.labelMedium, color = muted, modifier = Modifier.padding(top = 6.dp))
+        SECTION_NAMES.forEach { (k, l) -> s.bySection[k]?.takeIf { it.checked > 0 }?.let { Text(row(l, it), style = MaterialTheme.typography.bodySmall) } }
+        if (s.byModel.size > 1 || s.byModel.isNotEmpty()) {
+            Text("Je Analyse-Modell", style = MaterialTheme.typography.labelMedium, color = muted, modifier = Modifier.padding(top = 6.dp))
+            s.byModel.forEach { Text(row(modelName(it.model ?: ""), it, ", ${it.analyses} Analysen"), style = MaterialTheme.typography.bodySmall) }
+        }
+        if (s.byWeek.size > 1) {
+            Text("Verlauf je Woche", style = MaterialTheme.typography.labelMedium, color = muted, modifier = Modifier.padding(top = 6.dp))
+            s.byWeek.takeLast(8).forEach { Text(row(it.week ?: "", it), style = MaterialTheme.typography.bodySmall) }
+        }
+        Text("„Belegt“ heißt: Das Prüfmodell fand die Aussage in den verlinkten Artikeln, der Server fand das Beleg-Zitat wörtlich. Sinkende Werte deuten auf ein Problem mit Modell oder Prompt hin.",
+            style = MaterialTheme.typography.labelSmall, color = muted, modifier = Modifier.padding(top = 4.dp))
+    }
+}

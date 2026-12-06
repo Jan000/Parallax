@@ -98,7 +98,9 @@ Erstelle ein gründliches, neutrales Lagebild, das Fakten von Behauptungen, Mein
 - „Fakten“: von mehreren unabhängigen Quellen übereinstimmend berichtet oder aus Primärquellen (Behörden, Gerichte, Statistik, offizielle Mitteilungen).
 - „Behauptungen“: zugeschrieben, unbestätigt oder umstritten – immer mit Urheber.
 - „Meinungen“: Wertungen und Kommentare – mit Urheber.
-- Zeitleiste: die wichtigsten Ereignisse chronologisch, mit Datum.
+- Zuschreibung genau: Jede Behauptung und Meinung gehört zu dem Urheber, der sie in den genannten Artikeln äußert. Sagen mehrere Personen Ähnliches, fasse nur den wirklich gemeinsamen Kern zusammen oder nenne sie einzeln mit ihrer eigenen Formulierung – schreibe keiner Person zu, was nur eine andere gesagt hat. Verweise nur auf Artikel, in denen genau diese Aussage steht.
+- Wertungen nicht verschärfen oder abschwächen: Übernimm die Stärke der Formulierung aus der Quelle (aus „überzogen“ wird nicht „falsch“), Einschränkungen bleiben erhalten. Anführungszeichen nur für Formulierungen, die wörtlich so im Artikel stehen.
+- Zeitleiste: die wichtigsten Ereignisse chronologisch, mit Datum. Relative Angaben („gestern“, „am Donnerstag“) löst du mit dem Veröffentlichungsdatum des jeweiligen Artikels auf; lässt sich kein Tag ermitteln, nenne den Zeitraum („Anfang Dezember“) statt eines geschätzten Datums. Nenne nur Details (Ort, Beteiligte, Inhalte), die in den genannten Artikeln stehen.
 - Bubble-Sichten: Beschreibe für jede vertretene Bubble sachlich Darstellung, Schwerpunkte, Auslassungen und Tonfall; zitiere typische Formulierungen wörtlich. Bewerte keine Bubble als besser oder schlechter.
 - Blindspots: Aspekte, die in einigen Bubbles vorkommen, in anderen aber fehlen.
 - Manche Artikel liegen nur als Teaser vor (gekennzeichnet); schließe daraus nicht auf weggelassene Inhalte.
