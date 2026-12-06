@@ -68,6 +68,13 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 - **Einstieg:** über das Sprechblasen-Symbol auf der Startseite oder mit „Fragen“ in Story, Themen-Analyse, Dossier und Dachthema (das Gespräch kennt dann den Bezug).
 - **Kosten:** eigenes Tagesbudget (Standard 0,50 €). Prompt-Caching ist aktiv. Mit Sonnet kostet eine Frage etwa 3–8 Cent, mit Haiku unter 1 Cent.
 
+### Vorlesen & Audio-Briefings
+- **Vorlesen** über die Sprachausgabe des Handys (kostenlos): Story, Themen-Analyse, Dossier, Artikel/Transkript und Antworten des Assistenten. Den sprechgerechten Text bereitet der Server auf (`app/speech/text.py`): ohne Links und Klammern, Abkürzungen und Einheiten ausgeschrieben, Quellen als „laut …“.
+- **Player:** Mini-Player am unteren Rand, Vollansicht mit Transkript (der aktuelle Satz ist hervorgehoben, Tippen springt dorthin), Abschnitte, Tempo und Stimme. Läuft im Hintergrund weiter, mit Steuerung auf dem Sperrbildschirm und über die Kopfhörertasten. Die Stelle wird je Text gemerkt.
+- **Audio-Briefings:** Ein KI-Modell schreibt zu festen Uhrzeiten (Standard 7 und 18 Uhr) oder im Stundentakt ein neutrales Sprechskript über alles seit dem letzten Briefing. Es nennt die wichtigsten Storys, Dachthemen, neue Dossier-Stände, bevorzugt Lieblingsthemen und weist auf die unterschiedlichen Darstellungen der Bubbles hin. Ohne Neuigkeiten entsteht kein Briefing.
+- **Briefing-Ansicht:** Abschnitte mit Links zu den Storys. Über „Briefing für eigenen Zeitraum“ entsteht ein Briefing für 3 Stunden bis 7 Tage, mit Kostenangebot. Ist ein neues Briefing fertig, meldet die App „Dein Briefing ist bereit“.
+- **Kosten:** etwa 3–4 Cent je 5-Minuten-Briefing mit Sonnet, unter 1 Cent mit Haiku. Eigenes Tagesbudget, Standard 0,15 €.
+
 ---
 
 ## Architektur
@@ -230,6 +237,7 @@ Alle `PARALLAX_*`-Variablen entsprechen den Feldern in `backend/app/core/config.
 - **Bilder, Videos & Transkripte:** Bilder anzeigen (je Handy), Vorschaubilder auf dem Server, YouTube-Anmeldung, YouTube-Transkripte, Whisper an/aus, Tageslimit (Minuten Audio).
 - **Quellen:** aktivieren/deaktivieren, Vorschläge annehmen, hinzufügen, löschen, Whisper je Quelle.
 - **Recherche-Assistent:** an/aus, Modell, Denktiefe, eigenes Tagesbudget, maximale Arbeitsschritte je Frage.
+- **Audio-Briefings:** an/aus, feste Uhrzeiten oder Takt, Länge, Ressorts, Dossiers und Lieblingsthemen, Modell, eigenes Tagesbudget.
 
 ---
 
@@ -362,6 +370,7 @@ Alle Endpunkte außer `/health` erwarten `Authorization: Bearer <PARALLAX_API_TO
 | Quellen | `GET /bubbles`, `GET /sources`, `POST /sources`, `PATCH/DELETE /sources/{id}`, `GET /sources/discover?url=`, `POST /sources/add` |
 | Medien | `GET /media/thumb/{article_id}`, `GET /articles/{id}/text`, `GET/PUT /settings/media`, `PUT/DELETE /settings/youtube/cookies` |
 | Recherche | `GET/POST /chat/sessions`, `GET/DELETE /chat/sessions/{id}`, `POST /chat/sessions/{id}/messages` (SSE), `POST /chat/actions/{id}` (SSE, bestätigen/ablehnen), `GET /chat/sessions/{id}/export.pdf`, `GET/PUT /settings/chat` |
+| Vorlesen & Briefings | `GET /speech/{story,topic,dossier,article}/{id}`, `POST /speech/text`, `GET /briefings`, `GET/DELETE /briefings/{id}`, `POST /briefings/{id}/heard`, `POST /briefings/preview`, `POST /briefings`, `GET/PUT /settings/briefings` |
 | Bibliothek | `PUT/DELETE /saved/{story_id}`, `GET/POST /favorites`, `PATCH/DELETE /favorites/{id}`, `GET /analyses` |
 | LLM & Kosten | `GET/PUT /settings/llm`, `GET /llm/models`, `GET /llm/auto`, `GET /llm/progress`, `POST /thinking/translate`, `GET /usage`, `GET /usage/history` |
 | System | `GET /health`, `GET /stats` |
@@ -448,5 +457,5 @@ LLM-Aufrufe werden in den Tests nicht ausgeführt.
 - [x] Startseite mit Dachthemen, Themen-Index, Analyse-Stand überall
 - [x] Phase 7: mehr Quellen, Quellenverwaltung, Bilder, Videos/Podcasts mit Transkripten
 - [x] Phase 8: **Recherche-Chatbot**. Greift auf Artikel, Storys, Analysen und Dossiers zu. Analysen stößt er nur nach Bestätigung mit Kostenangebot an. Er kann PDFs erzeugen und streamt seine Antworten.
-- [ ] Phase 9: **Sprachausgabe** über die Handy-TTS (Hintergrund, Sperrbildschirm) und **Audio-Briefings** (täglich, stündlich oder für einen eigenen Zeitraum, mit Transkript)
+- [x] Phase 9: **Sprachausgabe** über die Handy-TTS (Hintergrund, Sperrbildschirm) und **Audio-Briefings** (täglich, stündlich oder für einen eigenen Zeitraum, mit Transkript)
 - [ ] Phase 6: Härtung (automatische Backups, Datenaufbewahrung, Abo-Quellen)

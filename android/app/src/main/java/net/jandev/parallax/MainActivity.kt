@@ -10,6 +10,10 @@ import androidx.compose.runtime.getValue
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import net.jandev.parallax.ui.AppViewModel
 import net.jandev.parallax.ui.FeedScreen
 import net.jandev.parallax.ui.LlmSettingsScreen
@@ -31,10 +35,30 @@ import net.jandev.parallax.ui.TopicSettingsScreen
 
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
+    /** Ziel aus Benachrichtigungen (Player, Briefing). */
+    private val pending = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, Long>?>(null)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: android.content.Intent?) {
+        val open = intent?.getStringExtra(EXTRA_OPEN) ?: return
+        pending.value = open to intent.getLongExtra(EXTRA_ID, -1L)
+        intent.removeExtra(EXTRA_OPEN)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        net.jandev.parallax.audio.Tts.init(this)
+        net.jandev.parallax.audio.Tts.onFinished = null
+        net.jandev.parallax.audio.BriefingWorker.schedule(this)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+        handle(intent)
         setContent {
             coil3.compose.setSingletonImageLoaderFactory { ctx -> net.jandev.parallax.ui.parallaxImageLoader(ctx) }
             val showImages by vm.showImages.collectAsState()
@@ -45,6 +69,29 @@ class MainActivity : ComponentActivity() {
                 fun ask(kind: String, id: Long, title: String) {
                     vm.openChat(null, mapOf("kind" to kind, "id" to id.toString(), "title" to title)); nav.navigate("chat")
                 }
+                val target by pending.collectAsState()
+                androidx.compose.runtime.LaunchedEffect(target) {
+                    val (open, id) = target ?: return@LaunchedEffect
+                    pending.value = null
+                    when (open) {
+                        "player" -> nav.navigate("player") { launchSingleTop = true }
+                        "briefing" -> { if (id > 0) vm.playBriefing(id); nav.navigate("player") { launchSingleTop = true } }
+                    }
+                }
+                val speechError by vm.speechError.collectAsState()
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                androidx.compose.runtime.LaunchedEffect(speechError) {
+                    speechError?.let { android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_LONG).show(); vm.clearSpeechError() }
+                }
+                val tts by net.jandev.parallax.audio.Tts.state.collectAsState()
+                val route = nav.currentBackStackEntryAsState().value?.destination?.route
+                val showMini = tts.doc != null && route != "player"
+                androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize()) {
+                androidx.compose.foundation.layout.Box(
+                    androidx.compose.ui.Modifier.weight(1f).let {
+                        if (showMini) it.consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars) else it
+                    },
+                ) {
                 NavHost(nav, startDestination = "feed") {
                     composable("feed") {
                         FeedScreen(
@@ -57,6 +104,8 @@ class MainActivity : ComponentActivity() {
                             onOpenGroup = { id, label -> vm.openGroup(id); nav.navigate("group/${android.net.Uri.encode(label)}") },
                             onGroupingSettings = { nav.navigate("grouping") },
                             onChat = { nav.navigate("chats") },
+                            onBriefings = { nav.navigate("briefings") },
+                            onPlayer = { nav.navigate("player") },
                         )
                     }
                     composable("group/{label}") { e ->
@@ -92,7 +141,7 @@ class MainActivity : ComponentActivity() {
                             onDeleted = { vm.closeDossier(); nav.popBackStack("dossiers", inclusive = false) },
                         )
                     }
-                    composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }, onAsk = { id, t -> ask("story", id, t) }) }
+                    composable("story") { StoryScreen(vm, onBack = { vm.clearAnalyzeState(); nav.popBackStack() }, onAsk = { id, t -> ask("story", id, t) }, onListen = { id -> vm.listen("story", id) }) }
                     composable("settings") {
                         SettingsScreen(
                             vm,
@@ -102,6 +151,7 @@ class MainActivity : ComponentActivity() {
                             onUsage = { nav.navigate("usage") },
                             onGrouping = { nav.navigate("grouping") },
                             onMedia = { nav.navigate("media") },
+                            onBriefings = { nav.navigate("briefing_settings") },
                             onChat = { nav.navigate("chat_settings") },
                         )
                     }
@@ -170,8 +220,24 @@ class MainActivity : ComponentActivity() {
                     }
                     composable("chat_settings") { net.jandev.parallax.ui.ChatSettingsScreen(vm, onBack = { nav.popBackStack() }) }
                     composable("youtube_login") { net.jandev.parallax.ui.YoutubeLoginScreen(vm, onBack = { nav.popBackStack() }) }
+                    composable("player") {
+                        net.jandev.parallax.ui.PlayerScreen(vm, onBack = { nav.popBackStack() }, onOpenStory = { id -> vm.openStory(id); nav.navigate("story") })
+                    }
+                    composable("briefings") {
+                        net.jandev.parallax.ui.BriefingsScreen(vm, onBack = { nav.popBackStack() }, onPlay = { nav.navigate("player") },
+                            onSettings = { nav.navigate("briefing_settings") })
+                    }
+                    composable("briefing_settings") { net.jandev.parallax.ui.BriefingSettingsScreen(vm, onBack = { nav.popBackStack() }) }
+                }
+                }
+                if (showMini) net.jandev.parallax.ui.MiniPlayer(onOpen = { nav.navigate("player") { launchSingleTop = true } })
                 }
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_OPEN = "open"
+        const val EXTRA_ID = "id"
     }
 }

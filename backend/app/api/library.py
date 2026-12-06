@@ -239,7 +239,7 @@ async def list_analyses(
 # ---------- Kompletter Verlauf ----------
 PURPOSE_LABEL = {
     "story_analysis": "Story-Analyse", "topic_analysis": "Themen-Analyse", "dossier_update": "Dossier-Update", "story_grouping": "Themen-Gruppierung",
-    "translation": "Übersetzung Gedankengang", "chat": "Recherche-Assistent",
+    "translation": "Übersetzung Gedankengang", "chat": "Recherche-Assistent", "briefing": "Audio-Briefing",
 }
 
 

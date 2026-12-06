@@ -860,6 +860,98 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun stopChatStream() { chatJob?.cancel(); _chat.value.detail?.id?.let { reloadChat(it) } }
 
     suspend fun chatPdf(path: String): Pair<String, ByteArray> = (api ?: error("Kein Server")).downloadPdf(path)
+
+    // ---------- Vorlesen & Audio-Briefings ----------
+    private val _speechBusy = MutableStateFlow<String?>(null)  // Fehlermeldung oder null
+    val speechError: StateFlow<String?> = _speechBusy.asStateFlow()
+
+    /** Sprechtext laden (story/topic/dossier/article) und vorlesen. */
+    fun listen(kind: String, id: Long) {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.speech(kind, id) }
+                .onSuccess { net.jandev.parallax.audio.Tts.load(getApplication(), it) }
+                .onFailure { _speechBusy.value = "Vorlesen fehlgeschlagen: ${it.message}" }
+        }
+    }
+
+    /** Freien Text (z. B. Chat-Antwort) vorlesen – der Server bereitet ihn sprechgerecht auf. */
+    fun listenText(title: String, text: String) {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.speechText(net.jandev.parallax.data.SpeechTextIn(title.take(300), text.take(60000))) }
+                .onSuccess { net.jandev.parallax.audio.Tts.load(getApplication(), it, fromStart = true) }
+                .onFailure { _speechBusy.value = "Vorlesen fehlgeschlagen: ${it.message}" }
+        }
+    }
+
+    fun clearSpeechError() { _speechBusy.value = null }
+
+    private val _briefings = MutableStateFlow<Load<List<net.jandev.parallax.data.BriefingSummary>>>(Load.Loading)
+    val briefings: StateFlow<Load<List<net.jandev.parallax.data.BriefingSummary>>> = _briefings.asStateFlow()
+    private val _briefing = MutableStateFlow<net.jandev.parallax.data.BriefingDetail?>(null)
+    val briefing: StateFlow<net.jandev.parallax.data.BriefingDetail?> = _briefing.asStateFlow()
+    private val _briefingConfig = MutableStateFlow<Load<net.jandev.parallax.data.BriefingConfig>>(Load.Loading)
+    val briefingConfig: StateFlow<Load<net.jandev.parallax.data.BriefingConfig>> = _briefingConfig.asStateFlow()
+
+    fun loadBriefings() {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.briefings() }.onSuccess { _briefings.value = Load.Ok(it) }
+                .onFailure { if (_briefings.value !is Load.Ok) _briefings.value = Load.Err(it.message ?: "Fehler") }
+        }
+    }
+
+    /** Briefing laden, als gehört markieren und vorlesen. */
+    fun playBriefing(id: Long, autoplay: Boolean = true) {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.briefing(id) }.onSuccess { b ->
+                _briefing.value = b
+                net.jandev.parallax.audio.Tts.load(getApplication(), b.speech, autoplay = autoplay)
+                if (!b.heard) { runCatching { a.briefingHeard(id) }; loadBriefings() }
+            }.onFailure { _speechBusy.value = "Briefing konnte nicht geladen werden: ${it.message}" }
+        }
+    }
+
+    fun deleteBriefing(id: Long) {
+        val a = api ?: return
+        viewModelScope.launch { runCatching { a.deleteBriefing(id) }; loadBriefings() }
+    }
+
+    suspend fun briefingPreview(hours: Int, minutes: Int): Result<net.jandev.parallax.data.BriefingPreview> {
+        val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
+        return runCatching { a.briefingPreview(net.jandev.parallax.data.BriefingPeriod(hours, minutes)) }
+    }
+
+    /** Manuelles Briefing anstoßen und nachladen, bis es fertig ist (max. ~4 Min.). */
+    suspend fun createBriefing(hours: Int, minutes: Int, model: String, overrideBudget: Boolean): Result<Long> {
+        val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
+        return runCatching { a.createBriefing(net.jandev.parallax.data.BriefingCreate(hours, minutes, model, overrideBudget)).id }.onSuccess { id ->
+            loadBriefings()
+            viewModelScope.launch {
+                repeat(48) {
+                    delay(5000)
+                    val list = runCatching { a.briefings() }.getOrNull() ?: return@repeat
+                    _briefings.value = Load.Ok(list)
+                    if (list.firstOrNull { it.id == id }?.status != "running") { refreshCreditBanner(); return@launch }
+                }
+            }
+        }
+    }
+
+    fun loadBriefingConfig() {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.briefingConfig() }.onSuccess { _briefingConfig.value = Load.Ok(it) }
+                .onFailure { if (_briefingConfig.value !is Load.Ok) _briefingConfig.value = Load.Err(it.message ?: "Fehler") }
+        }
+    }
+
+    suspend fun saveBriefingSettings(b: net.jandev.parallax.data.BriefingSettings): Result<Unit> {
+        val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
+        return runCatching { _briefingConfig.value = Load.Ok(a.saveBriefingSettings(b)) }
+    }
 }
 
 /** Zustand des geöffneten Gesprächs: gespeicherter Verlauf + gerade gestreamte Antwort. */

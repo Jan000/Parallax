@@ -56,6 +56,8 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.androidx.webkit)
+    implementation(libs.androidx.media)
+    implementation(libs.androidx.work)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)

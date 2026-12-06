@@ -93,6 +93,15 @@ async def analyze_stories(timestamp: int) -> None:
     except Exception:
         log.exception("grouping failed")
 
+    from app.briefing.generate import run_scheduled
+
+    try:
+        res = await run_scheduled()
+        if "skipped" not in res:
+            log.info("briefing: %s", res)
+    except Exception:
+        log.exception("briefing failed")
+
     from app.dossier.update import run_due_updates
 
     for did in await run_due_updates():
@@ -169,3 +178,26 @@ async def transcribe(timestamp: int) -> None:
     res = await transcribe_pending()
     if any(res.values()):
         log.info("transcripts: %s", res)
+
+
+@app.task(queue="llm", pass_context=False)
+async def run_briefing(briefing_id: int, model: str | None = None, override_budget: bool = False) -> None:
+    """Manuelles Briefing (Zeitraum steht schon in der Zeile)."""
+    from app.briefing.generate import generate
+    from app.db.models import Briefing
+    from app.db.session import SessionLocal
+
+    async with SessionLocal() as s:
+        b = await s.get(Briefing, briefing_id)
+        if b is None:
+            return
+        start, end = b.period_start, b.period_end
+    try:
+        log.info("briefing %s: %s", briefing_id, await generate(start, end, trigger="manual", model=model, override_budget=override_budget, briefing_id=briefing_id))
+    except Exception as e:
+        log.exception("briefing %s failed", briefing_id)
+        async with SessionLocal() as s:
+            b = await s.get(Briefing, briefing_id)
+            if b is not None and b.status == "running":
+                b.status, b.error = "failed", f"{type(e).__name__}: {str(e)[:200]}"
+                await s.commit()

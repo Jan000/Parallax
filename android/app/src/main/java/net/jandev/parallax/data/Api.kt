@@ -162,6 +162,21 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun dossierPreview(id: Long): DossierPreview = get("/dossiers/$id/update/preview")
     suspend fun startDossierUpdate(id: Long, r: DossierUpdateRequest): Map<String, String> = post("/dossiers/$id/update", r)
 
+    // ---------- Vorlesen & Briefings ----------
+    suspend fun speech(kind: String, id: Long): SpeechDoc = get("/speech/$kind/$id")
+    suspend fun speechText(t: SpeechTextIn): SpeechDoc = post("/speech/text", t)
+    suspend fun briefings(limit: Int = 30): List<BriefingSummary> = get("/briefings", mapOf("limit" to limit.toString()))
+    suspend fun briefing(id: Long): BriefingDetail = get("/briefings/$id")
+    suspend fun briefingHeard(id: Long) = send("POST", "/briefings/$id/heard")
+    suspend fun deleteBriefing(id: Long) = send("DELETE", "/briefings/$id")
+    suspend fun briefingPreview(p: BriefingPeriod): BriefingPreview = post("/briefings/preview", p)
+    suspend fun createBriefing(c: BriefingCreate): BriefingSummary = post("/briefings", c)
+    suspend fun briefingConfig(): BriefingConfig = get("/settings/briefings")
+    suspend fun saveBriefingSettings(b: BriefingSettings): BriefingConfig {
+        val json = ApiJson.encodeToString(b).toRequestBody("application/json".toMediaType())
+        return ApiJson.decodeFromString(call(Request.Builder().url(url("/settings/briefings")).put(json).build()))
+    }
+
     // ---------- Recherche-Assistent ----------
     suspend fun chatSessions(): List<ChatSession> = get("/chat/sessions")
     suspend fun createChat(r: ChatSessionIn): ChatSession = post("/chat/sessions", r)

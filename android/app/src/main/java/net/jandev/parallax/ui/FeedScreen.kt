@@ -66,6 +66,8 @@ fun FeedScreen(
     onOpenGroup: (Long, String) -> Unit,
     onGroupingSettings: () -> Unit,
     onChat: () -> Unit = {},
+    onBriefings: () -> Unit = {},
+    onPlayer: () -> Unit = {},
 ) {
     val tab by vm.feedTab.collectAsStateWithLifecycle()
     val credit by vm.credit.collectAsStateWithLifecycle()
@@ -120,7 +122,7 @@ fun FeedScreen(
                 androidx.compose.material3.Tab(tab == 2, { vm.setFeedTab(2) }, text = { Text("Meldungen") })
             }
             if (tab == 0) {
-                OverviewList(vm, onOpen, onOpenGroup, onGroupingSettings)
+                OverviewList(vm, onOpen, onOpenGroup, onGroupingSettings, onBriefings, onPlayer)
                 return@Column
             }
             if (tab == 1) {

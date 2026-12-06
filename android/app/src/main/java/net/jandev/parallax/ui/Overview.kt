@@ -61,7 +61,7 @@ private const val SINGLES_PREVIEW = 3  // Einzelmeldungen je Ressort zunächst, 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OverviewList(vm: AppViewModel, onOpenStory: (Long) -> Unit, onOpenGroup: (Long, String) -> Unit, onGroupingSettings: () -> Unit) {
+fun OverviewList(vm: AppViewModel, onOpenStory: (Long) -> Unit, onOpenGroup: (Long, String) -> Unit, onGroupingSettings: () -> Unit, onBriefings: () -> Unit = {}, onPlayer: () -> Unit = {}) {
     val state by vm.overview.collectAsStateWithLifecycle()
     val refreshing by vm.overviewRefreshing.collectAsStateWithLifecycle()
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
@@ -85,6 +85,7 @@ fun OverviewList(vm: AppViewModel, onOpenStory: (Long) -> Unit, onOpenGroup: (Lo
                         modifier = Modifier.fillMaxWidth().clickable(onClick = onGroupingSettings).padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
+                item(key = "briefing") { BriefingCard(vm, onOpenList = onBriefings, onPlay = onPlayer) }
                 if (o.topStories.isNotEmpty()) {
                     item(key = "h_top") { SectionHeader("Wichtigste Meldungen", null) }
                     items(o.topStories, key = { "t${it.id}" }) { st ->

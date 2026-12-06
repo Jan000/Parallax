@@ -299,6 +299,20 @@ class LlmSettings(Base):
     chat_effort: Mapped[str] = mapped_column(String(8), default="medium", server_default="medium")
     chat_daily_budget_eur: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=Decimal("0.50"), server_default="0.50")
     chat_max_rounds: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
+    # Audio-Briefings
+    briefing_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    briefing_times: Mapped[list[str]] = mapped_column(ARRAY(String(5)), default=lambda: ["07:00", "18:00"], server_default="{07:00,18:00}")
+    briefing_interval_h: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")  # 0 = feste Uhrzeiten
+    briefing_from_hour: Mapped[int] = mapped_column(SmallInteger, default=7, server_default="7")
+    briefing_to_hour: Mapped[int] = mapped_column(SmallInteger, default=22, server_default="22")
+    briefing_minutes: Mapped[int] = mapped_column(SmallInteger, default=5, server_default="5")
+    briefing_categories: Mapped[list[str]] = mapped_column(ARRAY(String(32)), default=list, server_default="{}")
+    briefing_dossiers: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    briefing_favorites: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    briefing_model: Mapped[str] = mapped_column(String(64), default="claude-sonnet-5-5", server_default="claude-sonnet-5-5")
+    briefing_daily_budget_eur: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=Decimal("0.15"), server_default="0.15")
+    briefing_last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    briefing_last_status: Mapped[str | None] = mapped_column(Text)
     # Anthropic-Guthaben (manuell, USD wie in der Console); Restguthaben = credit_usd − Kosten seit credit_set_at
     credit_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
     credit_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -444,4 +458,24 @@ class ChatAction(Base):
     quote: Mapped[dict | None] = mapped_column(JSONB)
     status: Mapped[str] = mapped_column(String(12), default="pending", server_default="pending")
     result: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _now()
+
+
+class Briefing(Base):
+    """Audio-Briefing: neutrales Sprechskript über einen Zeitraum (wird in der App per Handy-TTS vorgelesen)."""
+
+    __tablename__ = "briefings"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    trigger: Mapped[str] = mapped_column(String(8), default="auto", server_default="auto")
+    period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(12), default="running", server_default="running")  # running | done | empty | failed
+    title: Mapped[str | None] = mapped_column(Text)
+    sections: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    story_ids: Mapped[list[int]] = mapped_column(ARRAY(BigInteger), default=list, server_default="{}")
+    model: Mapped[str | None] = mapped_column(String(64))
+    minutes: Mapped[int] = mapped_column(SmallInteger, default=5, server_default="5")
+    cost_eur: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0), server_default="0")
+    error: Mapped[str | None] = mapped_column(Text)
+    heard_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _now()

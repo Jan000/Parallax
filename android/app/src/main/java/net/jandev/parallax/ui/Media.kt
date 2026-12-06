@@ -128,7 +128,10 @@ fun TranscriptDialog(vm: AppViewModel, articleId: Long, onDismiss: () -> Unit) {
         confirmButton = { TextButton(onClick = onDismiss) { Text("Schließen") } },
         dismissButton = {
             data?.getOrNull()?.let { a ->
-                TextButton(onClick = { shareText(ctx, a.title, "${a.title}\n${a.sourceName}\n\n${a.text ?: a.lead ?: ""}\n\n${a.url}") }) { Text("Teilen") }
+                androidx.compose.foundation.layout.Row {
+                    TextButton(onClick = { vm.listen("article", articleId); onDismiss() }) { Text("Vorlesen") }
+                    TextButton(onClick = { shareText(ctx, a.title, "${a.title}\n${a.sourceName}\n\n${a.text ?: a.lead ?: ""}\n\n${a.url}") }) { Text("Teilen") }
+                }
             }
         },
         title = { Text(data?.getOrNull()?.title ?: "Text", maxLines = 3, overflow = TextOverflow.Ellipsis) },

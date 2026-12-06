@@ -247,7 +247,11 @@ private fun TurnView(user: String?, parts: List<Part>, cost: Double?, thinking: 
             CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
             Text("  denkt nach …", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (cost != null && cost > 0) Text(euro(cost, 4), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (cost != null && cost > 0) Text(euro(cost, 4), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+            val all = parts.map { it.text }.filter { it.isNotBlank() }.joinToString("\n\n")
+            if (cost != null && all.isNotBlank()) TextButton(onClick = { vm.listenText(user ?: "Antwort", all) }) { Text("Vorlesen", style = MaterialTheme.typography.labelMedium) }
+        }
     }
 }
 

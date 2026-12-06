@@ -14,6 +14,8 @@ materialIcons = "1.7.8"
 browser = "1.9.0"
 coil = "3.3.0"
 webkit = "1.14.0"
+media = "1.8.0"
+work = "2.12.0"
 junit = "4.13.2"
 
 [libraries]
@@ -38,6 +40,8 @@ junit = { module = "junit:junit", version.ref = "junit" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
+androidx-media = { module = "androidx.media:media", version.ref = "media" }
+androidx-work = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

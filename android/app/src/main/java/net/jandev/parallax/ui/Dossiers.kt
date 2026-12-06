@@ -338,6 +338,7 @@ fun DossierDetailScreen(vm: AppViewModel, onBack: () -> Unit, onEdit: (Long) -> 
     Scaffold(topBar = {
         SimpleTopBar(d?.name ?: "Dossier", onBack) {
             if (d?.current != null) ShareMenu(d.name, pdf = { vm.exportPdf("/dossiers/${d.id}/export.pdf?version=${d.current.version}") }) { level -> dossierShareText(d, bubbles, level) }
+            if (d?.current != null) ListenButton { vm.listen("dossier", d.id) }
             if (d != null) IconButton(onClick = { onAsk(d.id, d.name) }) { Icon(ChatIcon, "Fragen") }
             if (d != null) IconButton(onClick = { onEdit(d.id) }) { Icon(Icons.Filled.Edit, "Bearbeiten") }
         }
