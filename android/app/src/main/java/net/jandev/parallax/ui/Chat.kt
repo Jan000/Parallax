@@ -3,6 +3,8 @@ package net.jandev.parallax.ui
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -375,16 +377,60 @@ fun MarkdownText(text: String, onLink: (String) -> Unit, modifier: Modifier = Mo
                     }
                 }
                 line.trim() == "---" -> HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                line.trimStart().startsWith("|") -> {
+                    // Markdown-Tabelle: alle zusammenhängenden |-Zeilen
+                    val rows = mutableListOf(line)
+                    while (i + 1 < lines.size && lines[i + 1].trimStart().startsWith("|")) { i++; rows.add(lines[i].trimEnd()) }
+                    MarkdownTable(rows, styles, onLink)
+                }
                 else -> {
                     // Absatz: Folgezeilen ohne Leerzeile zusammenfassen
                     val sb = StringBuilder(line)
                     while (i + 1 < lines.size && lines[i + 1].isNotBlank() && !lines[i + 1].trimStart().let { n ->
-                            n.startsWith("#") || Regex("^([-*•]|\\d+[.)])\\s+").containsMatchIn(n) || n == "---"
+                            n.startsWith("#") || n.startsWith("|") || Regex("^([-*•]|\\d+[.)])\\s+").containsMatchIn(n) || n == "---"
                         }) { i++; sb.append('\n').append(lines[i].trimEnd()) }
                     Text(inline(sb.toString(), styles, onLink), style = MaterialTheme.typography.bodyMedium)
                 }
             }
             i++
+        }
+    }
+}
+
+private val TABLE_SEP = Regex("""^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$""")
+private val NUMERIC = Regex("""^[-+−]?[\d.,]+\s*(%|€|\$|ct|kWh|Mio\.?|Mrd\.?)?$""")
+
+/** Markdown-Tabelle: Kopfzeile fett, Spaltenbreite nach Inhalt, Zahlen rechtsbündig, bei Bedarf seitlich scrollbar. */
+@Composable
+private fun MarkdownTable(rows: List<String>, styles: TextLinkStyles, onLink: (String) -> Unit) {
+    fun cells(r: String) = r.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
+    val body = rows.filterNot { TABLE_SEP.matches(it.trim()) }.map(::cells)
+    if (body.isEmpty()) return
+    val header = if (rows.size > 1 && TABLE_SEP.matches(rows[1].trim())) body.first() else null
+    val data = if (header != null) body.drop(1) else body
+    val cols = body.maxOf { it.size }
+    val plain = { s: String -> s.replace(Regex("""\[([^\]]+)]\([^)]*\)"""), "$1").replace("**", "") }
+    val widths = (0 until cols).map { c -> (body.maxOf { plain(it.getOrElse(c) { "" }).length } * 8 + 20).coerceIn(56, 240).dp }
+    val line = MaterialTheme.colorScheme.outlineVariant
+    Box(Modifier.padding(vertical = 6.dp).horizontalScroll(rememberScrollState())) {
+        Column {
+            listOfNotNull(header).plus(data).forEachIndexed { ri, r ->
+                val isHead = header != null && ri == 0
+                Row(Modifier.background(if (isHead) MaterialTheme.colorScheme.surfaceVariant else androidx.compose.ui.graphics.Color.Transparent)) {
+                    (0 until cols).forEach { c ->
+                        val v = r.getOrElse(c) { "" }
+                        val num = !isHead && NUMERIC.matches(plain(v))
+                        Text(
+                            inline(v, styles, onLink),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (isHead) FontWeight.SemiBold else null,
+                            textAlign = if (num) androidx.compose.ui.text.style.TextAlign.End else androidx.compose.ui.text.style.TextAlign.Start,
+                            modifier = Modifier.width(widths[c]).padding(horizontal = 6.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+                HorizontalDivider(Modifier.width(widths.fold(0.dp) { a, b -> a + b }), color = line)
+            }
         }
     }
 }
