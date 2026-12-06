@@ -181,6 +181,47 @@ private fun GroupItem(g: GroupCard, bubbles: List<Bubble>, onOpenStory: (Long) -
     }
 }
 
+// ---------------- Themen-Index: alle Dachthemen knapp auf einen Blick ----------------
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun TopicIndex(vm: AppViewModel, onOpenGroup: (Long, String) -> Unit) {
+    val state by vm.topicIndex.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.loadTopicIndex() }
+    PullToRefreshBox(isRefreshing = false, onRefresh = { vm.loadTopicIndex() }, modifier = Modifier.fillMaxSize()) {
+        when (val s = state) {
+            Load.Loading -> Box(Modifier.fillMaxSize()) { CircularProgressIndicator(Modifier.align(Alignment.Center)) }
+            is Load.Err -> Text(s.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
+            is Load.Ok -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp)) {
+                if (s.value.isEmpty()) Text("Noch keine Dachthemen.", Modifier.padding(vertical = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Alle laufenden Themen · Zahl = Storys · ● = neu in 24 h", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
+                s.value.forEach { sec ->
+                    Text(sec.title.uppercase(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        sec.topics.forEach { t ->
+                            androidx.compose.material3.AssistChip(
+                                onClick = { onOpenGroup(t.id, t.label) },
+                                label = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (t.recentCount > 0) {
+                                            Text("● ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                        Text(t.label, style = MaterialTheme.typography.labelLarge)
+                                        Text("  ${t.storyCount}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
 // ---------------- Themenseite ----------------
 
 @Composable

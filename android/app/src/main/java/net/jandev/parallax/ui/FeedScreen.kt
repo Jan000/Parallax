@@ -97,7 +97,7 @@ fun FeedScreen(
                             vm.setQuery(""); vm.refresh()
                         }
                         searchOpen = !searchOpen
-                        if (searchOpen) vm.setFeedTab(1)  // Suche läuft über die Meldungsliste
+                        if (searchOpen) vm.setFeedTab(2)  // Suche läuft über die Meldungsliste
                     }) { Icon(if (searchOpen) Icons.Filled.Close else Icons.Filled.Search, "Suche") }
                     IconButton(onClick = onDossiers) { Icon(DossierIcon, "Dossiers") }
                     IconButton(onClick = onLibrary) { Icon(BookmarkBorderIcon, "Bibliothek") }
@@ -114,10 +114,15 @@ fun FeedScreen(
             }
             androidx.compose.material3.PrimaryTabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.background) {
                 androidx.compose.material3.Tab(tab == 0, { vm.setFeedTab(0); searchOpen = false }, text = { Text("Überblick") })
-                androidx.compose.material3.Tab(tab == 1, { vm.setFeedTab(1) }, text = { Text("Alle Meldungen") })
+                androidx.compose.material3.Tab(tab == 1, { vm.setFeedTab(1); searchOpen = false }, text = { Text("Themen") })
+                androidx.compose.material3.Tab(tab == 2, { vm.setFeedTab(2) }, text = { Text("Meldungen") })
             }
             if (tab == 0) {
                 OverviewList(vm, onOpen, onOpenGroup, onGroupingSettings)
+                return@Column
+            }
+            if (tab == 1) {
+                TopicIndex(vm, onOpenGroup)
                 return@Column
             }
             if (searchOpen) {

@@ -627,6 +627,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setFeedTab(t: Int) { _feedTab.value = t }
 
+    private val _topicIndex = MutableStateFlow<Load<List<net.jandev.parallax.data.IndexSection>>>(Load.Loading)
+    val topicIndex: StateFlow<Load<List<net.jandev.parallax.data.IndexSection>>> = _topicIndex.asStateFlow()
+
+    fun loadTopicIndex() {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.topicIndex() }.onSuccess { _topicIndex.value = Load.Ok(it) }
+                .onFailure { if (_topicIndex.value !is Load.Ok) _topicIndex.value = Load.Err(it.message ?: "Fehler") }
+        }
+    }
+
     fun loadOverview() {
         val a = api ?: return
         _overviewRefreshing.value = true

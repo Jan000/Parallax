@@ -130,6 +130,38 @@ async def overview(hours: int = Query(24, ge=6, le=168), min_sources: int = Quer
     )
 
 
+class IndexItem(BaseModel):
+    id: int
+    label: str
+    story_count: int
+    recent_count: int  # Storys mit Aktivität in den letzten 24 h
+    last_updated: datetime | None
+
+
+class IndexSection(BaseModel):
+    title: str
+    topics: list[IndexItem]
+
+
+@router.get("/groups", response_model=list[IndexSection])
+async def topic_index(s: AsyncSession = Depends(get_session)):
+    """Knapper Index aller aktiven Dachthemen je Ressort (aktuell wichtigste zuerst)."""
+    since = datetime.now(UTC) - timedelta(hours=24)
+    rows = (
+        await s.execute(
+            select(StoryGroup, func.count(Story.id), func.count(Story.id).filter(Story.last_updated >= since))
+            .join(Story, (Story.group_id == StoryGroup.id) & (Story.status == "active"))
+            .where(StoryGroup.status == "active")
+            .group_by(StoryGroup.id)
+            .order_by(StoryGroup.relevance.desc(), StoryGroup.last_updated.desc())
+        )
+    ).all()
+    by_cat: dict[str, list[IndexItem]] = {}
+    for g, n, recent in rows:
+        by_cat.setdefault(g.category, []).append(IndexItem(id=g.id, label=g.label, story_count=n, recent_count=recent, last_updated=g.last_updated))
+    return [IndexSection(title=c, topics=by_cat[c]) for c in CATEGORIES if c in by_cat]
+
+
 @router.get("/groups/{group_id}")
 async def get_group(group_id: int, s: AsyncSession = Depends(get_session)):
     g = await s.get(StoryGroup, group_id)

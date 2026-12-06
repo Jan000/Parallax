@@ -69,6 +69,7 @@ class Api(private val baseUrl: String, private val token: String) {
     // ---------- Überblick / Themen ----------
     suspend fun overview(): Overview = get("/overview")
     suspend fun group(id: Long): GroupDetail = get("/groups/$id")
+    suspend fun topicIndex(): List<IndexSection> = get("/groups")
     suspend fun groupingConfig(): GroupingConfig = get("/settings/grouping")
     suspend fun saveGrouping(g: GroupingSettings): GroupingConfig {
         val json = ApiJson.encodeToString(g).toRequestBody("application/json".toMediaType())

@@ -88,3 +88,9 @@ data class GroupingConfig(
 ) {
     fun settings() = GroupingSettings(enabled, model, fromHour, toHour, intervalMin, maxStories, minSources, dailyBudgetEur, merge, mergeThreshold)
 }
+
+@Serializable
+data class IndexItem(val id: Long, val label: String, val storyCount: Int, val recentCount: Int = 0, val lastUpdated: String? = null)
+
+@Serializable
+data class IndexSection(val title: String, val topics: List<IndexItem> = emptyList())
