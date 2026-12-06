@@ -122,7 +122,8 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun topicPreview(r: TopicRequest): TopicPreview = post("/topics/preview", r)
     suspend fun createTopic(r: TopicCreateRequest): TopicCreated = post("/topics", r)
     suspend fun suggestions(): List<Suggestion> = get("/topics/suggestions")
-    suspend fun storyPreview(id: Long): StoryPreview = get("/stories/$id/analyze/preview")
+    suspend fun storyPreview(id: Long, maxArticles: Int? = null): StoryPreview =
+        get("/stories/$id/analyze/preview", mapOf("max_articles" to maxArticles?.toString()))
 
     private suspend inline fun <reified B, reified T> post(path: String, body: B): T {
         val json = ApiJson.encodeToString(body).toRequestBody("application/json".toMediaType())
@@ -146,8 +147,8 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun usageHistory(paidOnly: Boolean, beforeId: Long? = null): UsageHistory =
         get("/usage/history", mapOf("paid_only" to paidOnly.toString(), "before_id" to beforeId?.toString()))
 
-    suspend fun analyze(storyId: Long, model: String, overrideBudget: Boolean): AnalyzeResult {
-        val u = url("/stories/$storyId/analyze", mapOf("model" to model, "override_budget" to overrideBudget.toString()))
+    suspend fun analyze(storyId: Long, model: String, overrideBudget: Boolean, maxArticles: Int? = null): AnalyzeResult {
+        val u = url("/stories/$storyId/analyze", mapOf("model" to model, "override_budget" to overrideBudget.toString(), "max_articles" to maxArticles?.toString()))
         return ApiJson.decodeFromString(call(Request.Builder().url(u).post(ByteArray(0).toRequestBody()).build()))
     }
 

@@ -49,6 +49,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import net.jandev.parallax.data.ArticleOut
 import net.jandev.parallax.data.Bubble
 import net.jandev.parallax.data.StoryDetail
+import net.jandev.parallax.data.StoryPreview
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -302,12 +303,44 @@ fun openUrl(ctx: Context, url: String) {
 }
 
 
+/** Anzahl auszuwertender Artikel wählen; beim Loslassen wird das Kostenangebot neu berechnet. */
+@Composable
+private fun ArticleCountPicker(pv: StoryPreview, refreshing: Boolean, onChange: (Int) -> Unit) {
+    val total = pv.articlesTotal ?: pv.articles
+    val hi = minOf(60, total)
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    if (hi <= 4) {
+        Text("Alle ${pv.articles} Artikel werden ausgewertet.", style = MaterialTheme.typography.bodySmall, color = muted)
+        return
+    }
+    var v by remember(pv.maxArticles, total) { mutableStateOf((pv.maxArticles ?: pv.articles).coerceIn(4, hi).toFloat()) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Auszuwertende Artikel", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+        Text("${v.toInt()} von $total", style = MaterialTheme.typography.labelLarge)
+    }
+    androidx.compose.material3.Slider(
+        value = v,
+        onValueChange = { v = it },
+        onValueChangeFinished = { onChange(v.toInt()) },
+        valueRange = 4f..hi.toFloat(),
+    )
+    Text(
+        if (refreshing) "Berechne Kosten neu …"
+        else "Je Bubble ausgewogen, neueste zuerst; der früheste Artikel ist immer dabei. Standard: ${pv.defaultMaxArticles ?: "–"} (KI-Einstellungen)." +
+            if (total > 60) " Höchstens 60." else "",
+        style = MaterialTheme.typography.bodySmall, color = muted,
+    )
+}
+
+
 /** Aufklappbares Panel: Kostenangebot je Modell laden, Modell wählen (Standard vorausgewählt), Analyse starten. */
 @Composable
 private fun AnalyzePanel(storyId: Long, vm: AppViewModel, openLabel: String) {
     val preview by vm.storyPreview.collectAsStateWithLifecycle()
     val analyzing by vm.analyzing.collectAsStateWithLifecycle()
+    val refreshing by vm.previewRefreshing.collectAsStateWithLifecycle()
     var selected by androidx.compose.runtime.saveable.rememberSaveable(storyId) { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var chosen by androidx.compose.runtime.saveable.rememberSaveable(storyId) { androidx.compose.runtime.mutableStateOf<Int?>(null) }
     Spacer(Modifier.height(10.dp))
     when (val p = preview) {
         null -> OutlinedButton(onClick = { vm.loadStoryPreview(storyId) }) { Text(openLabel) }
@@ -316,17 +349,13 @@ private fun AnalyzePanel(storyId: Long, vm: AppViewModel, openLabel: String) {
         is Load.Ok -> {
             val pv = p.value
             val sel = selected ?: pv.defaultModel
-            val total = pv.articlesTotal
-            Text(
-                if (total != null && total > pv.articles) "${pv.articles} von $total Artikeln werden ausgewertet (je Bubble ausgewogen, neueste zuerst; Höchstzahl in den KI-Einstellungen)."
-                else "${pv.articles} Artikel werden ausgewertet.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ArticleCountPicker(pv, refreshing) { n -> chosen = n; vm.loadStoryPreview(storyId, n) }
             ModelQuotePicker(pv.quotes, sel, pv.defaultModel) { selected = it }
             pv.creditRemainingUsd?.let {
                 Text("Restguthaben: ${usd(it)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             StartAnalysisButton(pv.quotes.firstOrNull { it.model == sel }, pv.apiKeyConfigured, busy = analyzing?.status == "running") { override ->
-                vm.analyzeStory(storyId, sel, override)
+                vm.analyzeStory(storyId, sel, override, chosen)
             }
         }
     }

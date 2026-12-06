@@ -141,7 +141,7 @@ STORY_MAX_TOKENS = 8000  # gemessen ~3k Ausgabe inkl. Denkprozess; harte Obergre
 STORY_DEFAULT_OUTPUT = 3000
 
 
-async def _story_prompt(s, story_id: int):
+async def _story_prompt(s, story_id: int, max_articles: int | None = None):
     """Prompt bauen; liefert zusätzlich die Gesamtzahl der Artikel der Story."""
     story = await s.get(Story, story_id)
     cfg = await s.get(LlmSettings, 1)
@@ -154,12 +154,12 @@ async def _story_prompt(s, story_id: int):
             .where(Article.story_id == story_id)
         )
     ).all()
-    picked = select_articles([tuple(r) for r in rows], cfg.story_max_articles if cfg else MAX_ARTICLES)
+    picked = select_articles([tuple(r) for r in rows], max_articles or (cfg.story_max_articles if cfg else MAX_ARTICLES))
     user, ref_map = build_prompt(story, picked, list(bubbles))
     return story, list(bubbles), user, ref_map, len(rows)
 
 
-async def preview_story(story_id: int) -> dict:
+async def preview_story(story_id: int, max_articles: int | None = None) -> dict:
     """Kostenangebot je Modell für eine Story-Analyse + Guthaben-/Budgetprüfung (keine Kosten)."""
     from app.llm.budget import budget_state
     from app.llm.credit import credit_state
@@ -168,7 +168,7 @@ async def preview_story(story_id: int) -> dict:
 
     async with SessionLocal() as s:
         cfg = await s.get(LlmSettings, 1)
-        _story, _bubbles, user, ref_map, total = await _story_prompt(s, story_id)
+        _story, _bubbles, user, ref_map, total = await _story_prompt(s, story_id, max_articles)
         quotes = await quote_models(
             s, cfg, list(DEFAULT_PRICES), system=SYSTEM_PROMPT, user=user, schema=StoryAnalysisOut,
             purpose="story_analysis", default_output=STORY_DEFAULT_OUTPUT, max_tokens=STORY_MAX_TOKENS,
@@ -179,6 +179,8 @@ async def preview_story(story_id: int) -> dict:
         return {
             "articles": len(ref_map),
             "articles_total": total,
+            "max_articles": max_articles or cfg.story_max_articles,
+            "default_max_articles": cfg.story_max_articles,
             "default_model": cfg.primary_model,
             "quotes": [
                 {**q.dict(), "credit_ok": credit.allows(Decimal(str(q.max_usd))), "within_budget": budget.level != "blocked" and q.expected_eur <= rest}
@@ -200,12 +202,13 @@ async def analyze_story(
     trigger: str = "manual",
     effort: str | None = None,
     favorite_id: int | None = None,
+    max_articles: int | None = None,
 ) -> CallResult:
     from app.llm.quote import expected_output
 
     async with SessionLocal() as s:
         cfg = await s.get(LlmSettings, 1)
-        story, bubbles, user, ref_map, _total = await _story_prompt(s, story_id)
+        story, bubbles, user, ref_map, _total = await _story_prompt(s, story_id, max_articles)
         exp_out, _ = await expected_output(s, "story_analysis", model or cfg.primary_model, None, STORY_DEFAULT_OUTPUT)
         res = await structured_call(
             s, cfg, system=SYSTEM_PROMPT, user=user, schema=StoryAnalysisOut, purpose="story_analysis", ref_id=story_id,

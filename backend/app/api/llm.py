@@ -244,13 +244,17 @@ async def usage(s: AsyncSession = Depends(get_session)):
 
 
 @router.get("/stories/{story_id}/analyze/preview")
-async def analyze_preview(story_id: int, s: AsyncSession = Depends(get_session)):
+async def analyze_preview(
+    story_id: int,
+    max_articles: int | None = Query(None, ge=2, le=60, description="Anzahl auszuwertender Artikel; ohne Angabe Standard aus den Einstellungen"),
+    s: AsyncSession = Depends(get_session),
+):
     """Kostenangebot je Modell (keine Kosten): Eingabe exakt gezählt, Ausgabe aus bisherigen Aufrufen, Obergrenze."""
     if await s.get(Story, story_id) is None:
         raise HTTPException(404)
     from app.llm.analysis import preview_story
 
-    return await preview_story(story_id)
+    return await preview_story(story_id, max_articles)
 
 
 @router.post("/stories/{story_id}/analyze")
@@ -259,6 +263,7 @@ async def analyze(
     model: str | None = Query(None, description="Modell wählen; ohne Angabe Standardmodell mit Budget-Guard"),
     dry_run: bool = False,
     override_budget: bool = Query(False, description="Budget bewusst überschreiten (Guthaben wird trotzdem geprüft)"),
+    max_articles: int | None = Query(None, ge=2, le=60, description="Anzahl auszuwertender Artikel; ohne Angabe Standard"),
     s: AsyncSession = Depends(get_session),
 ):
     if await s.get(Story, story_id) is None:
@@ -267,5 +272,5 @@ async def analyze(
         raise HTTPException(400, "Unbekanntes Modell")
     from app.llm.analysis import analyze_story
 
-    res = await analyze_story(story_id, model=model, dry_run=dry_run, override_budget=override_budget)
+    res = await analyze_story(story_id, model=model, dry_run=dry_run, override_budget=override_budget, max_articles=max_articles)
     return {"status": res.status, "model": res.model, "cost_eur": res.cost_eur, "detail": res.detail}

@@ -269,11 +269,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val storyPreview: StateFlow<Load<StoryPreview>?> = _storyPreview.asStateFlow()
 
     /** Kostenangebot je Modell für die Analyse der aktuellen Story laden (kostenlos). */
-    fun loadStoryPreview(id: Long) {
+    private val _previewRefreshing = MutableStateFlow(false)
+    val previewRefreshing: StateFlow<Boolean> = _previewRefreshing.asStateFlow()
+
+    /** Kostenangebot laden; bei geänderter Artikelzahl bleibt das alte Angebot sichtbar, bis das neue da ist. */
+    fun loadStoryPreview(id: Long, maxArticles: Int? = null) {
         val a = api ?: return
-        _storyPreview.value = Load.Loading
+        if (_storyPreview.value is Load.Ok) _previewRefreshing.value = true else _storyPreview.value = Load.Loading
         viewModelScope.launch {
-            _storyPreview.value = runCatching { Load.Ok(a.storyPreview(id)) }.getOrElse { Load.Err(it.message ?: "Fehler") }
+            _storyPreview.value = runCatching { Load.Ok(a.storyPreview(id, maxArticles)) }.getOrElse { Load.Err(it.message ?: "Fehler") }
+            _previewRefreshing.value = false
         }
     }
 
@@ -313,12 +318,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun analyzeStory(id: Long, model: String, overrideBudget: Boolean) {
+    fun analyzeStory(id: Long, model: String, overrideBudget: Boolean, maxArticles: Int? = null) {
         val a = api ?: return
         _analyzing.value = AnalyzeResult(status = "running", model = model)
         pollProgress("story_analysis", id, java.time.Instant.now()) { _analyzing.value?.status == "running" }
         viewModelScope.launch {
-            val res = runCatching { a.analyze(id, model, overrideBudget) }.getOrElse { AnalyzeResult(status = "error", detail = it.message) }
+            val res = runCatching { a.analyze(id, model, overrideBudget, maxArticles) }.getOrElse { AnalyzeResult(status = "error", detail = it.message) }
             _analyzing.value = res
             if (res.status == "ok") {
                 _storyPreview.value = null

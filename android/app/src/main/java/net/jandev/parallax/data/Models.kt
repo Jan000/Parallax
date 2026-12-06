@@ -284,6 +284,8 @@ data class TopicPreview(
 data class StoryPreview(
     val articles: Int,
     val articlesTotal: Int? = null,
+    val maxArticles: Int? = null,
+    val defaultMaxArticles: Int? = null,
     val defaultModel: String,
     val quotes: List<Quote>,
     val creditConfigured: Boolean,
