@@ -289,13 +289,34 @@ async def destatis_table(code: str, startyear: str | None = None, max_lines: int
     if not own:
         return {"error": "Für Tabellenwerte ist ein (kostenloses) Destatis-Konto nötig.", "url": url}
     async with _client(120) as c:
-        r = await c.post(GENESIS + "data/tablefile", data={"name": code, "area": "all", "format": "ffcsv", "compress": "true", "language": "de",
+        r = await c.post(GENESIS + "data/tablefile", data={"name": code, "area": "all", "format": "csv", "compress": "false", "language": "de",
                                                             **({"startyear": startyear} if startyear else {})}, headers={**UA, **auth})
     if r.status_code >= 400 or "json" in r.headers.get("content-type", ""):
         raise SourceError(f"Destatis: {_strip(r.text, 200)}")
-    lines = r.text.splitlines()
-    return {"code": code, "url": url, "header": lines[0] if lines else "", "rows": lines[1:max_lines + 1], "truncated": len(lines) - 1 > max_lines,
-            "source": "Statistisches Bundesamt (Destatis), GENESIS-Online"}
+    return {"code": code, "url": url, **_genesis_csv(r.content, max_lines), "source": "Statistisches Bundesamt (Destatis), GENESIS-Online"}
+
+
+def _genesis_csv(raw: bytes, max_lines: int) -> dict:
+    """GENESIS-Tabelle („csv“, ggf. als ZIP) – Kopf mit eindeutigen Spaltennamen bleibt, bei Kürzung die neuesten Zeilen;
+    leere Jahreszellen werden aufgefüllt, damit gekürzte Zeilen ihr Jahr behalten."""
+    import io
+    import zipfile
+
+    if raw[:2] == b"PK":
+        z = zipfile.ZipFile(io.BytesIO(raw))
+        raw = z.read(z.namelist()[0])
+    lines = raw.decode("utf-8-sig", "replace").replace("\r", "").split("\n")
+    foot = next((i for i, ln in enumerate(lines) if ln.startswith("___")), len(lines))
+    body, notes = lines[:foot], [ln for ln in lines[foot + 1:foot + 8] if ln.strip()]
+    start = next((i for i, ln in enumerate(body) if re.match(r"^\d", ln)), min(8, len(body)))  # erste Zeile mit Jahr/Stichtag
+    # Zeilen ohne Werte („...“ = noch nicht veröffentlicht) weglassen
+    head, data = body[:start], [ln for ln in body[start:] if ln.strip() and not all(c.strip() in ("...", ".", "") for c in ln.split(";")[2:] or ln.split(";")[1:])]
+    carry, filled = "", []
+    for ln in data:
+        first, _, rest = ln.partition(";")
+        carry = first or carry
+        filled.append(f"{carry};{rest}" if not first and carry else ln)
+    return {"header": head, "rows": filled[-max_lines:], "total_rows": len(filled), "truncated": len(filled) > max_lines, "notes": notes}
 
 
 # ---------------------------------------------------------------- Bundestag DIP
