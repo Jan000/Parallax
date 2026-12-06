@@ -41,8 +41,13 @@ async def depths():
 
 
 @router.get("/topics/suggestions")
-async def suggestions():
-    return await topics.suggestions()
+async def suggestions(s: AsyncSession = Depends(get_session)):
+    from app.db.models import FavoriteTopic
+
+    favs = (await s.scalars(select(FavoriteTopic).order_by(FavoriteTopic.created_at.desc()))).all()
+    fav = [{"kind": "favorit", "label": f.label or f.query, "query": f.query, "days": f.days, "sources": 0} for f in favs]
+    seen = {f.query.lower() for f in favs}
+    return fav + [x for x in await topics.suggestions() if x["query"].lower() not in seen]
 
 
 @router.post("/topics/preview")

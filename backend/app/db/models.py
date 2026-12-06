@@ -151,6 +151,7 @@ class StoryAnalysis(Base):
     framing: Mapped[list] = mapped_column(JSONB, default=list)
     missing_context: Mapped[str | None] = mapped_column(Text)
     input_article_ids: Mapped[list[int]] = mapped_column(ARRAY(BigInteger), default=list)
+    usage_id: Mapped[int | None] = mapped_column(BigInteger)  # Verweis auf llm_usage (Kosten)
     created_at: Mapped[datetime] = _now()
 
 
@@ -264,3 +265,23 @@ class TopicAnalysis(Base):
     usage_id: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = _now()
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class FavoriteTopic(Base):
+    """Favorisiertes Thema (Suchbegriff) – speist Feed-Filter „Meine Themen“ und Analyse-Vorschläge."""
+
+    __tablename__ = "favorite_topics"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    query: Mapped[str] = mapped_column(Text)
+    label: Mapped[str | None] = mapped_column(Text)
+    days: Mapped[int] = mapped_column(SmallInteger, default=7)
+    created_at: Mapped[datetime] = _now()
+
+
+class SavedStory(Base):
+    """Gemerkte Story (Lesezeichen)."""
+
+    __tablename__ = "saved_stories"
+    story_id: Mapped[int] = mapped_column(ForeignKey("stories.id", ondelete="CASCADE"), primary_key=True)
+    saved_at: Mapped[datetime] = _now()
+    note: Mapped[str | None] = mapped_column(Text)

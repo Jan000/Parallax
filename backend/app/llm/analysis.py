@@ -198,6 +198,7 @@ async def analyze_story(story_id: int, *, model: str | None = None, dry_run: boo
                     framing=[f for f in _map_refs(out.framing, ref_map) if f["bubble"] in slugs],
                     missing_context=out.missing_context.strip() or None,
                     input_article_ids=list(ref_map.values()),
+                    usage_id=res.usage_id,
                 )
             )
             story.analysis_needed = False

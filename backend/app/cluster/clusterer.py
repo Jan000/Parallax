@@ -185,6 +185,12 @@ async def merge_pass(hours: int = 72, candidate_sim: float = 0.90, link_threshol
                 continue
             await s.execute(text("UPDATE articles SET story_id = :k WHERE story_id = :d"), {"k": keep, "d": drop})
             await s.execute(text("UPDATE stories SET status = 'merged', merged_into = :k WHERE id = :d"), {"k": keep, "d": drop})
+            # Lesezeichen wandern mit in die zusammengeführte Story
+            await s.execute(
+                text("INSERT INTO saved_stories (story_id, saved_at, note) SELECT :k, saved_at, note FROM saved_stories WHERE story_id = :d ON CONFLICT DO NOTHING"),
+                {"k": keep, "d": drop},
+            )
+            await s.execute(text("DELETE FROM saved_stories WHERE story_id = :d"), {"d": drop})
             gone.add(drop)
             touched.add(keep)
             merged += 1

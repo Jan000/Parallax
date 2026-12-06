@@ -5,7 +5,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Article, Bubble, Source, Story, StoryAnalysis, StoryBubbleCoverage
+from app.db.models import Article, Bubble, FavoriteTopic, SavedStory, Source, Story, StoryAnalysis, StoryBubbleCoverage
 from app.db.session import get_session
 
 router = APIRouter(tags=["stories"])
@@ -30,6 +30,7 @@ class StoryCard(BaseModel):
     relevance: float
     blindspot_score: float
     is_top: bool
+    is_saved: bool = False
     coverage: list[Coverage]
     blind_bubble_ids: list[int]
     blindspot_side: str | None = None
@@ -88,6 +89,7 @@ async def _cards(s: AsyncSession, stories: list[Story]) -> list[StoryCard]:
         .order_by(StoryAnalysis.story_id, StoryAnalysis.version.desc())
     )
     headlines = dict((await s.execute(latest)).all())
+    saved = set((await s.scalars(select(SavedStory.story_id).where(SavedStory.story_id.in_(ids)))).all())
     out = []
     for st in stories:
         cv = covs.get(st.id, [])
@@ -110,6 +112,7 @@ async def _cards(s: AsyncSession, stories: list[Story]) -> list[StoryCard]:
                 blind_bubble_ids=blind,
                 blindspot_side=st.blindspot_side if st.blindspot_score > 0 else None,
                 has_analysis=st.id in headlines,
+                is_saved=st.id in saved,
                 top_entities=st.top_entities[:6],
             )
         )
@@ -118,7 +121,7 @@ async def _cards(s: AsyncSession, stories: list[Story]) -> list[StoryCard]:
 
 @router.get("/stories", response_model=StoryPage)
 async def list_stories(
-    filter: str = Query("all", description="all | top | blindspot | bubble:<slug>"),
+    filter: str = Query("all", description="all | top | blindspot | saved | favorites | favorite:<id> | bubble:<slug>"),
     min_sources: int = Query(2, ge=1),
     cursor: str | None = Query(None, description="'<iso-datetime>|<id>' aus next_cursor"),
     limit: int = Query(30, le=100),
@@ -128,6 +131,19 @@ async def list_stories(
     stmt = select(Story).where(Story.status == "active", Story.source_count >= min_sources)
     if filter == "top":
         stmt = stmt.where(Story.is_top)
+    elif filter == "saved":
+        stmt = select(Story).where(Story.id.in_(select(SavedStory.story_id)))  # gespeicherte unabhängig von Quellenzahl
+    elif filter == "favorites" or filter.startswith("favorite:"):
+        from app.llm.topics import prefix_tsquery
+
+        favs = (await s.scalars(select(FavoriteTopic))).all()
+        if filter.startswith("favorite:"):
+            favs = [f for f in favs if str(f.id) == filter.split(":", 1)[1]]
+        queries = [q for q in (prefix_tsquery(f.query) for f in favs) if q]
+        if not queries:
+            return StoryPage(items=[], next_cursor=None)
+        tsq = " | ".join(f"({q})" for q in queries)
+        stmt = stmt.where(Story.id.in_(select(Article.story_id).where(Article.tsv.op("@@")(func.to_tsquery("simple", tsq)))))
     elif filter == "blindspot":
         stmt = stmt.where(Story.blindspot_score > 0)
     elif filter.startswith("bubble:"):
