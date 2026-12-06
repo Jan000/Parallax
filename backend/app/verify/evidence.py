@@ -34,6 +34,8 @@ SOURCE_CHARS = 4000  # je Quelle; die Analysen sahen höchstens so viel (Story 1
 TOTAL_CHARS = 160_000  # Obergrenze für den gesamten Prüf-Prompt
 BATCH = 15  # Aussagen je Prüfaufruf (sonst verbraucht das Denken die Ausgabegrenze)
 VERDICTS = ("belegt", "teilweise", "nicht_belegt", "widerspricht")
+# Formulierungen, mit denen die Begründung ein „widerspricht“ selbst relativiert
+HEDGE = re.compile(r"\b(teilweise|zwar|im kern|sinngemäß|ungenau|eingeschränkt|stimmig|entspricht|zutreffend|verkürzt|zugespitzt)\b", re.I)
 
 
 # ---------------------------------------------------------------- Normalisierung / Zitatprüfung
@@ -89,11 +91,13 @@ def wording_found(phrases: list[str], texts: list[str]) -> list[bool]:
 
 # ---------------------------------------------------------------- KI-Schema
 class Check(BaseModel):
+    # Reihenfolge bewusst: erst Beleg und Abgleich, dann das Urteil – sonst legt sich das Modell fest,
+    # bevor es verglichen hat (Urteil „widerspricht“ mit Begründung „teilweise stimmig“).
     id: str = Field(description="ID der Aussage, z. B. S3")
-    verdict: Literal["belegt", "teilweise", "nicht_belegt", "widerspricht"]
-    source: str = Field("", description="Quellen-ID des Belegs, z. B. Q2; leer bei nicht_belegt")
-    quote: str = Field("", description="Wörtlich kopierte Textstelle (max. 300 Zeichen) aus dieser Quelle; leer bei nicht_belegt")
-    note: str = Field("", description="Kurz: was fehlt oder abweicht (nur bei teilweise/nicht_belegt/widerspricht)")
+    source: str = Field("", description="Quellen-ID des Belegs, z. B. Q2; leer, wenn nichts gefunden")
+    quote: str = Field("", description="Wörtlich kopierte Textstelle (max. 300 Zeichen) aus dieser Quelle; leer, wenn nichts gefunden")
+    note: str = Field("", description="Kurzer Abgleich Aussage ↔ Textstelle: was stimmt, was fehlt oder abweicht (bei voller Übereinstimmung leer)")
+    verdict: Literal["belegt", "teilweise", "nicht_belegt", "widerspricht"] = Field(description="Urteil – muss zum Abgleich passen")
 
 
 class VerifyOut(BaseModel):
@@ -106,11 +110,12 @@ Prüfe jede Aussage ausschließlich gegen ihre genannten Quellen – nicht gegen
 - belegt: Die Quelle sagt das im Kern so (Umformulierung erlaubt, Zahlen/Namen/Daten müssen stimmen).
 - teilweise: Ein Teil stimmt, ein Teil fehlt, ist zugespitzt oder ungenau (z. B. falsche Zahl, fehlende Einschränkung).
 - nicht_belegt: Steht in den genannten Quellen nicht.
-- widerspricht: Die Quelle sagt etwas anderes.
+- widerspricht: Die Quelle sagt ausdrücklich das Gegenteil (z. B. andere Zahl, Person bestreitet genau das, Ereignis fand nicht statt). Ungenaue, verkürzte oder zugespitzte Wiedergabe, abweichende Formulierung oder unpräzise Zuschreibung ist NICHT widerspricht, sondern teilweise.
 Bei Behauptungen und Meinungen (mit „von:“) prüfst du die Zuschreibung: Berichtet die Quelle, dass genau diese Person/Institution das sagt? Ob die Behauptung inhaltlich wahr ist, spielt keine Rolle.
 Bei Zeitachsen-Einträgen prüfst du Ereignis und Datum.
 
 Zu jedem Urteil außer nicht_belegt gibst du die Quellen-ID und eine WÖRTLICH kopierte Textstelle (Zeichen für Zeichen, ohne Umformulierung, höchstens 300 Zeichen) an, die dein Urteil trägt. Kurze Auslassungen markierst du mit „…“. Erfinde nie ein Zitat; findest du keines, ist das Urteil nicht_belegt.
+Urteil und Abgleich müssen zusammenpassen: Stützt die Textstelle die Aussage im Kern, ist das Urteil belegt oder teilweise.
 Antworte für jede Aussage genau einmal."""
 
 
@@ -230,7 +235,10 @@ def _apply(chunk, checks, qmap, texts, items) -> None:
         aid = qmap.get(c.source.strip().upper())
         # interne Quellen-IDs (Q3) in der Begründung durch Quellennamen ersetzen
         note = re.sub(r"\bQ(\d+)\b", lambda m: texts.get(qmap.get(m.group(0)), (m.group(0),))[0], c.note.strip())
-        entry = {"verdict": c.verdict, "note": note or None}
+        verdict = c.verdict
+        if verdict == "widerspricht" and HEDGE.search(note):
+            verdict = "teilweise"  # Begründung schränkt selbst ein („zwar …“, „teilweise stimmig“) → kein Widerspruch
+        entry = {"verdict": verdict, "note": note or None}
         if c.verdict != "nicht_belegt":
             # Gegenprobe: Zitat muss in der angegebenen (oder einer anderen zitierten) Quelle stehen
             cands = ([aid] if aid else []) + [a for a in it["article_ids"] if a != aid]

@@ -47,3 +47,18 @@ def test_actor_quotes():
          "„Das ist ein ganz anderes Zitat von jemand anderem“, sagte Schulze.")
     q = extract_quotes("Ulrich Siegmund", t)
     assert q == ["Wir werden die Wahl gewinnen und regieren", "Die CDU muss sich entscheiden, mit wem sie arbeitet."]
+
+
+def test_contradiction_with_hedging_note_becomes_partial():
+    from app.verify.evidence import Check, _apply
+
+    text = "Die Kritik ist überzogen und selbstgerecht. Die etablierten Parteien sollten das BSW inhaltlich stellen."
+    chunk = [("opinions", 0, {"article_ids": [711]})]
+    items = {"opinions": [None]}
+    c = Check(id="S1", source="Q1", quote="Die Kritik ist überzogen und selbstgerecht.", verdict="widerspricht",
+              note="Zwar hält FAZ die Kritik für überzogen, die Zuschreibung ist ungenau. Teilweise stimmig.")
+    _apply(chunk, [c], {"Q1": 711}, {711: ("FAZ.NET", text)}, items)
+    assert items["opinions"][0]["verdict"] == "teilweise"
+    c2 = c.model_copy(update={"note": "Die Quelle nennt 12 statt 39 Sitze."})
+    _apply(chunk, [c2], {"Q1": 711}, {711: ("FAZ.NET", text)}, items)
+    assert items["opinions"][0]["verdict"] == "widerspricht"
