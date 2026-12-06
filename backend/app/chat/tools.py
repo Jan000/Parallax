@@ -69,6 +69,11 @@ class SearchStudies(BaseModel):
     limit: int = Field(8, ge=1, le=15)
 
 
+class OverviewIn(BaseModel):
+    query: str = Field(min_length=3, description="Forschungsfrage als Suchbegriffe, am besten englisch, z. B. 'minimum wage employment effects'")
+    from_year: int | None = Field(None, ge=1900, le=2100)
+
+
 class StudyId(BaseModel):
     study_id: str = Field(description="OpenAlex-ID (z. B. W4404654398) oder DOI")
     fulltext: bool = Field(False, description="Open-Access-Volltext laden (PDF/HTML), sonst nur Metadaten und Abstract")
@@ -275,6 +280,15 @@ async def search_studies(s: AsyncSession, a: SearchStudies, ctx: dict) -> dict:
         return {"error": str(e)}
     res["hint"] = "Quelle: OpenAlex. citation_percentile = Zitationen im Vergleich zu Arbeiten gleichen Fachs und Jahrgangs. Details/Volltext mit get_study."
     return res
+
+
+async def research_overview(s: AsyncSession, a: OverviewIn, ctx: dict) -> dict:
+    from app.research import studies
+
+    try:
+        return await studies.overview(s, a.query, from_year=a.from_year)
+    except studies.StudyError as e:
+        return {"error": str(e)}
 
 
 async def get_study(s: AsyncSession, a: StudyId, ctx: dict) -> dict:
@@ -548,6 +562,7 @@ TOOLS: list[Tool] = [
     Tool("search_articles", "read", SearchArticles, "Einzelne Artikel/Videos/Podcasts per Volltext suchen, optional je Bubble oder Medientyp.", "Suche Artikel", search_articles),
     Tool("get_article", "read", ArticleId, "Volltext bzw. Transkript eines Artikels/Videos/Podcasts lesen.", "Lese Artikel", get_article),
     Tool("search_studies", "read", SearchStudies, "Wissenschaftliche Studien suchen (OpenAlex: Zeitschriftenartikel, Preprints, Reviews). Liefert Art, Studiendesign, Zitationen, Geldgeber, Rückzüge, Abstract-Auszug, DOI-Link.", "Suche Studien", search_studies),
+    Tool("research_overview", "read", OverviewIn, "Forschungsstand zu einer Frage: Meta-Analysen/systematische Übersichten, Experimente, meistzitierte und neueste Arbeiten, sortiert nach Evidenzstufe. Erste Wahl bei „Was sagt die Forschung …?“.", "Ermittle Forschungsstand", research_overview),
     Tool("get_study", "read", StudyId, "Eine Studie im Detail: vollständiger Abstract, optional frei zugänglicher Volltext (wird dauerhaft archiviert; lange Texte abschnittsweise über offset).", "Lese Studie", get_study),
     Tool("search_study_archive", "read", ArchiveSearch, "Im eigenen Studien-Archiv suchen (alle früher gefundenen/gelesenen Studien, inkl. Volltext; kostenlos, ohne Kontingent).", "Suche im Studien-Archiv", search_study_archive),
     Tool("search_factchecks", "read", QueryIn, "Faktenchecks zu einer Behauptung suchen (tagesschau Faktenfinder, BR Faktenfuchs, CORRECTIV, Mimikama u. a.).", "Suche Faktenchecks", search_factchecks),

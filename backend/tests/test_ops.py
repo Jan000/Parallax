@@ -21,12 +21,13 @@ def test_study_summary_and_abstract():
         "authorships": [{"author": {"display_name": f"A{i}"}, "institutions": [{"display_name": "Uni X"}]} for i in range(6)],
         "primary_location": {"source": {"display_name": "SSRN", "type": "repository"}, "landing_page_url": "https://x"},
         "open_access": {"is_oa": True, "oa_url": "https://x.pdf"}, "abstract_inverted_index": {"Text": [0]},
-        "citation_normalized_percentile": {"value": 0.889}, "study_designs": [{"display_name": "Observational Study"}],
+        "citation_normalized_percentile": {"value": 0.889}, "study_designs": [{"id": "https://openalex.org/study-designs/observational-study"}],
     }
     s = summarize(w)
     assert s["id"] == "W1" and s["retracted"] and not s["peer_reviewed_venue"]
     assert s["authors"][-1] == "et al." and len(s["authors"]) == 5 and s["institutions"] == ["Uni X"]
-    assert s["citation_percentile"] == 89 and s["study_design"] == ["Observational Study"]
+    assert s["citation_percentile"] == 89
+    assert s["evidence"] == {"level": 4, "designs": ["Beobachtungsstudie"], "strength": "begrenzt (Zusammenhang, nicht unbedingt Ursache)", "peer_review": "nein (Preprint)"}
     assert not _public_url("http://127.0.0.1/x") and not _public_url("file:///etc/passwd") and not _public_url("http://10.0.0.1/")
 
 

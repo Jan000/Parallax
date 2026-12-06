@@ -26,7 +26,11 @@ data class StudyCard(
 data class StudyPage(val total: Int = 0, val withFulltext: Int = 0, val studies: List<StudyCard> = emptyList())
 
 @Serializable
+data class StudyEvidence(val level: Int? = null, val designs: List<String> = emptyList(), val strength: String? = null, val peerReview: String? = null)
+
+@Serializable
 data class StudyMeta(
+    val evidence: StudyEvidence? = null,
     val publisher: String? = null,
     val institutions: List<String>? = null,
     val language: String? = null,

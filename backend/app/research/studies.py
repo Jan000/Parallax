@@ -82,6 +82,34 @@ def _short_id(w: dict) -> str:
     return (w.get("id") or "").rsplit("/", 1)[-1]
 
 
+DESIGNS = {  # OpenAlex-Studiendesign → (Evidenzstufe, deutscher Name); 1 = stärkste Evidenz
+    "meta-analysis": (1, "Meta-Analyse"),
+    "systematic-review": (1, "Systematische Übersichtsarbeit"),
+    "randomized-controlled-trial": (2, "Randomisierte kontrollierte Studie"),
+    "clinical-trial": (3, "Klinische Studie (nicht randomisiert)"),
+    "observational-study": (4, "Beobachtungsstudie"),
+    "case-report": (5, "Fallbericht"),
+    "study-protocol": (None, "Studienprotokoll (noch ohne Ergebnisse)"),
+}
+LEVEL_TEXT = {1: "stark (Zusammenfassung vieler Studien)", 2: "hoch (Experiment mit Zufallszuteilung)", 3: "mittel (Experiment ohne Zufallszuteilung)",
+              4: "begrenzt (Zusammenhang, nicht unbedingt Ursache)", 5: "gering (Einzelfall)"}
+
+
+def evidence(w: dict) -> dict:
+    """Evidenzstufe aus Studiendesign und Publikationsart (OpenAlex)."""
+    found = [DESIGNS[d["id"].rsplit("/", 1)[-1]] for d in (w.get("study_designs") or []) if d.get("id", "").rsplit("/", 1)[-1] in DESIGNS]
+    levels = [lv for lv, _ in found if lv]
+    level = min(levels) if levels else None
+    out: dict[str, Any] = {"level": level, "designs": [n for _, n in found]}
+    if level:
+        out["strength"] = LEVEL_TEXT[level]
+    elif w.get("type") == "review":
+        out["designs"].append("Übersichtsarbeit (nicht systematisch)")
+    if w.get("type") == "preprint":
+        out["peer_review"] = "nein (Preprint)"
+    return out
+
+
 def summarize(w: dict, abstract_chars: int = 700) -> dict[str, Any]:
     """Kompakte, für das Modell lesbare Darstellung einer Arbeit."""
     loc = w.get("primary_location") or {}
@@ -109,7 +137,7 @@ def summarize(w: dict, abstract_chars: int = 700) -> dict[str, Any]:
         "authors": names + (["et al."] if len(auth) > 4 else []),
         "institutions": insts[:4],
         "language": w.get("language"),
-        "study_design": [d["display_name"] for d in (w.get("study_designs") or [])],
+        "evidence": evidence(w),
         "topic": (w.get("primary_topic") or {}).get("display_name"),
         "cited_by": w.get("cited_by_count"),
         "citation_percentile": round(pct * 100) if pct is not None else None,
@@ -124,6 +152,47 @@ def summarize(w: dict, abstract_chars: int = 700) -> dict[str, Any]:
     if src.get("is_suspected_hijacked"):
         out["warning"] = "Zeitschrift steht im Verdacht, gekapert zu sein (Hijacked Journal)"
     return {k: v for k, v in out.items() if v not in (None, [], "")}
+
+
+async def overview(s, query: str, *, from_year: int | None = None) -> dict:
+    """Forschungsstand: Übersichtsarbeiten/Meta-Analysen, Experimente, meistzitierte und neueste Arbeiten – nach Evidenzstufe."""
+    import asyncio
+
+    base = ["is_paratext:false"] + ([f"from_publication_date:{from_year}-01-01"] if from_year else [])
+    since10 = f"from_publication_date:{datetime.now(UTC).year - 10}-01-01"
+    since2 = f"from_publication_date:{datetime.now(UTC).year - 2}-01-01"
+    queries = {
+        "reviews": base + ["study_designs.id:meta-analysis|systematic-review"],
+        "experiments": base + ["study_designs.id:randomized-controlled-trial|clinical-trial"],
+        "most_cited": base + [since10],
+        "recent": base + [since2],
+    }
+    sorts = {"most_cited": "cited_by_count:desc", "recent": "publication_date:desc"}
+
+    async def run(key: str):
+        d = await _get("/works", {"search": query, "filter": ",".join(queries[key]), "per_page": 6, "select": FIELDS, "sort": sorts.get(key)})
+        return key, d.get("results", []), (d.get("meta") or {}).get("count")
+
+    res = await asyncio.gather(*(run(k) for k in queries), return_exceptions=True)
+    seen: dict[str, dict] = {}
+    counts = {}
+    for r in res:
+        if isinstance(r, Exception):
+            continue
+        key, works, n = r
+        counts[key] = n
+        for w in works:
+            sid = _short_id(w)
+            if sid not in seen:
+                await _upsert(s, w, used=False)
+                seen[sid] = {**summarize(w, 400), "found_as": key}
+    await s.commit()
+    items = sorted(seen.values(), key=lambda x: ((x.get("evidence") or {}).get("level") or 9, -(x.get("cited_by") or 0)))
+    return {
+        "counts": counts, "studies": items,
+        "hint": "Nach Evidenzstufe sortiert (1 = Meta-Analysen/systematische Übersichten … 5 = Fallberichte; ohne Stufe = Design unbekannt). "
+                "Fasse zusammen, worin die stärksten Belege übereinstimmen und wo sie sich widersprechen; Preprints als nicht begutachtet kennzeichnen.",
+    }
 
 
 async def search(

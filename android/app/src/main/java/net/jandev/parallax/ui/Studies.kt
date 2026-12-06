@@ -131,12 +131,22 @@ fun StudyScreen(vm: AppViewModel, id: Long, onBack: () -> Unit) {
                 val chips = buildList {
                     s.venue?.let { add(it) }
                     when (s.meta.peerReviewedVenue) { true -> add("Fachzeitschrift"); false -> if (s.type == "preprint") add("nicht begutachtet"); null -> {} }
-                    s.meta.studyDesign?.forEach { add(it) }
+                    s.meta.studyDesign?.takeIf { s.meta.evidence == null }?.forEach { add(it) }
+                    s.meta.evidence?.designs?.forEach { add(it) }
+                    s.meta.evidence?.peerReview?.let { add("Begutachtung: $it") }
                     s.meta.citedBy?.let { add("$it Zitationen") }
                     s.meta.citationPercentile?.let { add("Zitationen: Perzentil $it im Fach") }
                     s.meta.topic?.let { add(it) }
                 }
                 chips.forEach { AssistChip(onClick = {}, label = { Text(it, maxLines = 1) }) }
+            }
+            s.meta.evidence?.level?.let { lv ->
+                Text(
+                    "Evidenzstufe $lv von 5 – ${s.meta.evidence.strength ?: ""}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (lv <= 2) androidx.compose.ui.graphics.Color(0xFF5DAE6B) else if (lv <= 3) androidx.compose.ui.graphics.Color(0xFFE0A23A) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
             }
             s.meta.funders?.takeIf { it.isNotEmpty() }?.let {
                 Text("Gefördert von: ${it.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
