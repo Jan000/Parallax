@@ -29,11 +29,19 @@ class Segment(BaseModel):
     refs: list[str] = Field(default_factory=list, description="Quellen-IDs (S1 …) für die Aussage; leer bei Überleitungen")
 
 
+class Bar(BaseModel):
+    label: str = Field(description="Bezeichnung, z. B. „AfD“ oder „2024“")
+    value: float = Field(description="Zahlenwert aus dem Material")
+    shown: str = Field("", description="Angezeigter Wert mit Einheit, z. B. „39 Sitze“")
+
+
 class Card(BaseModel):
     text: str = Field(description="Eine Aussage für eine Bildkarte, max. 140 Zeichen")
     status: Literal["belegt", "umstritten", "unklar", "meinung"]
     by: str = Field("", description="Bei umstritten/meinung: wer das sagt")
     refs: list[str] = Field(default_factory=list)
+    big: str = Field("", description="Optional: zentrale Zahl oder Kurzwert, groß über der Aussage, z. B. „42 von 83“ (nur Werte aus dem Material)")
+    bars: list[Bar] = Field(default_factory=list, description="Optional: 2–5 vergleichbare Werte derselben Einheit aus dem Material als Balken")
 
 
 class Issue(BaseModel):
@@ -48,6 +56,7 @@ class CreatorOut(BaseModel):
     segments: list[Segment]
     outro: str = Field(description="Schluss: Einordnung, was offen ist, Hinweis auf Quellen in der Beschreibung")
     cards: list[Card] = Field(description="3–6 Faktenkarten")
+    open_points: list[str] = Field(default_factory=list, description="1–3 kurze Punkte für die Abschlusskarte: was offen, unklar oder noch nicht entschieden ist")
     caveat: str = Field(description="Was unklar/umstritten ist und im Video nicht als Tatsache dargestellt werden darf")
     hashtags: list[str] = Field(description="Bis zu 5 sachliche Hashtags ohne #-Zeichen")
     neutrality: list[Issue] = Field(default_factory=list, description="Nur wenn ein eigenes Skript geprüft werden soll")
@@ -64,7 +73,7 @@ Regeln:
 - Länge: Das gesprochene Skript (hook + segments + outro) hat HÖCHSTENS {words} Wörter (≈ {seconds} Sekunden bei ruhigem Sprechtempo), etwa {segments} Segmente. Zähle nach; lieber etwas kürzer.
 - Jede Sachaussage in segments bekommt ihre Quellen-IDs (S1 …). Erfinde keine IDs und keine Links. hook und outro enthalten keine Sachaussagen, die nicht auch in einem Segment mit Quelle stehen.
 - Tonfall: {tone}.
-- Faktenkarten: je eine prägnante Aussage; Status ehrlich (belegt / umstritten / unklar / meinung). Jede Karte wird auch allein als Bild geteilt und muss ohne Video verständlich sein: volle Namen mit Funktion oder Partei, Ort bzw. Land, Datum ausgeschrieben, kein „er“, „dort“, „die Wahl“ ohne Bezug.
+- Faktenkarten (werden als Carousel mit Titel- und Abschlusskarte geteilt): Bei Zahlen „big“ für den Kernwert nutzen; „bars“ nur für echte Vergleiche gleicher Einheit, alle Werte aus dem Material. Je eine prägnante Aussage; Status ehrlich (belegt / umstritten / unklar / meinung). Jede Karte wird auch allein als Bild geteilt und muss ohne Video verständlich sein: volle Namen mit Funktion oder Partei, Ort bzw. Land, Datum ausgeschrieben, kein „er“, „dort“, „die Wahl“ ohne Bezug.
 - Schreibe auf Deutsch."""
 
 NEUTRALITY_PROMPT = """
@@ -400,6 +409,57 @@ def description(out: dict, sources: dict[str, dict]) -> str:
     if out.get("hashtags"):
         lines += ["", " ".join("#" + h.lstrip("#").replace(" ", "") for h in out["hashtags"])]
     return "\n".join(lines).strip()
+
+
+def _de_iso(iso: str | None) -> str | None:
+    return _de(iso[:10]) if iso else None
+
+
+def deck(r: dict) -> list[dict]:
+    """Carousel: Titelkarte, ggf. Urteilskarte (Behauptungsprüfung), Faktenkarten, Abschlusskarte – je mit Alt-Text."""
+    srcs = r.get("sources") or {}
+
+    def names(refs: list[str]) -> list[str]:
+        out = []
+        for ref in refs or []:
+            v = srcs.get(ref)
+            if v:
+                out.append(v["name"] + (f", {_de(v['date'])}" if v.get("date") else ""))
+        return list(dict.fromkeys(out))
+
+    slides: list[dict] = [{"type": "cover", "label": "FAKTENCHECK" if r.get("verdict") else "KURZ ERKLÄRT", "title": r.get("title", ""), "hook": r.get("hook", "")}]
+    if r.get("verdict"):
+        v = r["verdict"]
+        used = [ref for seg in r.get("segments") or [] for ref in seg.get("refs") or []]
+        slides.append({"type": "verdict", "claim": v.get("claim", ""), "rating": v.get("rating", ""), "summary": v.get("summary", ""), "sources": names(used)[:3]})
+    for i, c in enumerate(r.get("cards") or []):
+        slides.append({"type": "fact", **c, "card": i, "sources": names(c.get("refs") or [])})
+    points = r.get("open_points") or ([r["caveat"]] if r.get("caveat") else [])
+    slides.append({"type": "end", "points": points[:3]})
+    stand = _de_iso(r.get("stand"))
+    for n, s in enumerate(slides, 1):
+        s["alt"] = alt_text(s, n, len(slides), stand)
+    return slides
+
+
+def alt_text(s: dict, n: int, total: int, stand: str | None) -> str:
+    """Bildbeschreibung für Screenreader (Instagram „Alternativtext“)."""
+    tail = f" Stand: {stand}." if stand else ""
+    if s["type"] == "cover":
+        return f"Titelkarte {n} von {total}: {s.get('title', '')}. {s.get('hook', '')}".strip() + tail
+    if s["type"] == "verdict":
+        return f"Karte {n} von {total}: Behauptung „{s.get('claim', '')}“ – Einordnung: {s.get('rating', '')}. {s.get('summary', '')}".strip() + tail
+    if s["type"] == "end":
+        return f"Abschlusskarte {n} von {total}: Was noch offen ist: " + " ".join(s.get("points") or []) + " Quellen in der Beschreibung." + tail
+    label = {"belegt": "Belegt", "umstritten": "Umstritten", "unklar": "Unklar", "meinung": "Meinung"}.get(s.get("status", ""), "")
+    parts = [f"Faktenkarte {n} von {total}, {label}:", (s.get("big") + ".") if s.get("big") else "", s.get("text", "")]
+    if s.get("by") and s.get("status") in ("umstritten", "meinung"):
+        parts.append(f"– {s['by']}.")
+    if s.get("bars"):
+        parts.append("Balken: " + "; ".join(f"{b.get('label')}: {b.get('shown') or b.get('value')}" for b in s["bars"]) + ".")
+    if s.get("sources"):
+        parts.append("Quelle: " + "; ".join(s["sources"]) + ".")
+    return " ".join(p for p in parts if p) + tail
 
 
 def script_text(out: dict, with_refs: bool = False, sources: dict | None = None) -> str:

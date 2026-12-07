@@ -72,6 +72,18 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
     var error by remember { mutableStateOf<String?>(null) }
     var out by remember { mutableStateOf<CreatorOut?>(null) }
     var withSources by rememberSaveable { mutableStateOf(false) }
+    var profile by remember { mutableStateOf<net.jandev.parallax.data.CreatorSettings?>(null) }
+    var showProfile by remember { mutableStateOf(false) }
+    var fmt by rememberSaveable { mutableStateOf<String?>(null) }
+    var deck by remember { mutableStateOf<net.jandev.parallax.data.CreatorDeck?>(null) }
+    var sharing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        vm.creatorSettings().onSuccess { p ->
+            if (profile == null && out == null) { seconds = p.creatorSeconds; tone = p.creatorTone }
+            profile = p
+            if (fmt == null) fmt = p.creatorFormat
+        }
+    }
     fun req(model: String?, override: Boolean) = CreatorIn(kind, refId, seconds, tone, own.trim().takeIf { checkOwn && it.isNotEmpty() }, model, override)
     LaunchedEffect(kind, refId) { vm.creatorHistory(kind, refId).onSuccess { h -> if (out == null) out = h.firstOrNull() } }
     // Belegprüfung läuft im Hintergrund: Ergebnis nachladen, bis sie fertig ist (höchstens ca. 3 Minuten)
@@ -93,7 +105,19 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
         android.widget.Toast.makeText(ctx, "$label kopiert", android.widget.Toast.LENGTH_SHORT).show()
     }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Scaffold(topBar = { SimpleTopBar("Für Video aufbereiten", onBack) }) { pad ->
+    if (showProfile) profile?.let { p ->
+        CreatorProfileDialog(p, onDismiss = { showProfile = false }) { np ->
+            scope.launch {
+                vm.saveCreatorSettings(np).onSuccess { profile = it; fmt = it.creatorFormat; showProfile = false; deck = null }
+                    .onFailure { e -> android.widget.Toast.makeText(ctx, e.message, android.widget.Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+    Scaffold(topBar = {
+        SimpleTopBar("Für Video aufbereiten", onBack) {
+            TextButton(onClick = { showProfile = true }, enabled = profile != null) { Text("Profil") }
+        }
+    }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Text("Skript, Faktenkarten und Quellen für TikTok, Reels oder Shorts – nur aus belegtem Material, neutral formuliert.",
                 style = MaterialTheme.typography.bodySmall, color = muted)
@@ -181,26 +205,54 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
             }
 
             SectionLabel("Faktenkarten")
-            Text("Tippen zum Teilen (1080 × 1350, mit Status und Quelle)", style = MaterialTheme.typography.bodySmall, color = muted)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-                itemsIndexed(r.cards) { i, c ->
-                    Column(Modifier.width(150.dp)) {
-                        AsyncImage(
-                            model = ServerAuth.url("/creator/${o.id}/card/${i + 1}.png"), contentDescription = c.text, contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(1080f / 1350f).clip(RoundedCornerShape(8.dp)).clickable {
-                                scope.launch {
-                                    runCatching { vm.exportPdf("/creator/${o.id}/card/${i + 1}.png") }
-                                        .onSuccess { (n, b) -> shareImage(ctx, n, b, r.title) }
-                                        .onFailure { e -> android.widget.Toast.makeText(ctx, e.message, android.widget.Toast.LENGTH_LONG).show() }
-                                }
-                            },
-                        )
-                        Text(c.status, style = MaterialTheme.typography.labelSmall, color = STATUS_COLOR[c.status] ?: muted)
-                        r.check?.cards?.getOrNull(i)?.takeIf { it.verdict != "belegt" }?.let { ck ->
-                            Text("⚠ ${VERDICT_LABEL[ck.verdict] ?: ck.verdict}" + (ck.note?.let { ": $it" } ?: ""), style = MaterialTheme.typography.labelSmall, color = Amber2, maxLines = 4)
+            val f = fmt ?: "9x16"
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FORMATS.forEach { (k, l) -> FilterChip(f == k, { fmt = k }, label = { Text(l) }) }
+            }
+            Text(FORMAT_HINT[f] ?: "", style = MaterialTheme.typography.bodySmall, color = muted)
+            LaunchedEffect(o.id, f) { deck = null; vm.creatorDeck(o.id, f).onSuccess { deck = it } }
+            val dk = deck
+            if (dk == null) CircularProgressIndicator(Modifier.padding(8.dp))
+            else {
+                val ratio = if (f == "4x5") 1080f / 1350f else 1080f / 1920f
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                    itemsIndexed(dk.slides) { _, sl ->
+                        val path = "/creator/${o.id}/slide/${sl.n}.png?fmt=$f"
+                        Column(Modifier.width(140.dp)) {
+                            AsyncImage(
+                                model = ServerAuth.url(path), contentDescription = sl.alt, contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(8.dp))
+                                    .background(if (f == "overlay") Color(0xFF3A4A5A) else Color.Transparent).clickable {
+                                        scope.launch {
+                                            runCatching { vm.exportPdf(path) }
+                                                .onSuccess { (n, b) -> shareImage(ctx, n, b, r.title) }
+                                                .onFailure { e -> android.widget.Toast.makeText(ctx, e.message, android.widget.Toast.LENGTH_LONG).show() }
+                                        }
+                                    },
+                            )
+                            Text(SLIDE_LABEL[sl.type] ?: (sl.status ?: ""), style = MaterialTheme.typography.labelSmall,
+                                color = STATUS_COLOR[sl.status] ?: muted)
+                            sl.card?.let { r.check?.cards?.getOrNull(it) }?.takeIf { it.verdict != "belegt" }?.let { ck ->
+                                Text("⚠ ${VERDICT_LABEL[ck.verdict] ?: ck.verdict}" + (ck.note?.let { ": $it" } ?: ""), style = MaterialTheme.typography.labelSmall,
+                                    color = Amber2, maxLines = 4)
+                            }
                         }
                     }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.Button(enabled = !sharing, onClick = {
+                        sharing = true
+                        scope.launch {
+                            runCatching { dk.slides.map { vm.exportPdf("/creator/${o.id}/slide/${it.n}.png?fmt=$f") } }
+                                .onSuccess { shareImages(ctx, it, r.title) }
+                                .onFailure { e -> android.widget.Toast.makeText(ctx, e.message, android.widget.Toast.LENGTH_LONG).show() }
+                            sharing = false
+                        }
+                    }) { Text(if (sharing) "Lade …" else "Alle ${dk.slides.size} teilen") }
+                    OutlinedButton(onClick = { copy("Alt-Texte", dk.slides.joinToString("\n\n") { "${it.n}. ${it.alt}" }) }) { Text("Alt-Texte") }
+                }
+                Text("Tippen teilt eine einzelne Karte. Alt-Texte: Bildbeschreibungen für Screenreader (Instagram → Erweiterte Einstellungen).",
+                    style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.padding(top = 4.dp))
             }
 
             SectionLabel("Videobeschreibung mit Quellen")
@@ -216,6 +268,53 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
 }
 
 private val Amber2 = Color(0xFFE0A23A)
+private val FORMATS = listOf("9x16" to "9:16", "4x5" to "4:5", "overlay" to "Overlay")
+private val FORMAT_HINT = mapOf(
+    "9x16" to "TikTok, Reels, Shorts, Storys – Text bleibt außerhalb der Bedienelemente",
+    "4x5" to "Instagram-Feed und Carousel",
+    "overlay" to "Transparent zum Einblenden im Videoschnitt (z. B. CapCut)",
+)
+private val SLIDE_LABEL = mapOf("cover" to "Titel", "verdict" to "Einordnung", "end" to "Abschluss")
+private val ACCENTS = listOf("#E0A23A", "#5DAE6B", "#4A90D9", "#9B7BE0", "#E5675C", "#3FB8AF")
+
+/** Creator-Profil: Handle und Akzentfarbe auf den Karten, Standard für Format, Ton und Länge. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CreatorProfileDialog(p: net.jandev.parallax.data.CreatorSettings, onDismiss: () -> Unit, onSave: (net.jandev.parallax.data.CreatorSettings) -> Unit) {
+    var handle by remember { mutableStateOf(p.creatorHandle) }
+    var accent by remember { mutableStateOf(p.creatorAccent) }
+    var format by remember { mutableStateOf(p.creatorFormat) }
+    var tone by remember { mutableStateOf(p.creatorTone) }
+    var secs by remember { mutableStateOf(p.creatorSeconds) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Creator-Profil") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(handle, { handle = it.take(60) }, label = { Text("Name oder @Handle auf den Karten") }, singleLine = true)
+                Text("Akzentfarbe", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ACCENTS.forEach { hex ->
+                        val c = Color(android.graphics.Color.parseColor(hex))
+                        androidx.compose.foundation.layout.Box(
+                            Modifier.height(36.dp).width(36.dp).clip(RoundedCornerShape(18.dp)).background(c).clickable { accent = hex }
+                                .then(if (accent.equals(hex, true)) Modifier.padding(10.dp).clip(RoundedCornerShape(8.dp)).background(Color.White) else Modifier),
+                        )
+                    }
+                }
+                Text("Standardformat", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { FORMATS.forEach { (k, l) -> FilterChip(format == k, { format = k }, label = { Text(l) }) } }
+                Text("Standardton und -länge", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("sachlich" to "Sachlich", "locker" to "Locker", "jung" to "Jung").forEach { (k, l) -> FilterChip(tone == k, { tone = k }, label = { Text(l) }) }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf(30, 60, 90).forEach { s -> FilterChip(secs == s, { secs = s }, label = { Text("$s s") }) } }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(net.jandev.parallax.data.CreatorSettings(handle.trim(), accent, format, tone, secs)) }) { Text("Speichern") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
+}
 private val VERDICT_LABEL = mapOf(
     "teilweise" to "nur teilweise belegt", "nicht_belegt" to "nicht belegt", "widerspricht" to "Quelle widerspricht", "zitat_fehlt" to "Beleg nicht gefunden",
 )

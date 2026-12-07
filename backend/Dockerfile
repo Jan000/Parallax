@@ -15,8 +15,8 @@ RUN pip install --index-url https://download.pytorch.org/whl/cpu torch \
  && python -m spacy download en_core_web_md \
  && rm -rf app
 
-# PDF-Export: Schriften mit voller deutscher Typografie; reportlab (eigene Schicht, damit Torch & Co. gecacht bleiben)
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/* \
+# PDF-Export und Faktenkarten: Schriften mit voller deutscher Typografie (Inter für Karten); reportlab (eigene Schicht, damit Torch & Co. gecacht bleiben)
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core fonts-inter && rm -rf /var/lib/apt/lists/* \
  && pip install "reportlab>=4.2"
 
 # Medien: ffmpeg (Audio aus Video/Podcast), yt-dlp + deno (YouTube-Untertitel), Pillow (Vorschaubilder), faster-whisper

@@ -33,6 +33,8 @@ def statements(result: dict) -> list[tuple[str, int, dict]]:
         if c.get("status") == "unklar" or not c.get("refs"):
             continue
         txt = c.get("text", "") + (f" ({c['big']})" if c.get("big") else "")
+        if c.get("bars"):
+            txt += " – Werte: " + "; ".join(f"{b.get('label')}: {b.get('shown') or b.get('value')}" for b in c["bars"])
         out.append(("cards", i, {"text": txt, "refs": c["refs"], "by": c.get("by") if c.get("status") in ("umstritten", "meinung") else None}))
     return out
 

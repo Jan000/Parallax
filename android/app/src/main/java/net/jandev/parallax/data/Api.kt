@@ -61,6 +61,11 @@ class Api(private val baseUrl: String, private val token: String) {
         return ApiJson.decodeFromString(call(Request.Builder().url(url(path)).patch(json).build()))
     }
 
+    private suspend inline fun <reified B, reified T> put(path: String, body: B): T {
+        val json = ApiJson.encodeToString(body).toRequestBody("application/json".toMediaType())
+        return ApiJson.decodeFromString(call(Request.Builder().url(url(path)).put(json).build()))
+    }
+
     suspend fun health(): Boolean = runCatching { call(Request.Builder().url(url("/health")).build()); true }.getOrDefault(false)
     suspend fun bubbles(): List<Bubble> = get("/bubbles")
     suspend fun stories(filter: String, cursor: String? = null, query: String? = null, minSources: Int? = null): StoryPage =
@@ -109,6 +114,9 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun creatorPreview(b: CreatorIn): CreatorPreview = post("/creator/preview", b)
     suspend fun creatorCreate(b: CreatorIn): CreatorOut = post("/creator", b)
     suspend fun creatorGet(id: Long): CreatorOut = get("/creator/$id")
+    suspend fun creatorDeck(id: Long, fmt: String): CreatorDeck = get("/creator/$id/deck", mapOf("fmt" to fmt))
+    suspend fun creatorSettings(): CreatorSettings = get("/settings/creator")
+    suspend fun saveCreatorSettings(b: CreatorSettings): CreatorSettings = put("/settings/creator", b)
     suspend fun creatorHistory(kind: String, refId: Long): List<CreatorOut> = get("/creator", mapOf("kind" to kind, "ref_id" to refId.toString()))
     suspend fun projects(): List<ProjectSummary> = get("/projects")
     suspend fun project(id: Long): ProjectDetail = get("/projects/$id")

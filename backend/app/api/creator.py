@@ -132,20 +132,75 @@ async def get_one(cid: int, s: AsyncSession = Depends(get_session)):
     return _out(x)
 
 
+FORMATS = ("9x16", "4x5", "overlay")
+
+
+def _profile(cfg: LlmSettings) -> cards.Profile:
+    return cards.Profile(handle=cfg.creator_handle or "", accent=cards.hex_rgb(cfg.creator_accent))
+
+
+async def _output(s, cid: int) -> CreatorOutput:
+    x = await s.get(CreatorOutput, cid)
+    if x is None or not x.result:
+        raise HTTPException(404)
+    return x
+
+
+@router.get("/creator/{cid}/deck")
+async def get_deck(cid: int, fmt: str | None = None, s: AsyncSession = Depends(get_session)):
+    """Karten des Carousels mit Typ und Alt-Text (Bilder: /creator/{id}/slide/{n}.png)."""
+    x = await _output(s, cid)
+    cfg = await s.get(LlmSettings, 1)
+    slides = G.deck(x.result)
+    return {"format": fmt if fmt in FORMATS else cfg.creator_format,
+            "slides": [{"n": n, "type": sl["type"], "alt": sl["alt"], "status": sl.get("status") or sl.get("rating"), "card": sl.get("card")}
+                       for n, sl in enumerate(slides, 1)]}
+
+
+@router.get("/creator/{cid}/slide/{n}.png")
+async def slide(cid: int, n: int, fmt: str | None = None, s: AsyncSession = Depends(get_session)):
+    x = await _output(s, cid)
+    cfg = await s.get(LlmSettings, 1)
+    slides = G.deck(x.result)
+    if not 1 <= n <= len(slides):
+        raise HTTPException(404)
+    fmt = fmt if fmt in FORMATS else cfg.creator_format
+    png = cards.render_slide(slides[n - 1], fmt, _profile(cfg), x.result.get("title") or "", n, len(slides), G._de_iso(x.result.get("stand")))
+    return Response(png, media_type="image/png", headers={"Content-Disposition": f'inline; filename="parallax-{cid}-{n:02d}-{fmt}.png"'})
+
+
 @router.get("/creator/{cid}/card/{n}.png")
 async def card(cid: int, n: int, s: AsyncSession = Depends(get_session)):
-    x = await s.get(CreatorOutput, cid)
-    cs = (x.result or {}).get("cards", []) if x else []
-    if not 1 <= n <= len(cs):
+    """Einzelne Faktenkarte (n = Index der Karte, nicht des Carousels) im Standardformat."""
+    x = await _output(s, cid)
+    slides = G.deck(x.result)
+    idx = next((i for i, sl in enumerate(slides, 1) if sl.get("card") == n - 1), None)
+    if idx is None:
         raise HTTPException(404)
-    c, srcs = cs[n - 1], x.result.get("sources", {})
-    names = []
-    for r in c.get("refs", []):
-        v = srcs.get(r)
-        if v:
-            names.append(v["name"] + (f", {v['date'][8:10]}.{v['date'][5:7]}.{v['date'][:4]}" if v.get("date") else ""))
-    png = cards.render(c["text"], c["status"], c.get("by", ""), list(dict.fromkeys(names)), x.result.get("title") or "", n, len(cs))
-    return Response(png, media_type="image/png", headers={"Content-Disposition": f'inline; filename="parallax-karte-{cid}-{n}.png"'})
+    return await slide(cid, idx, None, s)
+
+
+class CreatorSettings(BaseModel):
+    creator_handle: str = Field("", max_length=60)
+    creator_accent: str = Field("#E0A23A", pattern=r"^#[0-9A-Fa-f]{6}$")
+    creator_format: Literal["9x16", "4x5", "overlay"] = "9x16"
+    creator_tone: Literal["sachlich", "locker", "jung"] = "sachlich"
+    creator_seconds: Literal[30, 60, 90] = 60
+
+
+@router.get("/settings/creator")
+async def get_creator_settings(s: AsyncSession = Depends(get_session)):
+    cfg = await s.get(LlmSettings, 1)
+    return CreatorSettings.model_validate(cfg, from_attributes=True).model_dump()
+
+
+@router.put("/settings/creator")
+async def put_creator_settings(body: CreatorSettings, s: AsyncSession = Depends(get_session)):
+    cfg = await s.get(LlmSettings, 1)
+    for k, v in body.model_dump().items():
+        setattr(cfg, k, v.strip() if isinstance(v, str) else v)
+    await s.commit()
+    return CreatorSettings.model_validate(cfg, from_attributes=True).model_dump()
 
 
 class ExplainIn(BaseModel):

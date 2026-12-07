@@ -935,6 +935,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun creatorCreate(b: net.jandev.parallax.data.CreatorIn) = runCatching { req().creatorCreate(b) }.also { refreshCreditBanner() }
     suspend fun creatorHistory(kind: String, refId: Long) = runCatching { req().creatorHistory(kind, refId) }
     suspend fun creatorGet(id: Long) = runCatching { req().creatorGet(id) }
+    suspend fun creatorDeck(id: Long, fmt: String) = runCatching { req().creatorDeck(id, fmt) }
+    suspend fun creatorSettings() = runCatching { req().creatorSettings() }
+    suspend fun saveCreatorSettings(b: net.jandev.parallax.data.CreatorSettings) = runCatching { req().saveCreatorSettings(b) }
 
     // ---------- Recherche-Projekte ----------
     private fun req(): net.jandev.parallax.data.Api = api ?: error("Kein Server")

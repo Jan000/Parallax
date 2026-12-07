@@ -279,6 +279,12 @@ class LlmSettings(Base):
     verify_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     verify_model: Mapped[str] = mapped_column(String(128), default="claude-haiku-5-5", server_default="claude-haiku-5-5")
     verify_daily_budget_eur: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=Decimal("0.30"), server_default="0.30")
+    # Creator-Modus: Profil für Faktenkarten und Standardwerte (app/creator/)
+    creator_handle: Mapped[str] = mapped_column(String(60), default="", server_default="")
+    creator_accent: Mapped[str] = mapped_column(String(7), default="#E0A23A", server_default="#E0A23A")
+    creator_format: Mapped[str] = mapped_column(String(8), default="9x16", server_default="9x16")  # 9x16 | 4x5 | overlay
+    creator_tone: Mapped[str] = mapped_column(String(10), default="sachlich", server_default="sachlich")
+    creator_seconds: Mapped[int] = mapped_column(SmallInteger, default=60, server_default="60")
     # Automatische Story-Analysen (Zeitplan in Europe/Berlin, siehe app/llm/schedule.py)
     auto_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     auto_from_hour: Mapped[int] = mapped_column(SmallInteger, default=6, server_default="6")

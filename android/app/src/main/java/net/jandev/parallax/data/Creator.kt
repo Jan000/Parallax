@@ -71,3 +71,13 @@ data class CreatorResult(
 
 @Serializable
 data class CreatorOut(val id: Long, val kind: String, val refId: Long, val result: CreatorResult? = null, val model: String? = null, val costEur: Double = 0.0, val createdAt: String? = null)
+
+/** Creator-Profil (Server: /settings/creator). Ohne Defaults, damit immer alle Felder gesendet werden. */
+@Serializable
+data class CreatorSettings(val creatorHandle: String, val creatorAccent: String, val creatorFormat: String, val creatorTone: String, val creatorSeconds: Int)
+
+@Serializable
+data class CreatorSlide(val n: Int, val type: String, val alt: String = "", val status: String? = null, val card: Int? = null)
+
+@Serializable
+data class CreatorDeck(val format: String = "9x16", val slides: List<CreatorSlide> = emptyList())

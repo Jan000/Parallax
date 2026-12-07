@@ -76,3 +76,24 @@ def test_length_control():
     assert too_long(out, 60) and not too_long(out, 90)
     system, user = shorten_prompts(out, 60)
     assert "144 Wörter" in system and '"refs"' in user
+
+
+def test_deck_and_slides():
+    from app.creator.generate import deck
+
+    r = {"title": "Wahl in Sachsen-Anhalt", "hook": "Was ist belegt?", "stand": "2026-12-07T10:00:00+00:00",
+         "sources": {"S1": {"name": "MDR", "date": "2026-12-06"}},
+         "segments": [{"text": "x", "refs": ["S1"]}],
+         "cards": [{"text": "Der Landtag hat 83 Sitze; für die Mehrheit braucht es 42 Stimmen.", "status": "belegt", "refs": ["S1"], "big": "42 von 83",
+                    "bars": [{"label": "AfD", "value": 39, "shown": "39 Sitze"}, {"label": "CDU", "value": 22, "shown": "22 Sitze"}]},
+                   {"text": "Die Wahl sei ein Signal.", "status": "meinung", "by": "Sepp Müller (CDU)", "refs": ["S1"]}],
+         "open_points": ["Ob ein zweiter Wahlgang nötig wird."], "verdict": {"claim": "Die AfD hat die Mehrheit.", "rating": "falsch", "summary": "39 von 83."}}
+    d = deck(r)
+    assert [s["type"] for s in d] == ["cover", "verdict", "fact", "fact", "end"]
+    assert d[2]["sources"] == ["MDR, 06.12.2026"] and "Stand: 07.12.2026" in d[2]["alt"] and "AfD: 39 Sitze" in d[2]["alt"]
+    assert d[2]["card"] == 0 and d[3]["card"] == 1
+    for fmt in ("9x16", "4x5", "overlay"):
+        for n, sl in enumerate(d, 1):
+            png = cards.render_slide(sl, fmt, cards.Profile(handle="parallax", accent=cards.hex_rgb("#3366CC")), r["title"], n, len(d), "07.12.2026")
+            assert png[:4] == b"\x89PNG"
+    assert cards.hex_rgb("zzz") == (224, 162, 58)

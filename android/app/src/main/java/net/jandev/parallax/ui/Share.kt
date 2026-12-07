@@ -288,6 +288,14 @@ fun shareImage(ctx: Context, name: String, bytes: ByteArray, subject: String) {
     launch(ctx, send, whatsapp = false)
 }
 
+/** Mehrere Bilder auf einmal teilen (z. B. Instagram-Carousel). */
+fun shareImages(ctx: Context, files: List<Pair<String, ByteArray>>, subject: String) {
+    val uris = ArrayList(files.map { (n, b) -> pdfUri(ctx, n, b) })
+    val send = Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/png").putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        .putExtra(Intent.EXTRA_SUBJECT, subject).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    launch(ctx, send, whatsapp = false)
+}
+
 fun openPdf(ctx: Context, name: String, bytes: ByteArray) {
     val view = Intent(Intent.ACTION_VIEW).setDataAndType(pdfUri(ctx, name, bytes), "application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     try {
