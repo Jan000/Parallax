@@ -459,7 +459,7 @@ async def queue_info(s) -> dict:
             .join(Source, Source.id == Article.source_id)
             .where(Article.transcript_state == "done", Article.transcribed_at >= now - timedelta(hours=24))
             .order_by(Article.transcribed_at.desc())
-            .limit(60)
+            .limit(1000)  # 24 h, praktisch vollständig
         )
     ).all()
     return {
