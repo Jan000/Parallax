@@ -93,6 +93,7 @@ class Api(private val baseUrl: String, private val token: String) {
         ApiJson.decodeFromString(call(Request.Builder().url(url("/settings/youtube/cookies")).put(txt.toRequestBody("text/plain".toMediaType())).build()))
     suspend fun deleteYoutubeCookies() = send("DELETE", "/settings/youtube/cookies")
     suspend fun articleText(id: Long): ArticleText = get("/articles/$id/text")
+    suspend fun transcriptQueue(): TranscriptQueue = get("/media/transcripts")
 
     suspend fun llmSettings(): LlmSettings = get("/settings/llm")
     suspend fun saveLlmSettings(s: LlmSettings): LlmSettings {

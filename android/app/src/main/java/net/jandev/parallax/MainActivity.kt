@@ -258,7 +258,8 @@ class MainActivity : ComponentActivity() {
                         net.jandev.parallax.ui.StudyScreen(vm, e.arguments?.getString("id")?.toLongOrNull() ?: -1L, onBack = { nav.popBackStack() })
                     }
                     composable("system") { net.jandev.parallax.ui.SystemScreen(vm, onBack = { nav.popBackStack() }) }
-                    composable("media") { net.jandev.parallax.ui.MediaSettingsScreen(vm, onBack = { nav.popBackStack() }, onYoutube = { nav.navigate("youtube_login") }) }
+                    composable("media") { net.jandev.parallax.ui.MediaSettingsScreen(vm, onBack = { nav.popBackStack() }, onYoutube = { nav.navigate("youtube_login") }, onQueue = { nav.navigate("transcripts") }) }
+                    composable("transcripts") { net.jandev.parallax.ui.TranscriptQueueScreen(vm, onBack = { nav.popBackStack() }) }
                     composable("claim") {
                         net.jandev.parallax.ui.ClaimScreen(vm, claimDraft, onBack = { nav.popBackStack() }, onStarted = {
                             nav.navigate("chat") { popUpTo("claim") { inclusive = true } }

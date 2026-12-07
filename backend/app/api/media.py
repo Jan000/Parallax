@@ -143,3 +143,11 @@ async def article_text(article_id: int, s: AsyncSession = Depends(get_session)):
         "lead": a.lead, "text": a.body_text, "media_type": a.media_type, "media_url": a.media_url, "duration_s": a.duration_s,
         "transcript": a.transcript_source if a.transcript_state == "done" else a.transcript_state,
     }
+
+
+@router.get("/media/transcripts")
+async def transcript_queue(s: AsyncSession = Depends(get_session)):
+    """Transkript-Warteschlange: wartende Beiträge mit Grund und geschätztem Zeitpunkt, zuletzt fertige (24 h)."""
+    from app.media.transcripts import queue_info
+
+    return await queue_info(s)

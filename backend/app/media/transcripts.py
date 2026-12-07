@@ -252,6 +252,31 @@ async def set_youtube_status(state: str, error: str | None = None) -> None:
         await s.commit()
 
 
+MEDIA_FILE = re.compile(r"\.(mp4|m4a|mp3|ogg|webm|aac|wav|m3u8)(\?|$)", re.I)
+RUN_EVERY = timedelta(minutes=10)  # Takt des Jobs „transcribe“ (jobs/tasks.py)
+
+
+def _pending_query(youtube: bool, limit: int):
+    q = (
+        select(Article.id, Article.url_canonical, Article.media_url, Article.media_type, Article.duration_s, Source.kind, Source.transcribe, Source.language)
+        .join(Source, Source.id == Article.source_id)
+        .where(Article.transcript_state == "pending", (Source.kind == "youtube") if youtube else (Source.kind != "youtube"))
+        .order_by(Article.published_at.desc().nulls_last())
+        .limit(limit)
+    )
+    return q
+
+
+async def _save_run(started: datetime, done: dict, throttled: bool) -> None:
+    async with SessionLocal() as s:
+        cfg = await s.get(LlmSettings, 1)
+        cfg.transcript_run = {
+            "started_at": started.isoformat(), "finished_at": datetime.now(UTC).isoformat(), "result": done,
+            "youtube_throttled": throttled,
+        }
+        await s.commit()
+
+
 async def transcribe_pending() -> dict:
     started = datetime.now(UTC)
     WORK_DIR.mkdir(parents=True, exist_ok=True)
@@ -263,18 +288,13 @@ async def transcribe_pending() -> dict:
         for a in old:
             a.transcript_state = "skipped"
         await s.commit()
-        rows = (
-            await s.execute(
-                select(Article.id, Article.url_canonical, Article.media_url, Article.media_type, Article.duration_s, Source.kind, Source.transcribe, Source.language)
-                .join(Source, Source.id == Article.source_id)
-                .where(Article.transcript_state == "pending")
-                .order_by(Article.published_at.desc().nulls_last())
-                .limit(40)
-            )
-        ).all()
         yt_ok = cfg.youtube_transcripts and COOKIES.is_file() and (cfg.youtube_status or {}).get("state") != "expired"
+        # YouTube und übrige Quellen getrennt abfragen: viele wartende YouTube-Videos dürfen
+        # Mediathek/Podcasts nicht verdrängen. YouTube zuerst (kurze Abfragen), danach ggf. Whisper.
+        rows = (await s.execute(_pending_query(True, YT_PER_RUN))).all() if yt_ok else []
+        rows += (await s.execute(_pending_query(False, 30))).all()
         whisper_left = (cfg.whisper_daily_minutes - await whisper_minutes_today(s)) if cfg.whisper_enabled else 0
-    yt_calls = 0
+    yt_calls, throttled = 0, False
     for r in rows:
         if (datetime.now(UTC) - started).total_seconds() > RUN_SECONDS:
             break
@@ -295,7 +315,7 @@ async def transcribe_pending() -> dict:
                     source = "whisper"
             else:
                 url = r.media_url or ""
-                if url and not re.search(r"\.(mp4|m4a|mp3|ogg|webm|aac|wav)(\?|$)", url, re.I):
+                if url and not MEDIA_FILE.search(url):
                     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as c:
                         resp = await c.get(url)
                         resp.raise_for_status()
@@ -313,7 +333,7 @@ async def transcribe_pending() -> dict:
                 done["skipped"] += 1
         except RateLimited as e:
             log.warning("YouTube drosselt (429), Pause bis zum nächsten Lauf: %s", e)
-            yt_ok = False
+            yt_ok, throttled = False, True
         except CookiesExpired as e:
             log.warning("YouTube-Cookies ungültig: %s", e)
             await set_youtube_status("expired", str(e)[:200])
@@ -322,4 +342,92 @@ async def transcribe_pending() -> dict:
             log.warning("Transkript %s fehlgeschlagen: %s: %s", r.id, type(e).__name__, str(e)[:200])
             await _set_state(r.id, "failed")
             done["failed"] += 1
+    await _save_run(started, done, throttled)
     return done
+
+
+# ---------- Warteschlange (Anzeige in der App) ----------
+def next_run(now: datetime) -> datetime:
+    step = int(RUN_EVERY.total_seconds() // 60)
+    base = now.replace(second=0, microsecond=0)
+    return base + timedelta(minutes=step - base.minute % step)
+
+
+def _plan(kind: str, url: str | None, transcribe: bool, *, yt_block: str | None, whisper_enabled: bool, whisper_left: float) -> tuple[str, bool]:
+    """→ (Beschreibung, wird im nächsten Lauf bearbeitet?) – spiegelt die Reihenfolge in transcribe_pending."""
+    if kind == "youtube":
+        return (yt_block, False) if yt_block else ("YouTube-Untertitel", True)
+    if url and not MEDIA_FILE.search(url):
+        return "Untertitel der Sendung", True
+    if not url or not transcribe:
+        return "Kein Untertitel, Whisper für diese Quelle aus – bleibt ohne Transkript", True
+    if not whisper_enabled:
+        return "Whisper ausgeschaltet", False
+    if whisper_left <= 0:
+        return "Whisper-Tageslimit erreicht – ab Mitternacht (UTC)", False
+    return "Whisper (lokal)", True
+
+
+async def queue_info(s) -> dict:
+    now = datetime.now(UTC)
+    cfg = await s.get(LlmSettings, 1)
+    yt = cfg.youtube_status or {}
+    run = cfg.transcript_run or {}
+    yt_block = (
+        "YouTube-Transkripte ausgeschaltet" if not cfg.youtube_transcripts
+        else "Wartet auf Google-Anmeldung" if not COOKIES.is_file()
+        else "Google-Anmeldung abgelaufen" if yt.get("state") == "expired"
+        else None
+    )
+    whisper_left = (cfg.whisper_daily_minutes - await whisper_minutes_today(s)) if cfg.whisper_enabled else 0
+    # tatsächlicher YouTube-Durchsatz der letzten 3 h (Drosselung durch YouTube eingerechnet)
+    yt_done = await s.scalar(
+        select(func.count()).select_from(Article).join(Source, Source.id == Article.source_id)
+        .where(Source.kind == "youtube", Article.transcribed_at >= now - timedelta(hours=3))
+    ) or 0
+    per_run = min(YT_PER_RUN, max(1.0, yt_done / (3 * 60 / (RUN_EVERY.total_seconds() / 60))))
+    nxt = next_run(now)
+    rows = (
+        await s.execute(
+            select(Article.id, Article.title, Article.published_at, Article.fetched_at, Article.media_url, Article.media_type,
+                   Article.duration_s, Source.name, Source.kind, Source.transcribe)
+            .join(Source, Source.id == Article.source_id)
+            .where(Article.transcript_state == "pending", Article.fetched_at >= now - MAX_AGE)
+            .order_by(Article.published_at.desc().nulls_last())
+        )
+    ).all()
+    items, yt_pos = [], 0
+    for r in rows:
+        reason, active = _plan(r.kind, r.media_url, r.transcribe, yt_block=yt_block, whisper_enabled=cfg.whisper_enabled, whisper_left=whisper_left)
+        eta = None
+        if active and r.kind == "youtube":
+            eta = nxt + RUN_EVERY * int(yt_pos // per_run)
+            yt_pos += 1
+        elif active:
+            eta = nxt
+        expires = r.fetched_at + MAX_AGE
+        items.append({
+            "id": r.id, "title": r.title, "source_name": r.name, "kind": r.kind, "media_type": r.media_type,
+            "published_at": r.published_at, "duration_s": r.duration_s, "reason": reason,
+            "eta_at": eta, "expires_at": expires, "expires_first": bool(eta and eta > expires),
+        })
+    recent = (
+        await s.execute(
+            select(Article.id, Article.title, Article.transcript_source, Article.transcribed_at, Article.duration_s, Source.name, Source.kind)
+            .join(Source, Source.id == Article.source_id)
+            .where(Article.transcript_state == "done", Article.transcribed_at >= now - timedelta(hours=24))
+            .order_by(Article.transcribed_at.desc())
+            .limit(60)
+        )
+    ).all()
+    return {
+        "now": now, "next_run_at": nxt, "run_every_min": int(RUN_EVERY.total_seconds() // 60),
+        "last_run": run or None, "youtube_blocked": yt_block, "youtube_per_run": round(per_run, 1),
+        "whisper_left_min": round(max(0.0, whisper_left), 1) if cfg.whisper_enabled else None,
+        "pending": items,
+        "recent": [
+            {"id": r.id, "title": r.title, "source_name": r.name, "kind": r.kind, "source": r.transcript_source,
+             "transcribed_at": r.transcribed_at, "duration_s": r.duration_s}
+            for r in recent
+        ],
+    }

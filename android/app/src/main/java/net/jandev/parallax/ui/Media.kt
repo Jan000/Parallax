@@ -390,7 +390,7 @@ private fun AddSourcePane(vm: AppViewModel, bubbles: List<Bubble>, onAdded: () -
 // ---------------------------------------------------------------- Medien-Einstellungen
 
 @Composable
-fun MediaSettingsScreen(vm: AppViewModel, onBack: () -> Unit, onYoutube: () -> Unit) {
+fun MediaSettingsScreen(vm: AppViewModel, onBack: () -> Unit, onYoutube: () -> Unit, onQueue: () -> Unit = {}) {
     val media by vm.media.collectAsStateWithLifecycle()
     val showImages by vm.showImages.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.loadMedia() }
@@ -439,6 +439,8 @@ fun MediaSettingsScreen(vm: AppViewModel, onBack: () -> Unit, onYoutube: () -> U
                         )
                     }
                     Text("Vorschaubilder (24 h): ${v.status?.thumbs24h ?: 0}", style = MaterialTheme.typography.bodySmall)
+                    val waiting = t.values.sumOf { it["pending"] ?: 0 }
+                    OutlinedButton(onClick = onQueue, modifier = Modifier.padding(top = 8.dp)) { Text("Warteschlange ansehen ($waiting wartend)") }
                     Spacer(Modifier.height(24.dp))
                 }
             }

@@ -74,3 +74,19 @@ def test_pick_track_prefers_manual_then_orig():
     assert pick_track(info, "de") == ("de", "m")
     assert pick_track({"automatic_captions": info["automatic_captions"]}, "de") == ("de-orig", "a")
     assert pick_track({"automatic_captions": {"fr": [{"ext": "vtt", "url": "x"}]}}, "de") is None
+
+
+def test_next_run_and_plan():
+    from datetime import UTC, datetime
+
+    from app.media.transcripts import _plan, next_run
+
+    assert next_run(datetime(2026, 12, 7, 1, 3, 20, tzinfo=UTC)) == datetime(2026, 12, 7, 1, 10, tzinfo=UTC)
+    assert next_run(datetime(2026, 12, 7, 1, 50, tzinfo=UTC)) == datetime(2026, 12, 7, 2, 0, tzinfo=UTC)
+    kw = dict(yt_block=None, whisper_enabled=True, whisper_left=30.0)
+    assert _plan("youtube", None, False, **kw) == ("YouTube-Untertitel", True)
+    assert _plan("youtube", None, False, **{**kw, "yt_block": "Google-Anmeldung abgelaufen"}) == ("Google-Anmeldung abgelaufen", False)
+    assert _plan("mediathek", "https://x/sub/ebutt/123", True, **kw)[0] == "Untertitel der Sendung"
+    assert _plan("rss", "https://x/a.m3u8", False, **kw)[1] is True  # wird übersprungen, bleibt nicht hängen
+    assert _plan("podcast", "https://x/a.mp3", True, **{**kw, "whisper_left": 0})[1] is False
+    assert _plan("podcast", "https://x/a.mp3", True, **kw) == ("Whisper (lokal)", True)

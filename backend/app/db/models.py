@@ -303,6 +303,7 @@ class LlmSettings(Base):
     whisper_daily_minutes: Mapped[int] = mapped_column(Integer, default=180, server_default="180")
     youtube_transcripts: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     youtube_status: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")  # state, checked_at, error
+    transcript_run: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")  # letzter Transkriptions-Lauf
     # Recherche-Assistent
     chat_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     chat_model: Mapped[str] = mapped_column(String(64), default="claude-sonnet-5-5", server_default="claude-sonnet-5-5")

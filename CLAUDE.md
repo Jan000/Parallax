@@ -76,7 +76,8 @@ Bekannte Tipp-Koordinaten (1080×2340):
   - `seed` legt nur fehlende Quellen an. Neue Quellen mit `suggest: true` starten inaktiv als Vorschlag.
   - Kandidaten vorher mit `scripts/check_candidates.py` prüfen.
   - Keine sanktionierten Staatsmedien (RT, Sputnik).
-- **Medien:**
+- **Medien:** Transkript-Warteschlange: `GET /media/transcripts` (App: Bilder, Videos & Transkripte → Warteschlange); YouTube und übrige Quellen werden je Lauf getrennt abgefragt, damit YouTube nichts verdrängt.
+- **Medien-Dateien:**
   - Dateien liegen unter `/data/media` (Volume `media`): `thumbs/`, `work/` (temporär), `secrets/youtube_cookies.txt` (600, nie loggen).
   - YouTube: je Video **genau eine** Untertitelspur abrufen (`pick_track`), sonst gibt es 429.
   - Whisper verarbeitet in 10-Minuten-Stücken (`CHUNK_S`); ganze Dateien nie in den RAM laden.

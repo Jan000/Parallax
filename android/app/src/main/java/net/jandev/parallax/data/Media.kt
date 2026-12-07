@@ -84,3 +84,49 @@ data class ArticleText(
 
 @Serializable
 data class CookieResult(val ok: Boolean, val error: String? = null)
+
+@Serializable
+data class TranscriptRun(
+    val startedAt: String? = null,
+    val finishedAt: String? = null,
+    val result: Map<String, Int> = emptyMap(),
+    val youtubeThrottled: Boolean = false,
+)
+
+@Serializable
+data class QueuedTranscript(
+    val id: Long,
+    val title: String,
+    val sourceName: String,
+    val kind: String,
+    val mediaType: String = "video",
+    val publishedAt: String? = null,
+    val durationS: Int? = null,
+    val reason: String,
+    val etaAt: String? = null,
+    val expiresAt: String? = null,
+    val expiresFirst: Boolean = false,
+)
+
+@Serializable
+data class DoneTranscript(
+    val id: Long,
+    val title: String,
+    val sourceName: String,
+    val kind: String,
+    val source: String? = null,
+    val transcribedAt: String? = null,
+    val durationS: Int? = null,
+)
+
+@Serializable
+data class TranscriptQueue(
+    val nextRunAt: String? = null,
+    val runEveryMin: Int = 10,
+    val lastRun: TranscriptRun? = null,
+    val youtubeBlocked: String? = null,
+    val youtubePerRun: Double = 0.0,
+    val whisperLeftMin: Double? = null,
+    val pending: List<QueuedTranscript> = emptyList(),
+    val recent: List<DoneTranscript> = emptyList(),
+)
