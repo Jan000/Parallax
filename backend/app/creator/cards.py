@@ -287,9 +287,26 @@ def _fact(c: Canvas, s: dict, stand: str | None, title: str, index: int, total: 
 def _end(c: Canvas, s: dict, stand: str | None, title: str, index: int, total: int) -> None:
     y = c.header(title, index, total)
     bottom = c.footer([], stand)
-    c.text((c.x0, y + 20), "WAS NOCH OFFEN IST", _font(BOLD, 40), c.profile.accent)
-    y += 110
     pts = [p for p in (s.get("points") or []) if p][:3]
+    if not pts:  # keine offenen Punkte: stattdessen die Quellen (ohne leere Überschrift)
+        c.text((c.x0, y + 20), "QUELLEN", _font(BOLD, 40), c.profile.accent)
+        y += 110
+        f = _font(FONT, 40)
+        names = s.get("sources") or []
+        for i, nm in enumerate(names):
+            lines = wrap_px(c.d, nm, f, c.width - 50)
+            if y + len(lines) * 50 > bottom - 220:
+                c.text((c.x0 + 50, y), f"u. a. ({len(names) - i} weitere)", f, MUTED)
+                break
+            c.text((c.x0, y), "•", f, c.profile.accent)
+            for ln in lines:
+                c.text((c.x0 + 50, y), ln, f, FG)
+                y += 50
+            y += 14
+        pts = []
+    else:
+        c.text((c.x0, y + 20), "WAS NOCH OFFEN IST", _font(BOLD, 40), c.profile.accent)
+        y += 110
     room = bottom - y - 220
     for p in pts:
         f, lines, lh = fit_block(c.d, p, FONT, c.width - 50, room // max(1, len(pts)) - 20, sizes=(50, 46, 42, 38, 34, 30))

@@ -41,6 +41,8 @@ data class CreatorEditIn(
     val title: String, val hook: String, val segments: List<CreatorSegmentIn>, val outro: String,
     val cards: List<CreatorCardIn>, val openPoints: List<String>, val hashtags: List<String>,
     val hookVariants: List<String>, val titleVariants: List<String>,
+    // Videoskript: Folientexte der Urteilsszene, selbst festgelegte Kartenzuordnung (null = unverändert)
+    val verdictClaim: String?, val verdictSummary: String?, val videoCardsManual: Boolean?,
 )
 
 @Serializable
@@ -144,15 +146,28 @@ data class CreatorSettings(
     val creatorVoice: String, val creatorSpeechRate: Double,
 )
 
-/** Animiertes Video (Server: /creator/{id}/video): none | queued | running | done | error. */
+/** Animiertes Video eines Formats (Server: /creator/{id}/video): none | queued | running | done | error. */
 @Serializable
 data class CreatorVideo(
-    val status: String = "none", val progress: Double = 0.0, val voice: String? = null, val seconds: Double? = null, val size: Long? = null,
-    val stale: Boolean = false, val error: String? = null, val finished: String? = null, val hash: String? = null,
+    val status: String = "none", val format: String = "9x16", val progress: Double = 0.0, val voice: String? = null, val seconds: Double? = null,
+    val size: Long? = null, val stale: Boolean = false, val error: String? = null, val finished: String? = null, val hash: String? = null,
 )
 
 @Serializable
-data class CreatorVideoIn(val voice: Boolean)
+data class CreatorVideos(val formats: List<CreatorVideo> = emptyList(), val labels: Map<String, String> = emptyMap())
+
+@Serializable
+data class CreatorVideoIn(val voice: Boolean, val fmt: String)
+
+/** Szene des Videos (Reihenfolge wie im Video) für den Skript-Editor. */
+@Serializable
+data class CreatorScene(
+    val n: Int, val kind: String, val label: String = "", val parts: List<String> = emptyList(), val card: Int? = null,
+    val start: Double = 0.0, val end: Double = 0.0,
+)
+
+@Serializable
+data class CreatorScenes(val format: String = "9x16", val scenes: List<CreatorScene> = emptyList(), val segmentCards: List<Int?> = emptyList())
 
 @Serializable
 data class CreatorSlide(val n: Int, val type: String, val alt: String = "", val status: String? = null, val card: Int? = null)

@@ -252,11 +252,11 @@ async def transcribe(timestamp: int) -> None:
 
 
 @app.task(queue="media", pass_context=False)
-async def render_creator_video(output_id: int, voice: bool = True) -> None:
+async def render_creator_video(output_id: int, voice: bool = True, fmt: str = "9x16") -> None:
     """Animiertes Video zu einem Creator-Ergebnis (app/creator/video.py) – im Container „media“ (CPU, Speicherlimit)."""
     from app.creator.video import render_output
 
-    await render_output(output_id, with_voice=voice)
+    await render_output(output_id, with_voice=voice, fmt=fmt)
 
 
 @app.task(queue="llm", pass_context=False)

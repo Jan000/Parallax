@@ -503,6 +503,23 @@ def _de_iso(iso: str | None) -> str | None:
     return _de(iso[:10]) if iso else None
 
 
+def claim_text(claim: str) -> str:
+    """Behauptung ohne Herkunftsangabe/Links und ohne äußere Anführungszeichen (die setzen Karte und Video selbst)."""
+    c = re.sub(r"\(Herkunft[^)]*\)", "", claim or "")
+    c = re.sub(r"https?://\S+", "", c)
+    c = re.sub(r"\s+", " ", c).strip()
+    return c.strip("„“\"”'‚‘ ").strip()
+
+
+def complete_sentences(text: str) -> str:
+    """Abgeschnittenen letzten Satz (ohne Satzzeichen) entfernen, sofern davor ein ganzer Satz steht."""
+    t = re.sub(r"\s+", " ", text or "").strip()
+    if not t or t.endswith((".", "!", "?", "…", "“", "\"", ")")):
+        return t
+    m = list(re.finditer(r"[.!?…](?=\s)", t))
+    return t[: m[-1].end()] if m else t
+
+
 def deck(r: dict) -> list[dict]:
     """Carousel: Titelkarte, ggf. Urteilskarte (Behauptungsprüfung), Faktenkarten, Abschlusskarte – je mit Alt-Text."""
     srcs = r.get("sources") or {}
@@ -519,11 +536,15 @@ def deck(r: dict) -> list[dict]:
     if r.get("verdict"):
         v = r["verdict"]
         used = [ref for seg in r.get("segments") or [] for ref in seg.get("refs") or []]
-        slides.append({"type": "verdict", "claim": v.get("claim", ""), "rating": v.get("rating", ""), "summary": v.get("summary", ""), "sources": names(used)[:3]})
+        slides.append({"type": "verdict", "claim": claim_text(v.get("claim", "")), "rating": v.get("rating", ""),
+                       "summary": complete_sentences(v.get("summary", "")), "sources": names(used)[:3]})
     for i, c in enumerate(r.get("cards") or []):
         slides.append({"type": "fact", **c, "card": i, "sources": names(c.get("refs") or [])})
-    points = r.get("open_points") or ([r["caveat"]] if r.get("caveat") else [])
-    slides.append({"type": "end", "points": points[:3]})
+    # nur echte offene Punkte – der Prüfhinweis (caveat) ist eine interne Anweisung, nichts zum Veröffentlichen
+    points = [p for p in r.get("open_points") or [] if p.strip()]
+    all_refs = [ref for seg in r.get("segments") or [] for ref in seg.get("refs") or []] + \
+        [ref for c in r.get("cards") or [] for ref in c.get("refs") or []]
+    slides.append({"type": "end", "points": points[:3], "sources": names(all_refs)})
     stand = _de_iso(r.get("stand"))
     for n, s in enumerate(slides, 1):
         s["alt"] = alt_text(s, n, len(slides), stand)
@@ -538,7 +559,9 @@ def alt_text(s: dict, n: int, total: int, stand: str | None) -> str:
     if s["type"] == "verdict":
         return f"Karte {n} von {total}: Behauptung „{s.get('claim', '')}“ – Einordnung: {s.get('rating', '')}. {s.get('summary', '')}".strip() + tail
     if s["type"] == "end":
-        return f"Abschlusskarte {n} von {total}: Was noch offen ist: " + " ".join(s.get("points") or []) + " Quellen in der Beschreibung." + tail
+        if s.get("points"):
+            return f"Abschlusskarte {n} von {total}: Was noch offen ist: " + " ".join(s["points"]) + " Quellen in der Beschreibung." + tail
+        return f"Abschlusskarte {n} von {total}: Quellen: " + "; ".join(s.get("sources") or []) + "." + tail
     label = {"belegt": "Belegt", "umstritten": "Umstritten", "unklar": "Unklar", "meinung": "Meinung"}.get(s.get("status", ""), "")
     parts = [f"Faktenkarte {n} von {total}, {label}:", (s.get("big") + ".") if s.get("big") else "", s.get("text", "")]
     if s.get("by") and s.get("status") in ("umstritten", "meinung"):

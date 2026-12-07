@@ -74,3 +74,49 @@ def test_content_hash_changes_with_text_and_voice():
     assert h == V.content_hash(dict(RESULT), p, "thorsten", 1.0)
     assert h != V.content_hash({**RESULT, "hook": "Anders."}, p, "thorsten", 1.0)
     assert h != V.content_hash(RESULT, p, None, 1.0)
+
+
+def test_all_formats_render_every_scene():
+    for fmt in V.FORMATS:
+        vid = V.preview_video(RESULT, cards.Profile(), fmt)
+        assert (vid.W, vid.H) == (V.FORMATS[fmt].w, V.FORMATS[fmt].h)
+        for n in range(len(vid.scenes)):
+            assert V.scene_png(vid, n, 200)[:4] == b"\x89PNG"
+        assert [s["kind"] for s in V.scene_list(vid)] == [sc.kind for sc in vid.scenes]
+
+
+def test_cues_have_no_single_word_orphans():
+    words = [Vo.Word(w, i * 0.3, i * 0.3 + 0.25) for i, w in enumerate(
+        ("Starke Anpassung an Männlichkeitsnormen hängt mit schlechterer psychischer Gesundheit und geringerer "
+         "Hilfesuche zusammen, sagt die Studie.").split())]
+    part = Vo.Part("seg0", "", None, 0, words[-1].end, words)
+    cues = V.build_cues(V.Fonts(), [part], "bold", 54, V.FORMATS["9x16"].cw, 2)["seg0"]
+    assert all(len(c.words) >= 3 for c in cues)
+    assert sum(len(c.words) for c in cues) == len(words)
+    assert all(sum(len(ln) for ln in c.lines) == len(c.words) for c in cues)
+
+
+def test_text_helpers():
+    assert V.nb("69,2 % der Fälle") == "69,2 % der Fälle"
+    assert V.complete_sentences("Erster Satz. Zweiter ist abgeschnit") == "Erster Satz."
+    assert V.complete_sentences("Nur ein Rest ohne Punkt") == "Nur ein Rest ohne Punkt"
+    f = V.Fonts().get("regular", 30)
+    lines = V.name_list(f, ["Quelle Nummer %d" % i for i in range(30)], 600, 2)
+    assert len(lines) <= 2 and lines[-1].endswith("u. a.")
+
+
+def test_manual_card_assignment_is_kept():
+    assert Vo.card_for_segments({**RESULT, "video_cards_manual": True}) == [1, None, None]
+
+
+def test_deck_cleans_verdict_and_never_shows_caveat():
+    from app.creator import generate as G
+
+    r = {**RESULT, "open_points": [], "caveat": "Nicht als Tatsache darstellen: X",
+         "verdict": {"claim": "„Zitat“", "rating": "falsch", "summary": "Ganz. Abgeschnit"}}
+    d = G.deck(r)
+    v = next(s for s in d if s["type"] == "verdict")
+    assert v["claim"] == "Zitat" and v["summary"] == "Ganz."
+    end = d[-1]
+    assert end["points"] == [] and "Nicht als Tatsache" not in end["alt"] and end["sources"]
+    assert cards.render_slide(end, "9x16", cards.Profile(), "T", len(d), len(d), None)[:4] == b"\x89PNG"

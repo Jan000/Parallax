@@ -180,10 +180,13 @@ def _even(words: list[str], start: float, end: float) -> list[Word]:
 
 def card_for_segments(result: dict) -> list[int | None]:
     """Karte je Segment (1-basiert): wie zugeordnet; Karten ohne Segment kommen zum Segment ohne Karte mit den
-    meisten gemeinsamen Quellen (mindestens eine), damit jede Karte im Video erscheint."""
+    meisten gemeinsamen Quellen (mindestens eine), damit jede Karte im Video erscheint – außer die Zuordnung wurde
+    im Videoskript selbst festgelegt (`video_cards_manual`)."""
     cards_ = result.get("cards") or []
     segs = result.get("segments") or []
     res = [s.get("card") if isinstance(s.get("card"), int) and 1 <= s.get("card") <= len(cards_) else None for s in segs]
+    if result.get("video_cards_manual"):  # im Videoskript selbst zugeordnet: nichts ergänzen
+        return res
     for n, c in enumerate(cards_, 1):
         if n in res:
             continue

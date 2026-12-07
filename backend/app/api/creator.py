@@ -235,6 +235,10 @@ class CreatorEdit(BaseModel):
     hashtags: list[str] = Field(default_factory=list)
     hook_variants: list[str] = Field(default_factory=list)
     title_variants: list[str] = Field(default_factory=list)
+    # Videoskript: Folientexte der Urteilsszene und selbst festgelegte Zuordnung der Karten zu den Abschnitten
+    verdict_claim: str | None = Field(None, max_length=1000)
+    verdict_summary: str | None = Field(None, max_length=2000)
+    video_cards_manual: bool | None = None
 
 
 def _invalidate(r: dict) -> None:
@@ -256,6 +260,12 @@ async def edit(cid: int, body: CreatorEdit, s: AsyncSession = Depends(get_sessio
     r = dict(x.result)
     known = set((r.get("sources") or {}).keys())
     new = body.model_dump()
+    v_claim, v_summary, manual = new.pop("verdict_claim"), new.pop("verdict_summary"), new.pop("video_cards_manual")
+    if r.get("verdict") and (v_claim is not None or v_summary is not None):
+        r["verdict"] = {**r["verdict"], **({"claim": v_claim.strip()} if v_claim is not None else {}),
+                        **({"summary": v_summary.strip()} if v_summary is not None else {})}
+    if manual is not None:
+        r["video_cards_manual"] = manual
     for item in new["segments"] + new["cards"]:
         item["refs"] = [ref for ref in item["refs"] if ref in known]
     prev = {sg.get("text"): sg for sg in r.get("segments") or []}
@@ -269,6 +279,9 @@ async def edit(cid: int, body: CreatorEdit, s: AsyncSession = Depends(get_sessio
         r["check"] = {**r["check"], "segments": [old.get(sg["text"]) for sg in new["segments"]]}
     r.update(new)
     r["edited_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+    for sg in new["segments"]:  # Kartennummern nur im gültigen Bereich (1 … Anzahl Karten)
+        if not (isinstance(sg.get("card"), int) and 1 <= sg["card"] <= len(new["cards"])):
+            sg["card"] = None
     if changed:
         _invalidate(r)
     x.result = G.refresh(r)
@@ -382,45 +395,87 @@ async def subtitles(cid: int, s: AsyncSession = Depends(get_session)):
 
 class VideoIn(BaseModel):
     voice: bool = True  # False: ohne Stimme (eigene Tonspur), Zeiten nach Sprechtempo
+    fmt: Literal["9x16", "4x5", "1x1", "16x9"] = "9x16"
+
+
+VIDEO_FORMATS = ("9x16", "4x5", "1x1", "16x9")
+
+
+def _vfmt(fmt: str | None) -> str:
+    return fmt if fmt in VIDEO_FORMATS else "9x16"
 
 
 @router.get("/creator/{cid}/video")
 async def video_state(cid: int, s: AsyncSession = Depends(get_session)):
-    """Status des animierten Videos: none | queued | running (progress 0..1) | done (stale = Inhalt seitdem geändert) | error."""
+    """Status der animierten Videos je Format: none | queued | running (progress 0..1) | done (stale = Inhalt seitdem
+    geändert) | error."""
     from app.creator import video as V
 
     x = await _output(s, cid)
-    return V.state(x, await s.get(LlmSettings, 1))
+    cfg = await s.get(LlmSettings, 1)
+    return {"formats": [V.state(x, cfg, f) for f in VIDEO_FORMATS], "labels": V.FORMAT_LABELS}
 
 
 @router.post("/creator/{cid}/video")
 async def video_render(cid: int, body: VideoIn, s: AsyncSession = Depends(get_session)):
-    """Video lokal rendern lassen (Job in der Queue „media“, ohne LLM-Kosten)."""
+    """Video in einem Format lokal rendern lassen (Job in der Queue „media“, ohne LLM-Kosten)."""
     from app.creator import video as V
     from app.jobs.tasks import render_creator_video
 
     x = await _output(s, cid)
-    v = x.video or {}
+    cfg = await s.get(LlmSettings, 1)
+    states = V.all_states(x)
+    v = states.get(body.fmt) or {}
     if v.get("status") in ("queued", "running") and v.get("requested") and \
             (datetime.now(UTC) - datetime.fromisoformat(v["requested"])).total_seconds() < 1800:  # hängengebliebene Aufträge nach 30 min neu
-        return V.state(x, await s.get(LlmSettings, 1))
-    cfg = await s.get(LlmSettings, 1)
-    x.video = {"status": "queued", "progress": 0.0, "voice": (cfg.creator_voice or "thorsten") if body.voice else None,
-               "requested": datetime.now(UTC).isoformat(timespec="seconds")}
+        return V.state(x, cfg, body.fmt)
+    states[body.fmt] = {"status": "queued", "progress": 0.0, "voice": (cfg.creator_voice or "thorsten") if body.voice else None,
+                        "requested": datetime.now(UTC).isoformat(timespec="seconds")}
+    x.video = states
     await s.commit()
-    await render_creator_video.defer_async(output_id=cid, voice=body.voice)
-    return x.video
+    await render_creator_video.defer_async(output_id=cid, voice=body.voice, fmt=body.fmt)
+    return V.state(x, cfg, body.fmt)
 
 
 @router.get("/creator/{cid}/video.mp4")
-async def video_file(cid: int, s: AsyncSession = Depends(get_session)):
+async def video_file(cid: int, fmt: str | None = None, s: AsyncSession = Depends(get_session)):
     from app.creator import video as V
 
     x = await _output(s, cid)
-    path = V.video_path(cid)
-    if (x.video or {}).get("status") not in ("done", "running", "queued") or not path.exists():
+    fmt = _vfmt(fmt)
+    path = V.video_path(cid, fmt)
+    if not path.exists():
         raise HTTPException(404)
-    return FileResponse(path, media_type="video/mp4", filename=f"parallax-{cid}-video.mp4", content_disposition_type="inline")
+    return FileResponse(path, media_type="video/mp4", filename=f"parallax-{cid}-{fmt}.mp4", content_disposition_type="inline")
+
+
+@router.get("/creator/{cid}/video/scenes")
+async def video_scenes(cid: int, fmt: str | None = None, s: AsyncSession = Depends(get_session)):
+    """Szenen des Videos in Reihenfolge (Art, Abschnitte, Karte) für den Skript-Editor; Bilder: …/scene/{n}.png."""
+    from app.creator import video as V
+
+    x = await _output(s, cid)
+    cfg = await s.get(LlmSettings, 1)
+    vid = V.preview_video(x.result, V.settings_of(cfg)[0], _vfmt(fmt))
+    from app.creator.voice import card_for_segments
+
+    return {"format": _vfmt(fmt), "scenes": V.scene_list(vid), "segment_cards": card_for_segments(x.result)}
+
+
+@router.get("/creator/{cid}/video/scene/{n}.png")
+async def video_scene_png(cid: int, n: int, fmt: str | None = None, w: int = 540, s: AsyncSession = Depends(get_session)):
+    """Vorschau einer Szene (fertig aufgebaut, wie im Video) – ohne Stimme gerendert."""
+    import asyncio
+
+    from app.creator import video as V
+
+    x = await _output(s, cid)
+    cfg = await s.get(LlmSettings, 1)
+    vid = await asyncio.to_thread(V.preview_video, x.result, V.settings_of(cfg)[0], _vfmt(fmt))
+    if not 0 <= n < len(vid.scenes):
+        raise HTTPException(404)
+    png = await asyncio.to_thread(V.scene_png, vid, n, max(160, min(w, 1080)))
+    return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 class CreatorSettings(BaseModel):

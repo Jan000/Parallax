@@ -296,7 +296,7 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
             }
             Text(FORMAT_HINT[f] ?: "", style = MaterialTheme.typography.bodySmall, color = muted)
             LaunchedEffect(o.id, f, r.editedAt) { deck = null; vm.creatorDeck(o.id, f).onSuccess { deck = it } }
-            val ver = r.editedAt?.let { "&v=" + it.filter(Char::isDigit) } ?: ""
+            val ver = "&r=2" + (r.editedAt?.let { "&v=" + it.filter(Char::isDigit) } ?: "")  // r = Kartenversion (Cache der App)
             val dk = deck
             if (dk == null) CircularProgressIndicator(Modifier.padding(8.dp))
             else {
@@ -342,7 +342,7 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
             }
 
             SectionLabel("Animiertes Video")
-            CreatorVideoSection(vm, o, r.title, when (profile?.creatorVoice) { "kerstin" -> "Kerstin"; else -> "Thorsten" }, r.editedAt)
+            CreatorVideoSection(vm, o, r, when (profile?.creatorVoice) { "kerstin" -> "Kerstin"; else -> "Thorsten" }) { out = it }
 
             if (r.plan.isNotEmpty()) {
                 SectionLabel("Ablaufplan")

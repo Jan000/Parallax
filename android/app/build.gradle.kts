@@ -58,6 +58,8 @@ dependencies {
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.media)
     implementation(libs.androidx.work)
+    implementation(libs.media3.exoplayer)  // Videovorschau im Creator-Modus
+    implementation(libs.media3.ui)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)

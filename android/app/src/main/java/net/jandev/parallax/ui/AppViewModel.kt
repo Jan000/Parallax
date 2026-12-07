@@ -985,15 +985,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { req().creatorRecheck(id, neutrality, overrideBudget) }.also { refreshCreditBanner() }
     suspend fun creatorSettings() = runCatching { req().creatorSettings() }
     suspend fun creatorVideo(id: Long) = runCatching { req().creatorVideo(id) }
-    suspend fun creatorVideoRender(id: Long, voice: Boolean) = runCatching { req().creatorVideoRender(id, voice) }
+    suspend fun creatorVideoRender(id: Long, voice: Boolean, fmt: String) = runCatching { req().creatorVideoRender(id, voice, fmt) }
+    suspend fun creatorScenes(id: Long, fmt: String) = runCatching { req().creatorScenes(id, fmt) }
 
     /** Fertiges Video in den Export-Cache laden (je Fassung einmal) → Datei zum Abspielen und Teilen. */
-    suspend fun creatorVideoFile(ctx: android.content.Context, id: Long, hash: String) = runCatching {
+    suspend fun creatorVideoFile(ctx: android.content.Context, id: Long, fmt: String, hash: String) = runCatching {
         val dir = java.io.File(ctx.cacheDir, "exports").apply { mkdirs() }
-        val f = java.io.File(dir, "parallax-video-$id-$hash.mp4")
+        val f = java.io.File(dir, "parallax-video-$id-$fmt-$hash.mp4")
         if (!f.exists()) {
-            dir.listFiles()?.filter { it.name.startsWith("parallax-video-$id-") }?.forEach { it.delete() }
-            req().downloadToFile("/creator/$id/video.mp4", f)
+            dir.listFiles()?.filter { it.name.startsWith("parallax-video-$id-$fmt-") }?.forEach { it.delete() }
+            req().downloadToFile("/creator/$id/video.mp4?fmt=$fmt", f)
         }
         f
     }

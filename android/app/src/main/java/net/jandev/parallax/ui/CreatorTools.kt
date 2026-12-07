@@ -120,6 +120,7 @@ fun CreatorEditor(r: CreatorResult, busy: Boolean, onCancel: () -> Unit, onSave:
                         .filter { it.text.isNotEmpty() },
                     openPoints = points.lines().map { it.trim().trimStart('•', '-', ' ') }.filter { it.isNotEmpty() }.take(3),
                     hashtags = r.hashtags, hookVariants = r.hookVariants, titleVariants = r.titleVariants,
+                    verdictClaim = null, verdictSummary = null, videoCardsManual = null,
                 ))
             }) { Text(if (busy) "Speichere …" else "Speichern") }
             OutlinedButton(onClick = onCancel, enabled = !busy) { Text("Abbrechen") }
@@ -135,6 +136,7 @@ fun editOf(r: CreatorResult) = CreatorEditIn(
     segments = r.segments.map { CreatorSegmentIn(it.text, it.refs, it.card) },
     cards = r.cards.map { CreatorCardIn(it.text, it.status, it.by, it.refs, it.big, it.bars) },
     openPoints = r.openPoints, hashtags = r.hashtags, hookVariants = r.hookVariants, titleVariants = r.titleVariants,
+    verdictClaim = null, verdictSummary = null, videoCardsManual = null,
 )
 
 // ---------------------------------------------------------------- Ablaufplan
