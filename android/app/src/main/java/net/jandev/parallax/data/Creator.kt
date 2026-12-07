@@ -69,7 +69,11 @@ data class CreatorCheckIn(val neutrality: Boolean, val overrideBudget: Boolean)
 
 /** Ergebnis der Belegprüfung einer Aussage (null = nicht geprüft). */
 @Serializable
-data class CreatorCheckItem(val verdict: String = "", val note: String? = null, val quote: String? = null)
+data class CreatorCheckItem(val verdict: String = "", val note: String? = null, val quote: String? = null, val sourceAdded: String? = null)
+
+/** Hinweis zur letzten Nachbesserung „Mit Quellen neu belegen“. */
+@Serializable
+data class CreatorRevision(val target: String = "", val note: String = "")
 
 @Serializable
 data class CreatorCheck(
@@ -124,6 +128,7 @@ data class CreatorResult(
     val plan: List<CreatorPlanRow> = emptyList(),
     val platforms: CreatorPlatforms? = null,
     val editedAt: String? = null,
+    val lastRevision: CreatorRevision? = null,
 )
 
 @Serializable

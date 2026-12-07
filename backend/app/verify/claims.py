@@ -32,6 +32,7 @@ MAX_STATEMENTS = 15
 SYSTEM_PROMPT = """Du prüfst, ob eine Faktenprüfung sauber belegt ist. Du erhältst das Material, das der Prüfer während seiner Recherche gelesen hat (Q1, Q2, …: Werkzeug-Ergebnisse, gelesene Webseiten, zitierte Stellen aus der Websuche), und seine Teilaussagen jeweils mit Urteil und Begründung (S1, S2, …).
 
 Prüfe jede Teilaussage ausschließlich gegen das Material, nicht gegen dein Wissen: Trägt das Material das Urteil und die Begründung?
+Zahlen können verschieden geschrieben sein (7.846 = 7 846 = 7846; 69,2 % = 69.2 %); Tabellen im Material sind oft als Zeilen mit „|“ wiedergegeben.
 - belegt: Das Material stützt Urteil und Begründung im Kern (Zahlen, Namen, Daten stimmen).
 - teilweise: Ein Teil ist belegt, ein Teil fehlt im Material oder ist ungenau wiedergegeben.
 - nicht_belegt: Das Material enthält dazu nichts – das Urteil beruht offenbar auf Vorwissen.
@@ -134,24 +135,69 @@ def _web_index(messages: list[ChatMessage]) -> tuple[dict[str, str], set[str], s
     return hits, read, "\n".join(blob)
 
 
+_WORD = re.compile(r"\d[\d.,]*\d|\d|\w{5,}")
+_THOUSANDS = re.compile(r"(?<=\d)[\s.'\u00a0\u202f](?=\d{3}(?!\d))")
+
+
+def _tokens(t: str) -> set[str]:
+    """Zahlen und längere Wörter, Tausendertrennzeichen vereinheitlicht (7.846 = 7 846 = 7846)."""
+    return set(_WORD.findall(_THOUSANDS.sub("", t.lower())))
+
+
+def _pieces(text: str, size: int = 600) -> list[str]:
+    """Text in Abschnitte zerlegen: Zeilen (auch maskierte \\n in JSON-Ergebnissen), lange Zeilen satzweise in Fenster."""
+    out: list[str] = []
+    for line in re.split(r"\n|\\n", text):
+        line = line.strip()
+        if not line:
+            continue
+        if len(line) <= size:
+            out.append(line)
+            continue
+        cur = ""
+        for sent in re.split(r"(?<=[.!?;])\s+|(?<=\",)\s*", line):
+            if cur and len(cur) + len(sent) > size:
+                out.append(cur)
+                cur = ""
+            cur = (cur + " " + sent).strip() if cur else sent
+            while len(cur) > size * 2:  # Satz ohne Satzzeichen
+                out.append(cur[:size])
+                cur = cur[size:]
+        if cur:
+            out.append(cur)
+    return out
+
+
 def focus(text: str, stmts: list[str], limit: int = SOURCE_CHARS) -> str:
-    """Lange Seiten auf die Absätze kürzen, die Zahlen und Wörter der Aussagen enthalten (Reihenfolge bleibt)."""
+    """Lange Quellen auf den Kopf (Titel/Herkunft) und die Abschnitte kürzen, die Zahlen und Wörter der Aussagen enthalten.
+    Reihenfolge bleibt; Lücken werden mit „…“ markiert. Zitate prüft der Server weiterhin gegen den vollen Text."""
     if len(text) <= limit:
         return text
-    keys = {w.lower() for st in stmts for w in re.findall(r"\d[\d.,]*|\w{5,}", st)}
-    paras = [p for p in re.split(r"\n\s*\n|\n", text) if p.strip()]
-    scored = sorted(range(len(paras)), key=lambda i: -sum(1 for w in re.findall(r"\d[\d.,]*|\w{5,}", paras[i].lower()) if w in keys))
+    keys = set().union(*(_tokens(st) for st in stmts)) if stmts else set()
+    paras = _pieces(text)
+    score = [sum(2 if w[0].isdigit() else 1 for w in _tokens(p) if w in keys) for p in paras]
     keep, n = set(), 0
-    for i in scored:
-        if n + len(paras[i]) > limit:
+    for i in [0, *sorted(range(len(paras)), key=lambda i: -score[i])]:  # Kopf immer, dann nach Treffern
+        if i in keep or (i and score[i] == 0) or n + len(paras[i]) + 2 > limit:
             continue
         keep.add(i)
-        n += len(paras[i]) + 1
-    return "\n".join(paras[i] for i in sorted(keep))
+        n += len(paras[i]) + 2
+    out, last = [], -1
+    for i in sorted(keep):
+        if last >= 0 and i != last + 1:
+            out.append("…")
+        out.append(paras[i])
+        last = i
+    return "\n".join(out)[:limit]
 
 
 async def web_pages(messages: list[ChatMessage], urls: list[str], stmts: list[str]) -> list[tuple[str, str]]:
-    """Verlinkte Webseiten, die nur aus der Websuche (oder als Link in Werkzeug-Ergebnissen) bekannt sind, abrufen.
+    """(Bezeichnung, Text) nachgeladener Webseiten, s. fetch_pages."""
+    return [(label, text) for _u, label, text in await fetch_pages(messages, urls)]
+
+
+async def fetch_pages(messages: list[ChatMessage], urls: list[str]) -> list[tuple[str, str, str]]:
+    """(URL, Bezeichnung, Text): Verlinkte Webseiten, die nur aus der Websuche (oder als Link in Werkzeug-Ergebnissen) bekannt sind, abrufen.
     Nur Adressen, die in Werkzeug- oder Suchergebnissen vorkamen – erfundene Links werden nicht abgerufen."""
     import asyncio
     from urllib.parse import urlparse
@@ -163,7 +209,7 @@ async def web_pages(messages: list[ChatMessage], urls: list[str], stmts: list[st
             and not any(urlparse(u).netloc.endswith(h) for h in _SKIP_HOSTS)][:MAX_WEB_FETCH]
     sem = asyncio.Semaphore(4)
 
-    async def one(u: str) -> tuple[str, str] | None:
+    async def one(u: str) -> tuple[str, str, str] | None:
         async with sem:
             try:
                 text, _kind, _data = await asyncio.wait_for(_fulltext(u), 60)
@@ -173,7 +219,8 @@ async def web_pages(messages: list[ChatMessage], urls: list[str], stmts: list[st
         if not text:
             return None
         host = re.sub(r"^www\.", "", urlparse(u).netloc)
-        return (f"Webseite: {hits.get(u) or host} ({host})"[:120], focus(text, stmts))
+        # voller Text (gedeckelt): build_prompt wählt die passenden Stellen, Zitate werden gegen den ganzen Text geprüft
+        return (u, f"Webseite: {hits.get(u) or host} ({host})"[:120], text[:80_000])
 
     return [r for r in await asyncio.gather(*(one(u) for u in todo)) if r]
 
@@ -182,7 +229,7 @@ def build_prompt(stmts: list[str], mat: list[tuple[str, str]]) -> tuple[str, dic
     per = min(SOURCE_CHARS, max(1000, TOTAL_CHARS // max(1, len(mat))))
     parts = ["Material:"]
     for n, (name, txt) in enumerate(mat, 1):
-        parts.append(f"\n[Q{n}] {name}\n{txt[:per]}")
+        parts.append(f"\n[Q{n}] {name}\n{focus(txt, stmts, per)}")  # passende Stellen statt nur des Anfangs
     parts.append("\nTeilaussagen der Prüfung:")
     parts += [f"S{n} {st}" for n, st in enumerate(stmts, 1)]
     return "\n".join(parts), {f"Q{n}": n - 1 for n in range(1, len(mat) + 1)}

@@ -141,3 +141,36 @@ def test_video_statements():
 
     txt = video_statements({"segments": [{"text": "A"}], "cards": [{"status": "belegt", "text": "K", "big": "42"}]})
     assert txt == "- A\n- Karte (belegt): 42 K"
+
+
+def test_check_includes_own_segments_without_refs():
+    from app.creator.check import split_routes, statements
+
+    r = {"segments": [{"text": "Eigener Satz ohne Quelle", "refs": [], "own": True}, {"text": "Mit Artikel", "refs": ["S1"]}, {"text": "  ", "refs": [], "own": True},
+                      {"text": "Überleitung", "refs": []}],
+         "cards": [], "sources": {"S1": {"article_id": 5}}}
+    st = statements(r)
+    assert [x[1] for x in st] == [0, 1]
+    art, chat = split_routes(st, r["sources"])
+    assert [x[1] for x in art] == [1] and [x[1] for x in chat] == [0]
+
+
+def test_ground_prompt_and_slim_source():
+    from app.creator.check import _slim
+    from app.creator.generate import ground_prompt
+
+    r = {"segments": [{"text": "Beim Suizid ist die Datenlage dünner.", "refs": ["S5"]}],
+         "check": {"segments": [{"verdict": "teilweise", "note": "Datenlage fehlt"}]},
+         "sources": {"S5": {"name": "destatis.de", "url": "https://destatis.de/x"}, "S6": {"name": "doi.org", "url": "https://doi.org/1"}}}
+    u = ground_prompt(r, 0, [("[S6] Lese Studie", "13 Studien schwach")])
+    assert "S6: doi.org" in u and "[S6] Lese Studie" in u and "teilweise – Datenlage fehlt" in u
+    assert _slim({"verdict": "belegt", "source": "[S6] Lese Studie"})["source"] == "S6"
+    assert "source" not in _slim({"verdict": "belegt", "source": "Webseite: x"})
+
+
+def test_focus_json_result_finds_late_passage():
+    from app.verify.claims import focus
+
+    txt = '{"id": "W1", "text": "' + "Einleitung ohne Bezug. " * 400 + 'Quality: one strong, four moderate and 13 weak studies (EPHPP)." }'
+    out = focus(txt, ["13 von 18 Studien waren nach EPHPP schwach"], 1500)
+    assert "13 weak" in out and out.startswith('{"id"')

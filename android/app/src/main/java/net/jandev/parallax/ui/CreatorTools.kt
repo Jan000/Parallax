@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import kotlinx.coroutines.launch
 import net.jandev.parallax.data.CreatorCardIn
 import net.jandev.parallax.data.CreatorEditIn
@@ -68,23 +69,30 @@ fun CreatorEditor(r: CreatorResult, busy: Boolean, onCancel: () -> Unit, onSave:
     var title by remember { mutableStateOf(r.title) }
     var hook by remember { mutableStateOf(r.hook) }
     var outro by remember { mutableStateOf(r.outro) }
-    val segs = remember { mutableStateListOf(*r.segments.map { it.text }.toTypedArray()) }
+    // Abschnitte mit Quellen; neue (eigene) Abschnitte haben keine Quellen – die Prüfung sucht dann im gesamten Material
+    val segs = remember { mutableStateListOf(*r.segments.map { CreatorSegmentIn(it.text, it.refs, it.card) }.toTypedArray()) }
     val cardTexts = remember { mutableStateListOf(*r.cards.map { it.text }.toTypedArray()) }
     val cardBig = remember { mutableStateListOf(*r.cards.map { it.big }.toTypedArray()) }
     val cardStatus = remember { mutableStateListOf(*r.cards.map { it.status }.toTypedArray()) }
     val cardBy = remember { mutableStateListOf(*r.cards.map { it.by }.toTypedArray()) }
     var points by remember { mutableStateOf(r.openPoints.joinToString("\n")) }
-    val words = (listOf(hook, outro) + segs).sumOf { t -> t.split(Regex("\\s+")).count { it.isNotBlank() } }
+    val words = (listOf(hook, outro) + segs.map { it.text }).sumOf { t -> t.split(Regex("\\s+")).count { it.isNotBlank() } }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("$words Wörter · ca. ${(words / WPS).toInt()} s", style = MaterialTheme.typography.bodySmall, color = muted)
         OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Titel") })
         OutlinedTextField(hook, { hook = it }, Modifier.fillMaxWidth(), label = { Text("Einstieg") })
         segs.forEachIndexed { i, s ->
-            val refs = r.segments[i].refs.mapNotNull { r.sources[it]?.name }.distinct()
-            OutlinedTextField(s, { segs[i] = it }, Modifier.fillMaxWidth(), label = { Text("Abschnitt ${i + 1}") },
-                supportingText = if (refs.isNotEmpty()) ({ Text("Quellen: " + refs.joinToString(", ")) }) else null)
+            val refs = s.refs.mapNotNull { r.sources[it]?.name }.distinct()
+            OutlinedTextField(s.text, { segs[i] = s.copy(text = it) }, Modifier.fillMaxWidth(), label = { Text("Abschnitt ${i + 1}") },
+                supportingText = { Text(if (refs.isNotEmpty()) "Quellen: " + refs.joinToString(", ") else "Eigener Abschnitt – Prüfung sucht die Quelle im Material") },
+                trailingIcon = {
+                    androidx.compose.material3.IconButton(onClick = { segs.removeAt(i) }) {
+                        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Delete, "Abschnitt löschen")
+                    }
+                })
         }
+        OutlinedButton(onClick = { segs.add(CreatorSegmentIn("", emptyList(), null)) }) { Text("+ Abschnitt hinzufügen") }
         OutlinedTextField(outro, { outro = it }, Modifier.fillMaxWidth(), label = { Text("Schluss") })
         SectionLabel("Kartentexte")
         r.cards.forEachIndexed { i, _ ->
@@ -107,7 +115,7 @@ fun CreatorEditor(r: CreatorResult, busy: Boolean, onCancel: () -> Unit, onSave:
             androidx.compose.material3.Button(enabled = !busy, onClick = {
                 onSave(CreatorEditIn(
                     title = title.trim(), hook = hook.trim(), outro = outro.trim(),
-                    segments = r.segments.mapIndexed { i, s -> CreatorSegmentIn(segs[i].trim(), s.refs, s.card) }.filter { it.text.isNotEmpty() },
+                    segments = segs.map { it.copy(text = it.text.trim()) }.filter { it.text.isNotEmpty() },
                     cards = r.cards.mapIndexed { i, c -> CreatorCardIn(cardTexts[i].trim(), cardStatus[i], cardBy[i].trim(), c.refs, cardBig[i].trim(), c.bars) }
                         .filter { it.text.isNotEmpty() },
                     openPoints = points.lines().map { it.trim().trimStart('•', '-', ' ') }.filter { it.isNotEmpty() }.take(3),
@@ -116,7 +124,7 @@ fun CreatorEditor(r: CreatorResult, busy: Boolean, onCancel: () -> Unit, onSave:
             }) { Text(if (busy) "Speichere …" else "Speichern") }
             OutlinedButton(onClick = onCancel, enabled = !busy) { Text("Abbrechen") }
         }
-        Text("Quellen bleiben je Abschnitt erhalten. Nach dem Speichern „Meine Fassung prüfen“, damit Belege und Neutralität zur neuen Fassung passen.",
+        Text("Quellen bleiben je Abschnitt erhalten. Nach dem Speichern „Meine Fassung prüfen“: Auch eigene Abschnitte werden gegen die Quellen geprüft, gefundene Quellen werden zugeordnet.",
             style = MaterialTheme.typography.bodySmall, color = muted)
     }
 }

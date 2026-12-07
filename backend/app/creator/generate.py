@@ -362,6 +362,37 @@ Regeln: nur Material verwenden, nichts Neues erfinden; NICHT belegte Aussagen ni
 keine relativen Zeitangaben; Ton wie bisher. Quellen-IDs (S1 …) nur aus der Quellenliste. Schreibe auf Deutsch."""
 
 
+GROUND_SYSTEM = """Du überarbeitest einen Abschnitt eines kurzen, neutralen Nachrichtenvideo-Skripts, bei dem die Belegprüfung Lücken
+gefunden hat. Du erhältst die Quellenliste (S1 …), Quelltexte (mit [S…] markiert, wenn sie einer Quelle zugeordnet sind), den Abschnitt
+und das Prüfergebnis. Formuliere den Abschnitt so, dass jede Aussage von den Quelltexten gedeckt ist:
+- Belegtes behalten, Zahlen, Urheber und Einschränkungen so wie im Quelltext.
+- Für bisher unbelegte Aussagen die passende Stelle in den Quelltexten suchen und sinngemäß mit Urheber wiedergeben; deren Quellen-ID angeben.
+- Was die Quelltexte nicht hergeben, streichen oder ausdrücklich als offen kennzeichnen – nie aus Vorwissen ergänzen.
+- Quellen-IDs nur aus der Quellenliste; Texte ohne [S…] dienen nur der Orientierung, nicht als Beleg.
+- Etwa gleich lang, Ton wie bisher, keine relativen Zeitangaben. Schreibe auf Deutsch.
+„note“: ein Satz, was du geändert hast (für den Nutzer)."""
+
+
+class GroundedPart(BaseModel):
+    text: str
+    refs: list[str] = Field(default_factory=list, description="Quellen-IDs der Aussagen in diesem Teil")
+    note: str = ""
+
+
+def ground_prompt(r: dict, i: int, mat: list[tuple[str, str]]) -> str:
+    """Nutzertext für „Mit Quellen neu belegen“: Quellenliste, passende Stellen aller Quelltexte, Abschnitt, Prüfergebnis."""
+    from app.verify.claims import focus
+
+    seg = (r.get("segments") or [])[i]
+    chk = ((r.get("check") or {}).get("segments") or [None] * (i + 1))[i] or {}
+    src = "\n".join(f"{k}: {v.get('name')} – {v.get('title') or ''} ({v.get('url') or ''})" for k, v in (r.get("sources") or {}).items())
+    per = max(1500, min(6000, 90_000 // max(1, len(mat))))
+    texts = "\n\n".join(f"{label}\n{focus(txt, [seg.get('text', '')], per)}" for label, txt in mat)
+    verdict = f"Prüfergebnis: {chk.get('verdict', 'nicht geprüft')}" + (f" – {chk['note']}" if chk.get("note") else "")
+    return (f"Quellenliste:\n{src}\n\nQuelltexte:\n{texts}\n\nAbschnitt (Quellen: {', '.join(seg.get('refs') or []) or 'keine'}):\n"
+            f"{seg.get('text', '')}\n\n{verdict}")
+
+
 class RevisedPart(BaseModel):
     text: str
     refs: list[str] = Field(default_factory=list, description="Quellen-IDs der Aussagen in diesem Teil")

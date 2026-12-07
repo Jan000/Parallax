@@ -90,3 +90,10 @@ def test_verify_web_links_and_focus():
     text = "\n".join(["Füllabsatz ohne Bezug " * 20] * 30 + ["2025 starben 11.334 Menschen durch Suizid."])
     out = focus(text, ["11.334 Suizide im Jahr 2025"], limit=600)
     assert "11.334" in out and len(out) <= 600
+
+
+def test_focus_number_formats():
+    from app.verify.claims import focus
+
+    txt = "\n".join(["Füllzeile ohne Bezug zur Aussage hier"] * 200 + ["| Insgesamt | 11\xa0334 | 7\xa0846 | 3\xa0488 |"])
+    assert "7\xa0846" in focus(txt, ["Von 11.334 Suiziden waren 7.846 männlich"], 300)

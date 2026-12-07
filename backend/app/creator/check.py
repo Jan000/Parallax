@@ -28,11 +28,12 @@ log = logging.getLogger(__name__)
 
 
 def statements(result: dict) -> list[tuple[str, int, dict]]:
-    """(Bereich, Index, {text, by?, refs}) aller prüfbaren Aussagen."""
+    """(Bereich, Index, {text, by?, refs}) aller prüfbaren Aussagen. Generierte Abschnitte ohne Quelle sind Überleitungen
+    (nicht geprüft); selbst geschriebene/geänderte Abschnitte (own) ohne Quelle werden gegen das gesamte Material geprüft."""
     out = []
     for i, seg in enumerate(result.get("segments") or []):
-        if seg.get("refs") and seg.get("text"):
-            out.append(("segments", i, {"text": seg["text"], "refs": seg["refs"]}))
+        if seg.get("text", "").strip() and (seg.get("refs") or seg.get("own")):
+            out.append(("segments", i, {"text": seg["text"], "refs": seg.get("refs") or []}))
     for i, c in enumerate(result.get("cards") or []):
         if c.get("status") == "unklar" or not c.get("refs"):
             continue
@@ -48,8 +49,43 @@ def split_routes(stmts: list[tuple[str, int, dict]], sources: dict) -> tuple[lis
     art, chat = [], []
     for st in stmts:
         ids = [sources.get(r, {}).get("article_id") for r in st[2]["refs"] if r in sources]
+        # ohne Quelle → gegen das gesamte Material (zweiter Weg)
         (art if ids and all(ids) else chat).append(st)
     return art, chat
+
+
+_SID = re.compile(r"^\[(S\d+)\]")
+
+
+async def material_for(s, r: dict, refs: list[str] | None, stmts: list[str]) -> list[tuple[str, str]]:
+    """Quelltexte zu einem Creator-Ergebnis als (Bezeichnung, Text); Bezeichnung beginnt mit „[S3]“, wenn der Text einer
+    Quelle der Quellenliste zugeordnet werden kann. refs=None: alle Quellen (für Abschnitte ohne Quelle und zum Neu-Belegen).
+    - Quellen, die Artikel in der Datenbank sind → Artikeltext,
+    - Gesprächsmaterial der zugrunde liegenden Recherche (Werkzeug-Ergebnisse) → Quelle per URL im Text zugeordnet,
+    - übrige Web-Quellen → Seite abrufen (wie in der Belegprüfung des Assistenten)."""
+    from app.verify import claims as C
+    from app.verify import evidence as E
+
+    sources = r.get("sources") or {}
+    sel = [k for k in (refs if refs is not None else sources.keys()) if k in sources]
+    out: list[tuple[str, str]] = []
+    arts = {sources[k]["article_id"]: k for k in sel if sources[k].get("article_id")}
+    if arts:
+        texts, _dates = await E._texts(s, set(arts))
+        out += [(f"[{arts[aid]}] {name}", txt) for aid, (name, txt) in texts.items()]
+    chats = (r.get("basis") or {}).get("chats") or []
+    if chats:
+        msgs = list((await s.scalars(select(ChatMessage).where(ChatMessage.session_id.in_(chats)).order_by(ChatMessage.id))).all())
+        by_url = {sources[k]["url"]: k for k in sel if sources[k].get("url") and not sources[k].get("article_id")}
+        covered: set[str] = set()
+        for label, txt in C.material(msgs):
+            sid = next((k for u, k in by_url.items() if u in txt), None)
+            if sid:
+                covered.add(sid)
+            out.append((f"[{sid}] {label}" if sid else label, txt))
+        todo = [u for u, k in by_url.items() if k not in covered]
+        out += [(f"[{by_url[u]}] {label}", txt) for u, label, txt in await C.fetch_pages(msgs, todo)]
+    return out
 
 
 NEUTRALITY_SYSTEM = """Du prüfst das Skript eines kurzen Nachrichtenvideos auf Neutralität und Belegbarkeit anhand des Materials.
@@ -115,12 +151,11 @@ async def check_output(output_id: int, neutrality: bool = False, override_budget
                     if j < len(it):
                         res[area][i] = _slim(it[j])
             if chat:
-                msgs = (await s.scalars(select(ChatMessage).where(ChatMessage.session_id.in_((r.get("basis") or {}).get("chats") or [0]))
-                                        .order_by(ChatMessage.id))).all()
-                mat = C.material(list(msgs))
+                # Quellen aus dem Gespräch/Web und Abschnitte ohne Quelle: gegen das zugeordnete bzw. gesamte Material
                 texts = [(st["text"] + (f" (von: {st['by']})" if st.get("by") else "")) for _a, _i, st in chat]
-                urls = list(dict.fromkeys(sources[ref]["url"] for _a, _i, st in chat for ref in st["refs"] if (sources.get(ref) or {}).get("url")))
-                mat += await C.web_pages(list(msgs), urls, texts)
+                free = any(not st["refs"] for _a, _i, st in chat)
+                refs = None if free else list(dict.fromkeys(ref for _a, _i, st in chat for ref in st["refs"]))
+                mat = await material_for(s, r, refs, texts)
                 if not mat:
                     for area, i, _st in chat:
                         res[area][i] = {"verdict": "nicht_belegt", "note": "Kein gelesenes Material zu dieser Quelle"}
@@ -138,8 +173,15 @@ async def check_output(output_id: int, neutrality: bool = False, override_budget
                     res["cost_eur"] += float(call.cost_eur or 0)
                     statuses.append(call.status)
                     if call.status == "ok" and call.parsed:
-                        for (area, i, _st), it in zip(chat, C.apply(texts, call.parsed.checks, qmap, mat), strict=False):
+                        for (area, i, st), it in zip(chat, C.apply(texts, call.parsed.checks, qmap, mat), strict=False):
                             res[area][i] = _slim(it)
+                            # eigener Abschnitt ohne Quelle: gefundene Quelle übernehmen (erscheint dann in Beschreibung und Skript)
+                            m = _SID.match(it.get("source") or "")
+                            if area == "segments" and not st["refs"] and m and it.get("verdict") in ("belegt", "teilweise"):
+                                segs = [dict(x) for x in r.get("segments") or []]
+                                segs[i]["refs"] = [m.group(1)]
+                                r["segments"] = segs
+                                res[area][i]["source_added"] = m.group(1)
             res["status"] = "ok" if all(st == "ok" for st in statuses) else ("partial" if "ok" in statuses else (statuses[-1] if statuses else "ok"))
         if neutrality and r.get("material"):
             issues, cost = await neutrality_review(s, cfg, r, x.id)
@@ -149,16 +191,24 @@ async def check_output(output_id: int, neutrality: bool = False, override_budget
                 res["neutrality_checked"] = True
         res["summary"] = summary(res)
         r["check"] = res
-        x.result = r
+        from app.creator.generate import refresh
+
+        x.result = refresh(r)
         await s.commit()
         log.info("creator check %s: %s", output_id, res["summary"])
         return res
 
 
 def _slim(it: dict) -> dict:
-    out = {k: it[k] for k in ("verdict", "note", "quote") if it.get(k)}
+    out = {k: it[k] for k in ("verdict", "note", "quote", "source", "claimed_quote") if it.get(k)}
+    if out.get("source"):  # interne Zuordnung „[S3] …“ als Quellen-ID ausgeben
+        m = _SID.match(out["source"])
+        out["source"] = m.group(1) if m else None
+        if not out["source"]:
+            out.pop("source")
     if out.get("note"):  # interne Aussage-Nummern (S2) des Prüfprompts sind für Nutzer bedeutungslos
-        note = re.sub(r"\b(?:[Ww]ie|[Ss]iehe|vgl\.)\s+S\d+\s*[:,;]?\s*", "", out["note"])
+        note = re.sub(r"\[S\d+\]\s*", "", out["note"])  # Quellen-Markierung der Material-Bezeichnungen
+        note = re.sub(r"\b(?:[Ww]ie|[Ss]iehe|vgl\.)\s+S\d+\s*[:,;]?\s*", "", note)
         out["note"] = re.sub(r"\bS\d+\b", "eine andere Aussage", note).strip()
     return out
 

@@ -213,6 +213,7 @@ class EditSegment(BaseModel):
     text: str = Field(max_length=2000)
     refs: list[str] = Field(default_factory=list)
     card: int | None = None
+    own: bool = False  # selbst geschrieben oder geändert (wird auch ohne Quelle geprüft)
 
 
 class EditCard(BaseModel):
@@ -257,7 +258,15 @@ async def edit(cid: int, body: CreatorEdit, s: AsyncSession = Depends(get_sessio
     new = body.model_dump()
     for item in new["segments"] + new["cards"]:
         item["refs"] = [ref for ref in item["refs"] if ref in known]
+    prev = {sg.get("text"): sg for sg in r.get("segments") or []}
+    for sg in new["segments"]:
+        # neuer oder geänderter Text = eigener Abschnitt; unveränderte behalten ihre Kennzeichnung
+        sg["own"] = sg["own"] or sg["text"] not in prev or bool(prev[sg["text"]].get("own"))
     changed = any(new[k] != r.get(k) for k in TEXT_KEYS)
+    if r.get("check") and new["segments"] != r.get("segments"):
+        # Abschnitte gelöscht/eingefügt/geändert: Prüfergebnisse nur für unveränderte Abschnitte behalten (per Text zugeordnet)
+        old = {sg.get("text"): it for sg, it in zip(r.get("segments") or [], r["check"].get("segments") or [], strict=False)}
+        r["check"] = {**r["check"], "segments": [old.get(sg["text"]) for sg in new["segments"]]}
     r.update(new)
     r["edited_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     if changed:
@@ -285,7 +294,7 @@ async def set_status(cid: int, body: StatusIn, s: AsyncSession = Depends(get_ses
 
 class ReviseIn(BaseModel):
     target: str = Field(pattern=r"^(hook|outro|all|seg:\d{1,2})$")
-    action: Literal["kuerzer", "einfacher", "einstieg", "gegenposition"]
+    action: Literal["kuerzer", "einfacher", "einstieg", "gegenposition", "belegen"]
 
 
 @router.post("/creator/{cid}/revise")
@@ -298,6 +307,8 @@ async def revise(cid: int, body: ReviseIn, s: AsyncSession = Depends(get_session
     if body.target.startswith("seg:") and int(body.target[4:]) >= len(r.get("segments") or []):
         raise HTTPException(422, "Abschnitt nicht gefunden")
     cfg = await s.get(LlmSettings, 1)
+    if body.action == "belegen":
+        return await _ground(s, cfg, x, body.target)
     system, user, schema = G.revise_prompts(r, body.target, body.action)
     res = await structured_call(s, cfg, system=system, user=user, schema=schema, purpose=G.PURPOSE, ref_id=x.ref_id, model=G.SHORTEN_MODEL,
                                 max_tokens=6000, effort="low", expected_output_tokens=600, budget_mode="ignore")
@@ -309,6 +320,39 @@ async def revise(cid: int, body: ReviseIn, s: AsyncSession = Depends(get_session
     x.result = G.refresh(new)
     x.cost_eur = (x.cost_eur or Decimal(0)) + Decimal(str(res.cost_eur or 0))
     await s.commit()
+    return _out(x)
+
+
+async def _ground(s: AsyncSession, cfg: LlmSettings, x: CreatorOutput, target: str):
+    """„Mit Quellen neu belegen“: Abschnitt anhand der Quelltexte (alle Quellen des Materials) neu formulieren, danach sofort
+    erneut prüfen. Modell des Ergebnisses (sorgfältiges Lesen nötig), wenige Cent."""
+    from app.creator.check import material_for
+    from app.jobs.tasks import run_creator_check
+
+    if not target.startswith("seg:"):
+        raise HTTPException(422, "Neu belegen geht für Abschnitte des Skripts")
+    r = dict(x.result)
+    i = int(target[4:])
+    mat = await material_for(s, r, None, [r["segments"][i].get("text", "")])
+    if not mat:
+        raise HTTPException(422, "Zu diesem Ergebnis sind keine Quelltexte mehr verfügbar")
+    res = await structured_call(s, cfg, system=G.GROUND_SYSTEM, user=G.ground_prompt(r, i, mat), schema=G.GroundedPart, purpose=G.PURPOSE,
+                                ref_id=x.ref_id, model=x.model or cfg.chat_model, max_tokens=8000, effort="low", expected_output_tokens=500,
+                                budget_mode="ignore")
+    if res.status != "ok" or not res.parsed:
+        raise HTTPException(502, res.detail or res.status)
+    known = set((r.get("sources") or {}).keys())
+    segs = [dict(sg) for sg in r.get("segments") or []]
+    segs[i] = {**segs[i], "text": res.parsed.text.strip(), "refs": [ref for ref in res.parsed.refs if ref in known] or segs[i].get("refs", [])}
+    r["segments"] = segs
+    r["edited_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+    r["last_revision"] = {"target": target, "note": res.parsed.note.strip()[:300]}
+    _invalidate(r)
+    r["check"] = {**(r.get("check") or {}), "status": "pending"}
+    x.result = G.refresh(r)
+    x.cost_eur = (x.cost_eur or Decimal(0)) + Decimal(str(res.cost_eur or 0))
+    await s.commit()
+    await run_creator_check.defer_async(output_id=x.id, neutrality=False)
     return _out(x)
 
 

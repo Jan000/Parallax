@@ -85,7 +85,12 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
         if (revising != null) return
         revising = target
         scope.launch {
-            vm.creatorRevise(id, target, action).onSuccess { out = it }
+            vm.creatorRevise(id, target, action).onSuccess {
+                out = it
+                if (action == "belegen") it.result?.lastRevision?.note?.takeIf { n -> n.isNotBlank() }?.let { n ->
+                    android.widget.Toast.makeText(ctx, n, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
                 .onFailure { e -> android.widget.Toast.makeText(ctx, e.message, android.widget.Toast.LENGTH_LONG).show() }
             revising = null
         }
@@ -247,7 +252,8 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
             val script = if (withSources) r.scriptWithSources else r.script
             if (r.segments.isEmpty()) SelectionContainer { Text(script, style = MaterialTheme.typography.bodyLarge) }
             else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Tippen auf einen Abschnitt: kürzer, einfacher oder mit Gegenposition (Haiku, < 1 Cent).", style = MaterialTheme.typography.bodySmall, color = muted)
+                Text("Tippen auf einen Abschnitt: kürzer, einfacher, mit Gegenposition (Haiku, < 1 Cent) oder löschen. Nicht voll belegte Abschnitte: „Mit Quellen neu belegen“ (liest die Quelltexte, prüft danach neu, wenige Cent). Eigene Abschnitte über „Bearbeiten“.",
+                    style = MaterialTheme.typography.bodySmall, color = muted)
                 if (r.hook.isNotBlank()) RevisablePart(r.hook, null, revising == "hook", HOOK_ACTIONS, locked = revising != null) { a -> revise(o.id, "hook", a) }
                 if (r.hookVariants.isNotEmpty()) VariantRow("Andere Einstiege", r.hookVariants) { v ->
                     save(o.id, editOf(r).copy(hook = v, hookVariants = r.hookVariants.map { if (it == v) r.hook else it }))
@@ -255,7 +261,12 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                 r.segments.forEachIndexed { i, seg ->
                     val chk = r.check?.segments?.getOrNull(i)
                     val src = if (withSources) seg.refs.mapNotNull { r.sources[it]?.name }.distinct().joinToString(", ").takeIf { it.isNotEmpty() }?.let { " [$it]" } ?: "" else ""
-                    RevisablePart(seg.text + src, chk, revising == "seg:$i", SEG_ACTIONS, locked = revising != null) { a -> revise(o.id, "seg:$i", a) }
+                    val acts = (if (chk != null && chk.verdict != "belegt") listOf("belegen" to "Mit Quellen neu belegen") else emptyList()) +
+                        SEG_ACTIONS + ("loeschen" to "Abschnitt löschen")
+                    RevisablePart(seg.text + src, chk, revising == "seg:$i", acts, locked = revising != null) { a ->
+                        if (a == "loeschen") save(o.id, editOf(r).let { e -> e.copy(segments = e.segments.filterIndexed { j, _ -> j != i }) })
+                        else revise(o.id, "seg:$i", a)
+                    }
                 }
                 if (r.outro.isNotBlank()) RevisablePart(r.outro, null, revising == "outro", SEG_ACTIONS.take(2), locked = revising != null) { a -> revise(o.id, "outro", a) }
                 @OptIn(ExperimentalLayoutApi::class)
@@ -520,8 +531,9 @@ private fun CheckedText(text: String, chk: net.jandev.parallax.data.CreatorCheck
         if (bad) Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Amber2.copy(alpha = 0.12f)).padding(8.dp) else Modifier,
     ) {
         Text(text, style = MaterialTheme.typography.bodyLarge)
-        if (bad) Text("⚠ ${VERDICT_LABEL[chk!!.verdict] ?: chk.verdict}" + (chk.note?.let { ": $it" } ?: ""),
+        if (bad) Text("⚠ ${VERDICT_LABEL[chk!!.verdict] ?: chk.verdict}" + (chk.note?.let { ": $it" } ?: "") + " – Tippen: „Mit Quellen neu belegen“",
             style = MaterialTheme.typography.bodySmall, color = Amber2, modifier = Modifier.padding(top = 4.dp))
+        chk?.sourceAdded?.let { Text("Quelle zugeordnet: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
