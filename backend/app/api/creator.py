@@ -460,15 +460,16 @@ async def make_storyboard(cid: int, body: StoryboardIn, s: AsyncSession = Depend
     cfg = await s.get(LlmSettings, 1)
     if body.model and body.model not in DEFAULT_PRICES:
         raise HTTPException(400, "Unbekanntes Modell")
-    system, user = SB.prompts(x.result, x.kind)
-    res = await structured_call(s, cfg, system=system, user=user, schema=SB.StoryboardOut, purpose=SB.PURPOSE, ref_id=x.id,
-                                model=body.model, max_tokens=SB.MAX_TOKENS, expected_output_tokens=SB.DEFAULT_OUTPUT,
-                                budget_mode="ignore" if body.override_budget else "auto")
-    if res.status != "ok" or not res.parsed:
-        raise HTTPException(409 if res.status == "blocked" else 502, res.detail or res.status)
-    cov = await SB.coverage_rows(s, x.kind, x.ref_id)
-    beats, dropped = SB.validate(x.result, [SB.from_llm(b.model_dump()) for b in res.parsed.beats], x.kind, cov)
-    return await _store_storyboard(s, x, beats, dropped, res.model, float(res.cost_eur or 0))
+    result, kind, ref_id = dict(x.result), x.kind, x.ref_id
+    try:  # zweistufig: Schnittplan, dann Ausgestaltung je Bausteinfamilie (eigene Schemas, parallel)
+        raw, missing, used, cost = await SB.make(s, cfg, result, kind, x.id, body.model, "ignore" if body.override_budget else "auto")
+    except RuntimeError as e:
+        status, detail = e.args
+        raise HTTPException(409 if status == "blocked" else 502, detail or status) from e
+    x = await _output(s, cid)
+    cov = await SB.coverage_rows(s, kind, ref_id)
+    beats, dropped = SB.validate(x.result, raw, kind, cov)
+    return await _store_storyboard(s, x, beats, missing + dropped, used, cost)
 
 
 @router.put("/creator/{cid}/storyboard")

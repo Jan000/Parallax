@@ -40,8 +40,10 @@ WORK_DIR = Path("/data/media/work")
 END_HOLD = 2.2  # Abschlussszene steht nach dem letzten Wort noch so lange
 END_HOLD_VERDICT = 2.5  # zusätzlich, wenn das Urteil den Schluss belegt und die Abschlussszene erst danach kommt
 STORY_MIN_SHOT = 1.6  # Storyboard: kürzeste Einstellung in Sekunden
-STORY_TRANSITION = 0.45  # Dauer eines Übergangs
-RENDER_VERSION = 2  # bei Änderungen am Aussehen erhöhen → vorhandene Videos gelten als veraltet
+STORY_COVER_MIN = 2.2  # Titelszene steht mindestens so lange
+STORY_TRANSITION = 0.5  # Dauer eines Übergangs
+TRANSITIONS = ("push", "zoom", "wipe", "fade", "iris", "slide", "split")
+RENDER_VERSION = 3  # bei Änderungen am Aussehen erhöhen → vorhandene Videos gelten als veraltet
 NBSP = " "
 
 
@@ -531,10 +533,30 @@ class Video:
             by_part.setdefault(b["part"], []).append((i, b))
         shots: list[Scene] = []
 
-        def add(sc: Scene) -> None:
-            if shots and sc.start - shots[-1].start < STORY_MIN_SHOT and shots[-1].kind != "cover" and shots[-1].start > 0:
-                return  # zu dicht am vorigen: auslassen
-            shots.append(sc)
+        def add(sc: Scene, beat: bool = False) -> None:
+            """Einstellung anfügen. Grundeinstellungen (Karte, große Untertitel) weichen Bausteinen, die kurz danach
+            kommen; zwei Bausteine zu dicht hintereinander → der spätere rückt nach (passt er nicht mehr, entfällt er)."""
+            sc.data = dict(sc.data)
+            sc.data["_auto"] = not beat
+            if not shots:
+                shots.append(sc)
+                return
+            prev = shots[-1]
+            if prev.kind == "cover":
+                if sc.start - prev.start >= STORY_COVER_MIN:
+                    shots.append(sc)
+                elif beat and prev.start + STORY_COVER_MIN < sc.end - 1.2:
+                    sc.start = prev.start + STORY_COVER_MIN
+                    shots.append(sc)
+                return
+            if sc.start - prev.start >= STORY_MIN_SHOT:
+                shots.append(sc)
+            elif beat and prev.data.get("_auto"):
+                sc.start = prev.start  # Baustein ersetzt die Grundeinstellung
+                shots[-1] = sc
+            elif beat and prev.start + STORY_MIN_SHOT < sc.end - 1.2:
+                sc.start = prev.start + STORY_MIN_SHOT
+                shots.append(sc)
 
         verdict_used = any(b.get("block") == "verdict" for b in beats)
         end_after = False
@@ -571,7 +593,7 @@ class Video:
                     sc = Scene("beat", start, p.end, [p.key], {**b, "_i": i})
                 sc.data = dict(sc.data)
                 sc.data["_transition"] = b.get("transition", "auto")
-                add(sc)
+                add(sc, beat=True)
                 if p.key == "outro":
                     end_after = True
         if end_after:
@@ -624,16 +646,21 @@ class Video:
             getattr(self, f"_{sc.kind}")(P, sc, local, t)
 
     def _story_frame(self, P: Painter, canvas, k: int, sc: Scene, t: float) -> None:
-        """Einstellung mit leichter Kamerafahrt; beim Wechsel ein Übergang (Schieben, Zoom, Wischen oder Überblenden)."""
+        """Einstellung mit Kamerafahrt (langsames Heranfahren, leichtes Gleiten); beim Wechsel ein Übergang: Schieben,
+        Zoom, Wischen, Blende, Iris (Kreis öffnet sich), Schub nach oben oder Teilen (altes Bild bricht auf)."""
         g = self.g
+        skia = P.skia
 
         def shot(s: Scene, extra=None) -> None:
             n = canvas.save()  # extra() kann weitere Ebenen öffnen (saveLayerAlpha) → restoreToCount
             if extra:
                 extra()
-            if s.kind not in ("cover", "end"):  # langsames Heranfahren
-                z = 1.0 + 0.025 * ease_in_out(prog(t, s.start, max(1.0, s.end - s.start)))
-                canvas.translate(g.w / 2, g.h / 2)
+            if s.kind not in ("cover", "end"):
+                e = ease_in_out(prog(t, s.start, max(1.0, s.end - s.start)))
+                z = 1.0 + 0.04 * e
+                idx = self.scenes.index(s) if s in self.scenes else 0
+                dx = g.u(14) * (1 if idx % 2 else -1) * (e - 0.5)
+                canvas.translate(g.w / 2 + dx, g.h / 2)
                 canvas.scale(z, z)
                 canvas.translate(-g.w / 2, -g.h / 2)
             self._draw_scene(P, s, t - s.start, t)
@@ -645,22 +672,20 @@ class Video:
             return
         prev = self.scenes[k - 1]
         e = ease_in_out(clamp((t - sc.start) / dur))
-        kind = sc.data.get("_transition", "auto") if isinstance(sc.data, dict) else "auto"
-        if kind == "auto":
-            kind = ("push", "zoom", "wipe", "fade")[k % 4] if sc.kind == "beat" else "fade"
-        skia = P.skia
+        kind = self._transition_kind(k, sc)
         if kind == "push":
             shot(prev, lambda: canvas.translate(-g.w * e, 0))
             shot(sc, lambda: canvas.translate(g.w * (1 - e), 0))
+            P.rrect(g.w * (1 - e) - g.u(14), 0, g.u(14), g.h, 0, self.accent, 0.9 * math.sin(math.pi * e))
         elif kind == "zoom":
             def out_():
                 canvas.translate(g.w / 2, g.h / 2)
-                canvas.scale(1 + 0.25 * e, 1 + 0.25 * e)
+                canvas.scale(1 + 0.35 * e, 1 + 0.35 * e)
                 canvas.translate(-g.w / 2, -g.h / 2)
                 canvas.saveLayerAlpha(None, int(255 * (1 - e)))
 
             def in_():
-                z = 0.85 + 0.15 * e
+                z = 0.8 + 0.2 * e
                 canvas.translate(g.w / 2, g.h / 2)
                 canvas.scale(z, z)
                 canvas.translate(-g.w / 2, -g.h / 2)
@@ -669,12 +694,53 @@ class Video:
             shot(sc, in_)
         elif kind == "wipe":
             shot(prev)
-            edge = g.w * e
-            shot(sc, lambda: canvas.clipRect(skia.Rect.MakeLTRB(0, 0, edge, g.h)))
-            P.rrect(edge - g.u(10), 0, g.u(10), g.h, 0, self.accent, 1 - abs(2 * e - 1) * 0.2 if 0 < e < 1 else 0)
+            edge = (g.w + g.h * 0.3) * e
+            clip = skia.Path()
+            clip.addPoly([skia.Point(0, 0), skia.Point(edge, 0), skia.Point(edge - g.h * 0.3, g.h), skia.Point(0, g.h)], True)
+            shot(sc, lambda: canvas.clipPath(clip, doAntiAlias=True))
+            canvas.drawLine(edge, 0, edge - g.h * 0.3, g.h, skia.Paint(AntiAlias=True, Color=P.color(self.accent, math.sin(math.pi * e)),
+                                                                     StrokeWidth=g.u(12)))
+        elif kind == "iris":
+            shot(prev, lambda: canvas.saveLayerAlpha(None, int(255 * (1 - 0.6 * e))))
+            r = math.hypot(g.w, g.h) / 2 * e
+            clip = skia.Path()
+            clip.addCircle(g.w / 2, g.h / 2, max(0.5, r))
+            shot(sc, lambda: canvas.clipPath(clip, doAntiAlias=True))
+            canvas.drawCircle(g.w / 2, g.h / 2, max(0.5, r), skia.Paint(AntiAlias=True, Color=P.color(self.accent, math.sin(math.pi * e)),
+                                                                     Style=skia.Paint.kStroke_Style, StrokeWidth=g.u(10)))
+        elif kind == "slide":
+            def out_():
+                canvas.translate(0, -g.h * 0.35 * e)
+                canvas.saveLayerAlpha(None, int(255 * (1 - e)))
+
+            def in_():
+                canvas.translate(0, g.h * 0.35 * (1 - e))
+                canvas.saveLayerAlpha(None, int(255 * clamp(e * 1.6)))
+            shot(prev, out_)
+            shot(sc, in_)
+        elif kind == "split":
+            shot(sc, lambda: (canvas.translate(g.w / 2, g.h / 2), canvas.scale(0.9 + 0.1 * e, 0.9 + 0.1 * e), canvas.translate(-g.w / 2, -g.h / 2)))
+            for side in (-1, 1):
+                def half(side=side):
+                    canvas.translate(side * g.w * 0.55 * e, 0)
+                    canvas.clipRect(skia.Rect.MakeLTRB(0 if side < 0 else g.w / 2, 0, g.w / 2 if side < 0 else g.w, g.h))
+                    canvas.drawPaint(skia.Paint(Color=P.color(cards.BG)))
+                shot(prev, half)
+                P.rrect(g.w / 2 + side * g.w * 0.55 * e - g.u(5), 0, g.u(10), g.h, 0, self.accent, 1 - e)
         else:
             shot(prev, lambda: canvas.saveLayerAlpha(None, int(255 * (1 - e))))
             shot(sc, lambda: canvas.saveLayerAlpha(None, int(255 * e)))
+
+    def _transition_kind(self, k: int, sc: Scene) -> str:
+        """Gewählter Übergang oder passend zum Inhalt: Karte → Zoom, Kernsatz → Schub, Zahlen → Iris, Texte →
+        Schieben/Wischen/Teilen im Wechsel. Überblenden nur auf Wunsch (überlagerte Texte wirken unruhig)."""
+        kind = sc.data.get("_transition", "auto") if isinstance(sc.data, dict) else "auto"
+        if kind in TRANSITIONS:
+            return kind
+        blk = sc.data.get("block") if sc.kind == "beat" else sc.kind
+        by_block = {"map": "zoom", "kinetic": "slide", "number": "iris", "compare": "iris", "donut": "iris", "headlines": "push",
+                    "highlight": "push", "end": "slide", "verdict": "zoom", "cover": "slide"}
+        return by_block.get(blk) or ("push", "wipe", "split", "slide")[k % 4]
 
     def _background(self, P: Painter, t: float, k: float) -> None:
         """Verlauf mit zwei weichen Lichtflecken, die langsam wandern und beim Szenenwechsel sanft die Lage ändern.
@@ -695,8 +761,28 @@ class Video:
             cy = H * (0.35 + 0.28 * math.cos(t * 0.17 + phase * 0.8) + 0.3 * n)
             sh = skia.GradientShader.MakeRadial(skia.Point(cx, cy), rad, [P.color(rgb, a), P.color(rgb, 0)])
             c.drawPaint(skia.Paint(Dither=True, Shader=sh))
+        vig = skia.GradientShader.MakeRadial(skia.Point(W / 2, H * 0.45), math.hypot(W, H) * 0.62, [P.color((0, 0, 0), 0), P.color((0, 0, 0), 0.42)],
+                                             [0.55, 1.0])
+        c.drawPaint(skia.Paint(Dither=True, Shader=vig))
         c.restore()
         P.c.drawImageRect(self._bg.makeImageSnapshot(), skia.Rect.MakeWH(W, H), skia.SamplingOptions(skia.FilterMode.kLinear))
+        self._particles(P, t)
+
+    def _particles(self, P: Painter, t: float) -> None:
+        """Schwebstaub: wenige weiche Punkte in zwei Tiefen, die langsam nach oben treiben (gibt dem Bild Tiefe)."""
+        if not hasattr(self, "_pts"):
+            rnd = np.random.default_rng(7)
+            self._pts = rnd.random((34, 5))
+        W, H = self.W, self.H
+        skia = P.skia
+        paint = skia.Paint(AntiAlias=True)
+        for x, y, z, ph, sp in self._pts:
+            depth = 0.4 + 0.6 * z
+            px = (x * W + math.sin(t * 0.3 + ph * 6) * self.g.u(30) * depth) % W
+            py = (y * H - t * self.g.u(14 + 26 * sp) * depth) % H
+            a = (0.05 + 0.12 * z) * (0.6 + 0.4 * math.sin(t * 1.3 + ph * 9))
+            paint.setColor(P.color(cards.FG if ph < 0.7 else self.accent, a))
+            P.c.drawCircle(px, py, self.g.u(2 + 4 * z), paint)
 
     def _progress(self, P: Painter, t: float) -> None:
         P.rrect(0, 0, self.W * clamp(t / self.speech_end), self.g.u(8), 0, self.accent, 0.9)
@@ -797,9 +883,19 @@ class Video:
             self._bars(P, L, local)
             t_text = max(t_text, 0.6 + 0.15 * len(L["bars"]))
         tf = L["text_font"]
-        for pw in L["text"]:
-            e = ease_out(prog(local, t_text + pw.i * 0.035, 0.4))
-            P.word(pw, tf, cards.FG, e, dy=g.u(24) * (1 - e))
+        if self.story:  # Storyboard: Wörter steigen aus Masken, Zahlen werden angestrichen
+            from app.creator import blocks
+
+            t_mark = t_text + len(L["text"]) * 0.03 + 0.3
+            for pw in L["text"]:
+                if any(ch.isdigit() for ch in pw.word):
+                    blocks.marker(P, pw.x, pw.y, pw.w, tf, prog(local, t_mark, 0.4), self.accent, 0.35)
+            for pw in L["text"]:
+                blocks.rise(P, pw, tf, cards.FG, prog(local, t_text + pw.i * 0.03, 0.4))
+        else:
+            for pw in L["text"]:
+                e = ease_out(prog(local, t_text + pw.i * 0.035, 0.4))
+                P.word(pw, tf, cards.FG, e, dy=g.u(24) * (1 - e))
         t_by = t_text + len(L["text"]) * 0.035 + 0.2
         for line, y in L["by"]:
             P.text(line, g.x0, y, L["by_font"], cards.MUTED, ease_out(prog(local, t_by, 0.4)))

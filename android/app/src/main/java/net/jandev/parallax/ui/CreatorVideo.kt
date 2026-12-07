@@ -439,8 +439,8 @@ fun VideoScriptEditor(
     }
 }
 
-private val ADDABLE = listOf("kinetic", "number", "bars", "line", "donut", "icons", "parliament", "steps", "timeline", "quote", "headlines",
-    "map", "versus", "bubbles", "coverage", "card")
+private val ADDABLE = listOf("kinetic", "number", "compare", "bars", "line", "donut", "icons", "parliament", "steps", "timeline", "people",
+    "quote", "highlight", "headlines", "map", "versus", "bubbles", "coverage", "card")
 
 private fun partRefs(r: CreatorResult, key: String): List<String> =
     key.removePrefix("seg").toIntOrNull()?.let { r.segments.getOrNull(it)?.refs } ?: emptyList()
@@ -462,14 +462,20 @@ private fun BeatFields(b: CreatorBeat, labels: Map<String, String>, r: CreatorRe
         }
         OutlinedTextField(b.at, { onChange(b.copy(at = it)) }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text("Erscheint bei (Wörter aus dem gesprochenen Text)") })
-        if (blk in setOf("bars", "line", "parliament", "steps", "timeline", "map", "versus", "bubbles", "number", "donut", "icons", "quote"))
+        if (blk in setOf("bars", "line", "parliament", "steps", "timeline", "map", "versus", "bubbles", "number", "donut", "icons", "quote", "compare", "people"))
             OutlinedTextField(b.title, { onChange(b.copy(title = it.take(60))) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Überschrift (optional)") })
         when (blk) {
             "kinetic" -> OutlinedTextField(b.text, { onChange(b.copy(text = it)) }, Modifier.fillMaxWidth(), label = { Text("Kernsatz (wörtlich aus dem Abschnitt)") })
             "quote" -> {
                 OutlinedTextField(b.text, { onChange(b.copy(text = it)) }, Modifier.fillMaxWidth(), label = { Text("Zitat (wörtlich aus dem Material)") })
-                OutlinedTextField(b.by, { onChange(b.copy(by = it)) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Wer sagt das?") })
+                OutlinedTextField(b.by, { onChange(b.copy(by = it)) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Wer sagt das? (Name, Funktion)") })
+                OutlinedTextField(b.mark, { onChange(b.copy(mark = it)) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Anstreichen (Wörter aus dem Zitat, optional)") })
             }
+            "highlight" -> {
+                OutlinedTextField(b.text, { onChange(b.copy(text = it)) }, Modifier.fillMaxWidth(), label = { Text("Textstelle (wörtlich aus dem Material der Quelle)") })
+                OutlinedTextField(b.mark, { onChange(b.copy(mark = it)) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Anstreichen (Wörter aus der Textstelle)") })
+            }
+            "compare" -> OutlinedTextField(b.label, { onChange(b.copy(label = it)) }, Modifier.fillMaxWidth(), label = { Text("Unterzeile (optional)") })
             "number", "donut" -> {
                 OutlinedTextField(b.value, { onChange(b.copy(value = it)) }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text(if (blk == "donut") "Anteil in Prozent (wie im Material)" else "Zahl (wie im Material)") })
@@ -498,23 +504,24 @@ private fun BeatFields(b: CreatorBeat, labels: Map<String, String>, r: CreatorRe
         }
         if (blk == "steps") NumberField(b.active?.toDouble(), "Aktueller Schritt (Nummer, optional)", Modifier.fillMaxWidth()) { onChange(b.copy(active = it?.toInt())) }
         val itemKind = when (blk) {
-            "bars", "line", "parliament" -> "num"
+            "bars", "line", "parliament", "compare" -> "num"
             "steps" -> "label"
-            "timeline", "versus", "bubbles" -> "text"
+            "timeline", "versus", "bubbles", "people", "map" -> "text"
             else -> null
         }
         if (itemKind != null) {
             b.items.forEachIndexed { ii, it ->
                 fun set(n: CreatorItem) = onChange(b.copy(items = b.items.toMutableList().also { l -> l[ii] = n }))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(it.label, { v -> set(it.copy(label = v)) }, Modifier.weight(1.2f), singleLine = itemKind != "label",
-                        label = { Text(when (blk) { "timeline" -> "Datum"; "bubbles" -> "Bubble"; "steps" -> "Schritt ${ii + 1}"; else -> "Bezeichnung" }) })
+                    OutlinedTextField(it.label, { v -> set(it.copy(label = v)) }, Modifier.weight(1.2f), singleLine = itemKind != "label" && blk != "people",
+                        label = { Text(when (blk) { "timeline" -> "Datum"; "bubbles" -> "Bubble"; "steps" -> "Schritt ${ii + 1}"; "people" -> "Name"; "map" -> "Weitere Region"; else -> "Bezeichnung" }) })
                     when (itemKind) {
                         "num" -> {
                             NumberField(it.value, "Wert", Modifier.weight(0.8f)) { d -> set(it.copy(value = d)) }
                             if (blk != "parliament") OutlinedTextField(it.shown, { v -> set(it.copy(shown = v)) }, Modifier.weight(0.9f), singleLine = true, label = { Text("Anzeige") })
                         }
-                        "text" -> OutlinedTextField(it.text, { v -> set(it.copy(text = v)) }, Modifier.weight(1.6f), label = { Text("Text") })
+                        "text" -> OutlinedTextField(it.text, { v -> set(it.copy(text = v)) }, Modifier.weight(1.6f),
+                            label = { Text(when (blk) { "people" -> "Rolle"; "map" -> "Bezug"; else -> "Text" }) })
                     }
                     TextButton(onClick = { onChange(b.copy(items = b.items.filterIndexed { j, _ -> j != ii })) }) { Text("✕") }
                 }
@@ -528,7 +535,8 @@ private fun BeatFields(b: CreatorBeat, labels: Map<String, String>, r: CreatorRe
         }
         Text("Übergang", style = MaterialTheme.typography.labelMedium, color = muted)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("auto" to "Automatisch", "push" to "Schieben", "zoom" to "Zoom", "wipe" to "Wischen", "fade" to "Blende").forEach { (k, l) ->
+            listOf("auto" to "Automatisch", "push" to "Schieben", "zoom" to "Zoom", "wipe" to "Wischen", "iris" to "Iris", "slide" to "Schub",
+                "split" to "Teilen", "fade" to "Blende").forEach { (k, l) ->
                 FilterChip(b.transition == k, { onChange(b.copy(transition = k)) }, label = { Text(l) })
             }
         }

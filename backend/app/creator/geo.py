@@ -107,3 +107,59 @@ def projector(bbox: tuple[float, float, float, float], x: float, y: float, w: fl
         return ox + (lon - lon0) * k * s, oy + (lat1 - lat) * s
 
     return f
+
+
+def _main_box(polys: list) -> tuple[float, float, float, float]:
+    """Ausschnitt des Festlands (größter Ring) – ferne Überseegebiete stören sonst."""
+    main = max(polys, key=lambda r: abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(r, r[1:] + r[:1]))))
+    return _bbox([main])
+
+
+def _pad(box, k: float, min_w: float = 1.0, min_h: float = 0.8):
+    x0, y0, x1, y1 = box
+    w, h = max(x1 - x0, min_w), max(y1 - y0, min_h)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    return cx - w / 2 * (1 + 2 * k), cy - h / 2 * (1 + 2 * k), cx + w / 2 * (1 + 2 * k), cy + h / 2 * (1 + 2 * k)
+
+
+def _union(boxes):
+    return min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)
+
+
+def _hits(b, box) -> bool:
+    return b[2] > box[0] and b[0] < box[2] and b[3] > box[1] and b[1] < box[3]
+
+
+def scene(names_: list[str]) -> dict | None:
+    """Kartenszene für eine oder mehrere Regionen (Kameraflug): {names, targets: [[Ringe] je Region], context: [[Ringe]],
+    wide: Weitwinkel-Ausschnitt (Start), views: Ausschnitt je Region} – Koordinaten in Grad (lon, lat)."""
+    d = data()
+    hits: list[tuple[str, str]] = []
+    for nm in names_:
+        h = find(nm) if nm else None
+        if h and h not in hits:
+            hits.append(h)
+    if not hits:
+        return None
+    targets, views = [], []
+    for kind, nm in hits[:4]:
+        polys = d["states" if kind == "state" else "countries"][nm]["polys"]
+        targets.append(polys)
+        views.append(_pad(_bbox(polys) if kind == "state" else _main_box(polys), 0.45 if kind == "state" else 0.3))
+    u = _union(views)
+    if any(k == "state" for k, _ in hits):
+        gx = _bbox([p for v in d["states"].values() for p in v["polys"]])
+        wide = _pad(_union([u, gx]), 0.12)
+    else:
+        wide = _pad(u, 1.0, 8, 6)
+    wide = (max(-180.0, wide[0]), max(-58.0, wide[1]), min(180.0, wide[2]), min(82.0, wide[3]))
+    names_t = {nm for _k, nm in hits}
+    context = []
+    if any(k == "state" for k, _ in hits):
+        context += [v["polys"] for k, v in d["states"].items() if k not in names_t]
+    for k, v in d["countries"].items():
+        if k in names_t or (k == "Deutschland" and any(kk == "state" for kk, _ in hits)):
+            continue
+        if _hits(_bbox(v["polys"]), wide):
+            context.append(v["polys"])
+    return {"names": [nm for _k, nm in hits[:4]], "targets": targets, "context": context, "wide": wide, "views": views}

@@ -23,34 +23,44 @@ from app.creator.voice import parts_of
 
 PURPOSE = "creator"
 MAX_TOKENS = 16000
-DEFAULT_OUTPUT = 3500
+DEFAULT_OUTPUT = 5000  # beide Stufen zusammen (Kostenangebot)
 
 BLOCKS: dict[str, str] = {
-    "kinetic": "Schlüsselsatz groß als bewegte Schrift. text = 2–8 Wörter WÖRTLICH aus dem gesprochenen Abschnitt.",
-    "number": "Eine Zahl zählt groß hoch. value = Zahl genau wie im Material (z. B. „11.334“, „24,7 %“), label = was sie bedeutet (max. 60 Zeichen).",
-    "bars": "Balkenvergleich gleicher Einheit. items = 2–5 × {label, value (Zahl), shown (Anzeige mit Einheit)}.",
-    "line": "Verlauf über die Zeit. items = 3–10 × {label (Jahr/Datum), value, shown}, chronologisch; title = was gemessen wird.",
-    "donut": "Anteil als Ring. value = Prozentzahl wie im Material (0–100), label = Anteil woran.",
-    "icons": "„X von Y“ als Symbolraster. value = X, total = Y (ganze Zahlen aus dem Material), label = was gezählt wird.",
-    "parliament": "Sitze/Stimmen im Halbkreis mit Mehrheitslinie. items = Gruppen {label, value (Sitze/Stimmen)}, total = Gesamtzahl, needed = nötige Mehrheit (optional).",
-    "steps": "Ablauf in Schritten (z. B. Wahlgänge, Verfahren). items = 2–5 × {label (max. 40 Zeichen)}, active = Nummer des aktuellen Schritts (1-basiert, optional).",
-    "timeline": "Zeitachse. items = 2–5 × {label (Datum wie im Material), text (max. 70 Zeichen)}, chronologisch.",
-    "quote": "Zitat. text = WÖRTLICH aus dem Material (max. 200 Zeichen), by = wer es gesagt hat (mit Funktion/Partei).",
-    "headlines": "Schlagzeilen-Einspieler: refs = 2–4 Quellen-IDs; Überschriften und Medien kommen aus der Datenbank.",
-    "map": "Karte. region = Land oder Bundesland (deutscher Name), label = kurzer Bezug (max. 50 Zeichen).",
-    "versus": "Gegenüberstellung zweier Positionen/Werte. items = genau 2 × {label (wer/was), text (max. 90 Zeichen)}.",
+    "kinetic": "Schlüsselsatz groß als bewegte Schrift. text = 2–8 Wörter WÖRTLICH aus dem gesprochenen Abschnitt, eine sinnvolle Wortgruppe (nicht mit „ist“, „und“, „der“ … enden).",
+    "number": "Eine Zahl rollt groß ein und landet mit Strahlenkranz. value = Zahl genau wie im Material (z. B. „11.334“, „24,7 %“), label = was sie bedeutet (max. 60 Zeichen).",
+    "compare": "Zwei bis drei Werte gleicher Einheit als wachsende Säulen; der Abstand zum größten wird als Fläche gezeigt. items = 2–3 × {label, value, shown}; label = kurze Unterzeile (optional).",
+    "bars": "Balkenvergleich gleicher Einheit (3–6 Werte). items = {label, value (Zahl), shown (Anzeige mit Einheit)}.",
+    "line": "Verlauf über die Zeit, Linie zeichnet sich, Höchstwert in Sprechblase. items = 3–10 × {label (Jahr/Datum), value, shown}, chronologisch; title = was gemessen wird.",
+    "donut": "Anteil als Ring, der sich füllt. value = Prozentzahl wie im Material (0–100), label = Anteil woran.",
+    "icons": "„X von Y“ als Figurenraster. value = X, total = Y (ganze Zahlen aus dem Material), label = was gezählt wird.",
+    "parliament": "Sitze/Stimmen im Halbkreis mit Mehrheitslinie. items = ALLE Gruppen aus dem Material {label, value (Sitze/Stimmen)}, total = Gesamtzahl, needed = nötige Mehrheit (optional).",
+    "steps": "Ablauf in Stationen (Verfahren, Wahlgänge, Fristen). items = 2–5 × {label (max. 45 Zeichen)}, active = aktuelle Station (1-basiert, 0 = keine).",
+    "timeline": "Zeitachse. items = 2–6 × {label (Datum wie im Material), text (max. 70 Zeichen)}, chronologisch.",
+    "people": "Beteiligte Personen (Kandidat:innen, Gesprächspartner, Autor:innen). items = 2–6 × {label (Name), text (Funktion/Partei/Rolle, max. 50 Zeichen)}.",
+    "quote": "Zitat mit Textmarker. text = WÖRTLICH aus dem Material (max. 200 Zeichen), by = „Name, Funktion/Partei“, mark = 2–6 Wörter daraus zum Anstreichen (optional).",
+    "highlight": "Artikelausschnitt mit Textmarker (Zeitungsseite gleitet ins Bild). refs = genau 1 Quelle; text = 1–2 Sätze WÖRTLICH aus dem Material dieser Quelle (max. 220 Zeichen); mark = 2–8 Wörter daraus.",
+    "headlines": "Schlagzeilen-Einspieler: Ausschnitte fallen auf einen Stapel. refs = 2–4 Quellen-IDs; Überschriften und Medien kommen aus der Datenbank.",
+    "map": "Karte mit Kameraflug. region = Land oder Bundesland (deutscher Name), label = kurzer Bezug (max. 50 Zeichen); items = weitere Regionen nacheinander {label (Region), text (Bezug)} (optional, max. 3).",
+    "versus": "Gegenüberstellung zweier Positionen/Werte im geteilten Bild. items = genau 2 × {label (wer/was), text (max. 90 Zeichen)}.",
     "bubbles": "Wie Medienlager das Thema darstellen. items = 2–4 × {label (Name der Bubble wie im Material), text (max. 90 Zeichen, aus „Darstellung …“/„Sicht …“)}.",
-    "coverage": "Wer berichtet? Balken je Medien-Bubble (Daten aus Parallax; nur bei Storys).",
+    "coverage": "Wer berichtet? Kreise je Medien-Bubble nach Zahl der Quellen (Daten aus Parallax; nur bei Storys).",
     "card": "Eine vorhandene Faktenkarte zeigen. card = Nummer der Karte.",
     "verdict": "Urteil der Behauptungsprüfung (nur bei Faktenchecks).",
 }
-BLOCK_LABELS = {"kinetic": "Kernsatz", "number": "Große Zahl", "bars": "Balken", "line": "Verlauf", "donut": "Anteil", "icons": "X von Y",
-                "parliament": "Sitzverteilung", "steps": "Ablauf", "timeline": "Zeitachse", "quote": "Zitat", "headlines": "Schlagzeilen",
-                "map": "Karte", "versus": "Gegenüberstellung", "bubbles": "Medienlager", "coverage": "Wer berichtet?", "card": "Faktenkarte",
-                "verdict": "Urteil"}
-NUMERIC = {"number", "bars", "line", "donut", "icons", "parliament"}
-TEXTUAL = {"timeline", "steps", "versus", "bubbles"}  # Textaussagen → Belegprüfung
-TRANSITIONS = ("auto", "push", "zoom", "wipe", "fade")
+BLOCK_LABELS = {"kinetic": "Kernsatz", "number": "Große Zahl", "compare": "Vergleich", "bars": "Balken", "line": "Verlauf", "donut": "Anteil",
+                "icons": "X von Y", "parliament": "Sitzverteilung", "steps": "Ablauf", "timeline": "Zeitachse", "people": "Personen",
+                "quote": "Zitat", "highlight": "Textstelle", "headlines": "Schlagzeilen", "map": "Karte", "versus": "Gegenüberstellung",
+                "bubbles": "Medienlager", "coverage": "Wer berichtet?", "card": "Faktenkarte", "verdict": "Urteil"}
+BlockName = Literal["kinetic", "number", "compare", "bars", "line", "donut", "icons", "parliament", "steps", "timeline", "people", "quote",
+                    "highlight", "headlines", "map", "versus", "bubbles", "coverage", "card", "verdict"]
+NUMERIC = {"number", "compare", "bars", "line", "donut", "icons", "parliament"}
+TEXTUAL = {"timeline", "steps", "versus", "bubbles", "people"}  # Textaussagen → Belegprüfung
+TRANSITIONS = ("auto", "push", "zoom", "wipe", "fade", "iris", "slide", "split")
+Transition = Literal["auto", "push", "zoom", "wipe", "fade", "iris", "slide", "split"]
+# Zweite Stufe: je Familie ein eigener Aufruf mit eigenem Schema (die API begrenzt Schemas: 24 optionale Felder,
+# 16 Typ-Unionen – ein gemeinsames Schema für alle Bausteine wäre zu groß bzw. zu ungenau)
+FAMILIES = {"zahlen": NUMERIC, "texte": {"kinetic", "steps", "timeline", "people", "quote", "highlight", "versus", "bubbles"}, "orte": {"map"}}
+NO_DETAIL = {"headlines", "coverage", "card", "verdict"}
 
 
 class Item(BaseModel):
@@ -63,13 +73,13 @@ class Item(BaseModel):
 class Beat(BaseModel):
     part: str = Field(description="Abschnitt: hook, seg0, seg1 … oder outro")
     at: str = Field(description="1–4 Wörter WÖRTLICH aus dem gesprochenen Text dieses Abschnitts, ab denen der Baustein erscheint")
-    block: Literal["kinetic", "number", "bars", "line", "donut", "icons", "parliament", "steps", "timeline", "quote",
-                   "headlines", "map", "versus", "bubbles", "coverage", "card", "verdict"]
+    block: BlockName
     title: str = Field("", description="Optionale kurze Überschrift im Bild (max. 50 Zeichen)")
     text: str = ""
     value: str = ""
     label: str = ""
     by: str = ""
+    mark: str = ""
     total: float | None = None
     needed: float | None = None
     active: int | None = None
@@ -77,40 +87,79 @@ class Beat(BaseModel):
     card: int | None = None
     items: list[Item] = Field(default_factory=list)
     refs: list[str] = Field(default_factory=list, description="Quellen-IDs (S1 …) der dargestellten Angaben")
-    transition: Literal["auto", "push", "zoom", "wipe", "fade"] = "auto"
+    transition: Transition = "auto"
 
 
-# Schema für die KI: alle Felder verpflichtend, nur Text/Ganzzahl, keine Typ-Unionen – die API begrenzt optionale Felder
-# (24) und Unionen (16). Leere Werte bedeuten „nicht genutzt“; `from_llm` wandelt in das interne Format (Beat) um.
-class LItem(BaseModel):
-    label: str
-    value: str = Field(description="Zahl wie im Material oder leer")
-    shown: str
-    text: str
-
-
-class LBeat(BaseModel):
+# ---- Stufe 1: Schnittplan (schlankes Schema)
+class Shot(BaseModel):
     part: str = Field(description="hook, seg0, seg1 … oder outro")
     at: str = Field(description="1–4 Wörter WÖRTLICH aus dem gesprochenen Text dieses Abschnitts")
-    block: Literal["kinetic", "number", "bars", "line", "donut", "icons", "parliament", "steps", "timeline", "quote",
-                   "headlines", "map", "versus", "bubbles", "coverage", "card", "verdict"]
-    title: str = Field(description="kurze Überschrift im Bild oder leer")
-    text: str
+    block: BlockName
+    intent: str = Field(description="Was genau zu sehen ist: konkrete Zahlen/Namen/Aussage aus dem Material (1 Satz)")
+    refs: list[str]
+    card: int = Field(description="Nummer der Faktenkarte bei block=card, sonst 0")
+    transition: Transition
+
+
+class PlanOut(BaseModel):
+    shots: list[Shot]
+
+
+# ---- Stufe 2: Ausgestaltung je Familie (alle Felder Pflicht, leer = nicht genutzt)
+class NItem(BaseModel):
+    label: str
+    value: str = Field(description="Zahl wie im Material")
+    shown: str = Field(description="Anzeige mit Einheit, z. B. „24,7 %“")
+
+
+class NumDetail(BaseModel):
+    i: int = Field(description="Nummer der Einstellung")
+    title: str
     value: str
     label: str
-    by: str
     total: str = Field(description="Zahl oder leer")
     needed: str = Field(description="Zahl oder leer")
-    active: int = Field(description="1-basiert, 0 = keiner")
-    region: str
-    card: int = Field(description="Nummer der Faktenkarte, 0 = keine")
-    items: list[LItem]
+    items: list[NItem]
     refs: list[str]
-    transition: Literal["auto", "push", "zoom", "wipe", "fade"]
 
 
-class StoryboardOut(BaseModel):
-    beats: list[LBeat]
+class TItem(BaseModel):
+    label: str
+    text: str
+
+
+class TextDetail(BaseModel):
+    i: int = Field(description="Nummer der Einstellung")
+    title: str
+    text: str
+    by: str
+    mark: str
+    active: int = Field(description="1-basiert, 0 = keiner")
+    items: list[TItem]
+    refs: list[str]
+
+
+class MapDetail(BaseModel):
+    i: int = Field(description="Nummer der Einstellung")
+    region: str
+    label: str
+    items: list[TItem]
+    refs: list[str]
+
+
+class NumOut(BaseModel):
+    details: list[NumDetail]
+
+
+class TextOut(BaseModel):
+    details: list[TextDetail]
+
+
+class MapOut(BaseModel):
+    details: list[MapDetail]
+
+
+FAMILY_SCHEMA = {"zahlen": NumOut, "texte": TextOut, "orte": MapOut}
 
 
 def from_llm(b: dict) -> dict:
@@ -123,37 +172,59 @@ def from_llm(b: dict) -> dict:
     items = []
     for it in out.get("items") or []:
         it = dict(it)
-        it["value"] = first_number(str(it.get("value") or ""))
+        it["value"] = first_number(str(it.get("value") or "")) if "value" in it else None
         items.append(it)
     out["items"] = items
     return out
 
 
-
-SYSTEM = """Du bist Regisseur:in für kurze, sachliche Erklärvideos über Nachrichten. Du bekommst das fertige Sprechskript (Abschnitte mit Text) und das Material.
-Lege fest, welche Grafik oder Animation wann im Bild erscheint. Gerendert wird automatisch aus Bausteinen – du wählst nur Bausteine und ihre Daten.
+SYSTEM = """Du bist Regisseur:in für kurze, sachliche Erklärvideos über Nachrichten. Du bekommst das fertige Sprechskript (Abschnitte mit Text), Faktenkarten und das Material.
+Das Video wird automatisch aus animierten Bausteinen gerendert – du wählst nur Bausteine und ihre Daten, kein Code.
 
 Bausteine:
 {blocks}
 
-Regeln:
-- Takt: etwa alle 3–5 Sekunden ein neuer Baustein (Sprechtempo ≈ 2,4 Wörter/Sekunde), insgesamt etwa {n_beats}. Lange Abschnitte bekommen mehrere Bausteine.
-- Abwechslung: nicht zweimal hintereinander derselbe Baustein; Grafiken dort, wo sie etwas erklären (Zahlen, Verläufe, Anteile, Abläufe, Orte, Gegenpositionen), „kinetic“ für Kernaussagen dazwischen.
-- „at“ muss wörtlich im gesprochenen Text des Abschnitts stehen – dort, wo das Gezeigte gesagt wird.
-- Alle Zahlen, Daten, Zitate und Namen nur aus dem Material – nichts erfinden, nicht umrechnen, keine Schätzungen. Werte in Grafiken genau wie im Material.
-- Neutral: keine Wertung, keine dramatisierenden Titel; Behauptungen und Meinungen nur mit Urheber („quote“, „versus“). NICHT belegte Aussagen nie zeigen.
-- refs: die Quellen-IDs der gezeigten Angaben (außer bei „kinetic“, „card“, „coverage“, „verdict“) – meist die Quellen des Abschnitts, in dem der Baustein steht. Ohne refs wird der Baustein verworfen.
-- Der Einstieg (hook) zeigt automatisch die Titelszene; dort höchstens ein Baustein. Faktenkarten (Liste unten) kannst du mit „card“ einsetzen.
-- transition: meist „auto“; „zoom“ für Hervorhebungen, „wipe“ für Themenwechsel.
+Grundregeln:
+- Alle Zahlen, Daten, Zitate und Namen nur aus dem Material – nichts erfinden, nicht umrechnen, keine Schätzungen, keine Differenzen bilden. Werte genau wie im Material.
+- Neutral: keine Wertung, keine dramatisierenden Titel; Behauptungen und Meinungen nur mit Urheber („quote“, „highlight“, „versus“). NICHT belegte Aussagen nie zeigen.
+- refs: die Quellen-IDs der gezeigten Angaben (außer bei „kinetic“, „card“, „coverage“, „verdict“), meist die des Abschnitts. Ohne refs wird der Baustein verworfen.
 - Schreibe auf Deutsch."""
+
+PLAN_TASK = """AUFGABE: Schnittplan.
+Lege fest, welcher Baustein wann erscheint. Nur die Auswahl – die Daten füllt ein zweiter Schritt aus, beschreibe sie in „intent“ konkret (welche Zahlen/Namen/Aussage, aus welcher Quelle).
+
+- Takt: etwa alle 3–4 Sekunden ein neuer Baustein (Sprechtempo ≈ 2,4 Wörter/Sekunde), insgesamt etwa {n_beats}. Jeder Abschnitt außer dem Einstieg bekommt mindestens einen Baustein, lange Abschnitte mehrere.
+- Der Einstieg (hook) zeigt zuerst die Titelszene; dort höchstens ein Baustein, frühestens ab dem 5. Wort.
+- Abwechslung: nicht zweimal hintereinander derselbe Baustein; möglichst viele verschiedene Bausteine. Grafiken dort, wo sie etwas erklären (Zahlen, Vergleiche, Verläufe, Anteile, Abläufe, Orte, Personen, Gegenpositionen), Schlagzeilen/Textstellen als Beleg, „kinetic“ für Kernaussagen dazwischen.
+- „card“ (Textkarte) nur, wenn kein Grafik-Baustein passt – Grafiken, Personen, Schlagzeilen und Textstellen sind anschaulicher.
+- Wählt ein Baustein Zahlen, müssen sie im Material stehen; ohne passende Zahlen lieber „kinetic“, „people“, „steps“ oder „headlines“.
+- „at“ muss wörtlich im gesprochenen Text des Abschnitts stehen – dort, wo das Gezeigte gesagt wird. Zwei Bausteine nie am selben Wort.
+- transition: meist „auto“ (passend zum Baustein); „zoom“ für Hervorhebungen, „wipe“ oder „split“ für Themenwechsel."""
+
+DETAIL_TASK = """AUFGABE: Ausgestaltung der Bausteine „{family}“.
+Der Schnittplan steht schon. Fülle für JEDE der folgenden Einstellungen (Nummer i) die Daten des Bausteins aus – genau wie in „intent“ beschrieben, aber nur mit Angaben, die wörtlich bzw. als Zahl im Material stehen. Felder, die der Baustein nicht nutzt, bleiben leer ("" bzw. 0 bzw. []).
+
+Bausteine dieser Familie im Detail:
+{blocks}
+
+Einstellungen:
+{shots}"""
+
+
+def _n_beats(r: dict) -> int:
+    words = sum(len(p.text.split()) for p in parts_of(r))
+    return max(6, min(28, round(words / 2.4 / 3.5)))
+
+
+def _blocks_for(r: dict, kind: str, only: set[str] | None = None) -> str:
+    return "\n".join(f"- {k}: {v}" for k, v in BLOCKS.items()
+                     if not (k == "coverage" and kind != "story") and not (k == "verdict" and not r.get("verdict")) and (only is None or k in only))
 
 
 def prompts(r: dict, kind: str) -> tuple[str, str]:
+    """→ (System, gemeinsames Material). Beides ist in allen Aufrufen gleich und wird gecacht."""
     parts = parts_of(r)
-    words = sum(len(p.text.split()) for p in parts)
-    n_beats = max(6, min(24, round(words / 2.4 / 4)))
-    blocks = {k: v for k, v in BLOCKS.items() if not (k == "coverage" and kind != "story") and not (k == "verdict" and not r.get("verdict"))}
-    system = SYSTEM.format(blocks="\n".join(f"- {k}: {v}" for k, v in blocks.items()), n_beats=n_beats)
+    system = SYSTEM.format(blocks=_blocks_for(r, kind))
     segs = r.get("segments") or []
 
     def refs_of(key: str) -> str:
@@ -166,8 +237,80 @@ def prompts(r: dict, kind: str) -> tuple[str, str]:
                       f"{c.get('big', '') + ' – ' if c.get('big') else ''}{c.get('text', '')}" for i, c in enumerate(r.get("cards") or []))
     srcs = "\n".join(f"{k}: {v.get('name')} – {v.get('title') or ''}" for k, v in (r.get("sources") or {}).items())
     material = r.get("material") or f"Material: (nur Skript und Karten; Quellen:)\n{srcs}"
-    user = f"Sprechskript (je Abschnitt die Quellen-IDs seiner Aussagen):\n{script}\n\nFaktenkarten:\n{cards or '(keine)'}\n\n{material}"
-    return system, user
+    shared = f"Sprechskript (je Abschnitt die Quellen-IDs seiner Aussagen):\n{script}\n\nFaktenkarten:\n{cards or '(keine)'}\n\n{material}"
+    return system, shared
+
+
+def plan_task(r: dict) -> str:
+    return PLAN_TASK.format(n_beats=_n_beats(r))
+
+
+def detail_task(r: dict, kind: str, family: str, shots: list[tuple[int, dict]]) -> str:
+    lines = "\n".join(f"#{i} [{sh['part']}] {sh['block']} bei „{sh['at']}“ – {sh.get('intent', '')}"
+                      f"{' (Quellen: ' + ', '.join(sh['refs']) + ')' if sh.get('refs') else ''}" for i, sh in shots)
+    blocks = {sh["block"] for _i, sh in shots}
+    return DETAIL_TASK.format(family=family, blocks=_blocks_for(r, kind, blocks), shots=lines)
+
+
+def merge(shots: list[dict], details: dict[int, dict]) -> tuple[list[dict], list[dict]]:
+    """Schnittplan + Ausgestaltung → Bausteine (internes Format) und fehlende (mit Grund)."""
+    out, missing = [], []
+    for i, sh in enumerate(shots):
+        base = {"part": sh["part"], "at": sh["at"], "block": sh["block"], "refs": sh.get("refs") or [], "transition": sh.get("transition", "auto")}
+        if sh["block"] == "card":
+            base["card"] = sh.get("card") or None
+        if sh["block"] in NO_DETAIL:
+            out.append(base)
+            continue
+        d = details.get(i)
+        if d is None:
+            missing.append({"block": sh["block"], "part": sh["part"], "at": sh["at"], "reason": "nicht ausgestaltet"})
+            continue
+        d = {k: v for k, v in d.items() if k != "i"}
+        if not d.get("refs"):
+            d.pop("refs", None)
+        out.append(from_llm({**base, **d}))
+    return out, missing
+
+
+async def make(s, cfg, r: dict, kind: str, ref_id: int, model: str | None, budget_mode: str):
+    """Zweistufige KI-Regie: 1. Schnittplan, 2. Ausgestaltung je Familie (parallel, gemeinsamer Cache für Material).
+    → (Bausteine im internen Format, fehlende, Modell, Kosten in €) oder wirft RuntimeError(status, detail)."""
+    import asyncio
+
+    from app.db.session import SessionLocal
+    from app.llm.client import structured_call
+
+    system, shared = prompts(r, kind)
+    res = await structured_call(s, cfg, system=system, user=plan_task(r), cache_prefix=shared, schema=PlanOut, purpose=PURPOSE, ref_id=ref_id,
+                                model=model, max_tokens=MAX_TOKENS, expected_output_tokens=2500, budget_mode=budget_mode)
+    if res.status != "ok" or not res.parsed:
+        raise RuntimeError(res.status, res.detail)
+    used = res.model
+    cost = float(res.cost_eur or 0)
+    shots = [sh.model_dump() for sh in res.parsed.shots]
+    jobs = {}
+    for fam, members in FAMILIES.items():
+        sel = [(i, sh) for i, sh in enumerate(shots) if sh["block"] in members]
+        if sel:
+            jobs[fam] = sel
+
+    async def run(fam: str, sel):
+        async with SessionLocal() as s2:
+            return fam, await structured_call(s2, cfg, system=system, user=detail_task(r, kind, fam, sel), cache_prefix=shared,
+                                              schema=FAMILY_SCHEMA[fam], purpose=PURPOSE, ref_id=ref_id, model=used, max_tokens=MAX_TOKENS,
+                                              expected_output_tokens=300 * len(sel) + 400, budget_mode=budget_mode)
+
+    details: dict[int, dict] = {}
+    for fam, r2 in await asyncio.gather(*(run(f, sel) for f, sel in jobs.items())):
+        cost += float(r2.cost_eur or 0)
+        if r2.status == "ok" and r2.parsed:
+            allowed = {i for i, _sh in jobs[fam]}
+            for d in r2.parsed.details:
+                if d.i in allowed:
+                    details[d.i] = d.model_dump()
+    beats, missing = merge(shots, details)
+    return beats, missing, used, cost
 
 
 # ---------------------------------------------------------------- Prüfen
@@ -206,6 +349,15 @@ def _known(v: float | None, pool: set[float]) -> bool:
     return any(abs(v - p) <= max(1e-6, abs(p) * 0.001) for p in pool)
 
 
+def _near(label: str, value: float, text: str) -> bool:
+    """Stehen Bezeichnung und Zahl im selben Satz bzw. in derselben Zeile des Materials?"""
+    lab = _norm(label)
+    for chunk in re.split(r"\n|(?<=[.!?])\s+", text or ""):
+        if lab and lab in _norm(chunk) and _known(value, numbers_in(chunk)):
+            return True
+    return False
+
+
 def _norm(s: str) -> str:
     s = re.sub(r"[„“\"”'‚‘»«]", "", (s or "").lower())
     return re.sub(r"\s+", " ", s).strip()
@@ -228,6 +380,19 @@ def in_text(needle: str, hay: str, ratio: float = 0.9) -> bool:
     sm = SequenceMatcher(None, h, n, autojunk=False)
     m = sm.find_longest_match(0, len(h), 0, len(n))
     return m.size / len(n) >= ratio
+
+
+_TRAIL = {"der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer", "und", "oder", "aber", "ist", "sind", "war",
+          "wird", "werden", "hat", "haben", "am", "im", "in", "an", "auf", "zu", "zum", "zur", "mit", "von", "vom", "für", "bei", "aus",
+          "als", "es", "sich", "dass", "wie", "noch", "auch", "so"}
+
+
+def trim_phrase(text: str) -> str:
+    """Kernsatz ohne hängende Funktionswörter am Ende („Die Wahl am Dienstag ist“ → „Die Wahl am Dienstag“)."""
+    words = (text or "").split()
+    while len(words) > 2 and words[-1].lower().strip(".,;:!?–-") in _TRAIL:
+        words.pop()
+    return " ".join(words)
 
 
 def anchor_index(words: list[str], at: str) -> int | None:
@@ -279,12 +444,20 @@ def validate(r: dict, beats: list[dict], kind: str, coverage: list[dict] | None 
         items = b["items"]
         why = None
         if blk == "kinetic":
+            b["text"] = trim_phrase(b.get("text", ""))
             if not b.get("text") or _plain(b["text"]) not in _plain(p.text):
                 why = "Text nicht wörtlich aus dem Abschnitt"
         elif blk == "number":
             vals = numbers_in(b.get("value", ""))
             if not vals or not all(_known(v, pool) for v in vals):
                 why = "Zahl nicht im Material"
+        elif blk == "compare":
+            items = [it for it in items if it.get("label") and it.get("value") is not None][:3]
+            if len(items) < 2:
+                why = "zu wenige Werte"
+            elif not all(_known(float(it["value"]), pool) for it in items):
+                why = "Wert nicht im Material"
+            b["items"] = items
         elif blk in ("bars", "line"):
             items = [it for it in items if it.get("label") and it.get("value") is not None]
             need = 3 if blk == "line" else 2
@@ -309,6 +482,8 @@ def validate(r: dict, beats: list[dict], kind: str, coverage: list[dict] | None 
             elif not all(_known(float(it["value"]), pool) for it in items) or not _known(float(tot), pool) or \
                     (b.get("needed") is not None and not _known(float(b["needed"]), pool)):
                 why = "Sitzzahl nicht im Material"
+            elif material and not all(_near(it["label"], float(it["value"]), material) for it in items):
+                why = "Sitzzahl passt nicht zur Gruppe"  # Zahl steht im Material, aber nicht bei dieser Partei
             b["items"] = items[:8]
         elif blk == "steps":
             items = [it for it in items if it.get("label")][:5]
@@ -325,6 +500,24 @@ def validate(r: dict, beats: list[dict], kind: str, coverage: list[dict] | None 
         elif blk == "quote":
             if not b.get("text") or not b.get("by") or not in_text(b["text"], material, 0.9):
                 why = "Zitat nicht wörtlich im Material"
+            if b.get("mark") and _plain(b["mark"]) not in _plain(b.get("text", "")):
+                b.pop("mark")
+        elif blk == "highlight":
+            refs = [x for x in b["refs"] if sources[x].get("title")][:1]
+            b["refs"] = refs
+            if not refs:
+                why = "keine Quelle mit Überschrift"
+            elif not b.get("text") or not in_text(b["text"], material, 0.9):
+                why = "Textstelle nicht wörtlich im Material"
+            if b.get("mark") and _plain(b["mark"]) not in _plain(b.get("text", "")):
+                b.pop("mark")
+        elif blk == "people":
+            items = [it for it in items if it.get("label") and it.get("text")][:6]
+            if len(items) < 1:
+                why = "keine Personen"
+            elif not all(in_text(it["label"], material + " " + script_all) for it in items):
+                why = "Name nicht im Material"
+            b["items"] = items
         elif blk == "headlines":
             refs = [x for x in b["refs"] if sources[x].get("title")][:4]
             if len(refs) < 1:
@@ -339,6 +532,12 @@ def validate(r: dict, beats: list[dict], kind: str, coverage: list[dict] | None 
                 why = "Region nicht im Material"  # sonst wäre die Karte eine eigene Behauptung
             else:
                 b["region"] = hit[1]
+                more = []
+                for it in items[:3]:
+                    h2 = geo.find(it.get("label", ""))
+                    if h2 and any(_norm(x) in _norm(material + " " + script_all) for x in (it["label"], h2[1])):
+                        more.append({**it, "label": h2[1]})
+                b["items"] = more
         elif blk == "versus":
             items = [it for it in items if it.get("label") and it.get("text")][:2]
             if len(items) != 2:
@@ -394,6 +593,8 @@ def statement(b: dict) -> str | None:
         return " / ".join(f"{it.get('label')}: {it.get('text')}" for it in items)
     if blk == "bubbles":
         return "; ".join(f"Darstellung in {it.get('label')}: {it.get('text')}" for it in items)
+    if blk == "people":
+        return "; ".join(f"{it.get('label')}: {it.get('text')}" for it in items)
     return None
 
 

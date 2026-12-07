@@ -167,7 +167,7 @@ data class CreatorItem(val label: String = "", val value: Double? = null, val sh
 @Serializable
 data class CreatorBeat(
     val part: String, val at: String, val block: String, val title: String = "", val text: String = "", val value: String = "",
-    val label: String = "", val by: String = "", val total: Double? = null, val needed: Double? = null, val active: Int? = null,
+    val label: String = "", val by: String = "", val mark: String = "", val total: Double? = null, val needed: Double? = null, val active: Int? = null,
     val region: String = "", val card: Int? = null, val items: List<CreatorItem> = emptyList(), val refs: List<String> = emptyList(),
     val transition: String = "auto", val check: CreatorCheckItem? = null,
 )
