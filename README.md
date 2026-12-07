@@ -89,7 +89,10 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 - **Zweite Belegprüfung des fertigen Skripts:** Jedes Segment und jede Karte wird erneut gegen ihre Quellen geprüft (Artikeltext bzw. das im Gespräch gelesene Material), Problemstellen werden in der App markiert. Läuft als Job nach dem Erzeugen, Kosten aus dem Budget der Belegprüfung (≈ 0,3 Cent).
 - **Länge:** Ist das Skript mehr als 8 % zu lang, kürzt Haiku es ohne neue Aussagen. **Zeitlos:** keine relativen Zeitangaben, Karten ohne Video verständlich (Namen, Ort, Datum). Vor dem Erzeugen zeigt die App den Stand des Materials und seither eingegangene Artikel.
 - **Neutralitätscheck:** Eigenes Skript einfügen → markierte Stellen (wertend, zugespitzt, unbelegt, Gegenposition fehlt) mit belegtem Formulierungsvorschlag.
-- Kostenangebot mit Modellwahl wie bei Analysen; mit Sonnet etwa 2–3 Cent. Code: `app/creator/`, API `/creator`.
+- **Varianten und Nachbesserung:** je zwei alternative Titel und Einstiege zum Übernehmen per Tipp; jeden Abschnitt (oder das ganze Skript) per Tipp **kürzer**, **einfacher**, mit **Gegenposition** bzw. neuem Einstieg überarbeiten (Haiku, Bruchteil eines Cents, nur aus dem gespeicherten Material).
+- **Meine Videos** (Bibliothek → Videos): alle Ergebnisse mit Status Entwurf/veröffentlicht, offenen Prüfhinweisen und Überholungs-Hinweis.
+- **Hinweis bei Überholung:** Als veröffentlicht markierte Videos gleicht Parallax 30 Tage lang stündlich mit neueren Story-/Themen-Analysen ab (ohne neuere Analyse kein KI-Aufruf; je Stand einmal, Haiku ≈ 0,2 Cent). Überholte Aussagen meldet das Handy („Dein Video ist teilweise überholt“), mit vorbereitetem Update-Kommentar zum Anpinnen (`app/creator/update.py`).
+- Kostenangebot mit Modellwahl wie bei Analysen; mit Sonnet etwa 3–4 Cent inkl. Prüfung. Code: `app/creator/`, API `/creator`.
 
 ### Grafiken zum Teilen
 - „Als Bild teilen“ bei der Bubble-Abdeckung einer Story, der Zeitachse einer Themen-Analyse und der Berichterstattung über einen Akteur: PNG (1080 breit) mit Quelle und Stand, Zeilenumbruch nach Pixelbreite (`app/creator/charts.py`; `/stories/{id}/coverage.png`, `/topics/{id}/timeline.png`, `/actors/chart.png`).
@@ -538,6 +541,7 @@ Zielgruppen: Studierende, Privatnutzer, Creator, die über Politik aufklären. R
 - [x] B8 **Recherche-Projekte:** Chats, Storys, Studien, Zahlen und Notizen je Thema bündeln.
 - [x] B9 **Für Studierende:** Quellenverzeichnis (APA, Harvard, DIN), Export für Zotero (BibTeX/RIS), Gliederungshilfe und Medienkompetenz-Erklärung (in „Verstehen“).
 - [x] B10 **Creator-Modus:** Sprechskript 30/60/90 s aus belegten Fakten, teilbare Karten (belegt/umstritten) mit Quellen, Quellenblatt für die Videobeschreibung, Neutralitätscheck des eigenen Skripts.
+- [x] B10b **Creator-Modus einsatzfähig:** zweite Belegprüfung des Skripts, Längenkontrolle, Carousel in 9:16/4:5/Overlay mit Urteils- und Zahlenkarten, Creator-Profil, Bearbeiten mit erneuter Prüfung, Teleprompter, Ablaufplan/SRT, Texte je Plattform, Varianten und Nachbesserung, „Meine Videos“, Hinweis bei Überholung.
 - [x] B11 **Erklärstufen** (einfach / Standard / Experte), Begriffsglossar, „Was bisher geschah“.
 - [x] B12 **Grafiken:** Bubble-Abdeckung, Zeitachsen, Statistik-Diagramme als Bild exportierbar.
 

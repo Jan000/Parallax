@@ -78,12 +78,22 @@ async def freshness(s, m) -> list[dict]:
     return out
 
 
+def _summary(x: CreatorOutput) -> dict:
+    r = x.result or {}
+    fr = x.freshness or {}
+    return {"id": x.id, "kind": x.kind, "ref_id": x.ref_id, "title": r.get("title", ""), "words": r.get("words", 0), "seconds_est": r.get("seconds_est", 0),
+            "status": x.status, "published_at": x.published_at, "created_at": x.created_at, "cards": len(r.get("cards") or []),
+            "check": (r.get("check") or {}).get("status"), "problems": ((r.get("check") or {}).get("summary") or {}).get("problems", 0),
+            "outdated": len(fr.get("outdated") or []), "verdict": (r.get("verdict") or {}).get("rating")}
+
+
 def _out(x: CreatorOutput) -> dict:
     r = {k: v for k, v in (x.result or {}).items() if k != "material"} if x.result else None  # Material nur intern (Nachbesserung)
     if r and "platforms" not in r:  # ältere Ergebnisse: abgeleitete Felder nachrechnen
         r = G.refresh(r)
     return {"id": x.id, "kind": x.kind, "ref_id": x.ref_id, "params": x.params, "result": r, "model": x.model,
-            "cost_eur": float(x.cost_eur or 0), "created_at": x.created_at}
+            "cost_eur": float(x.cost_eur or 0), "created_at": x.created_at, "status": x.status, "published_at": x.published_at,
+            "freshness": x.freshness}
 
 
 @router.post("/creator")
@@ -125,6 +135,13 @@ async def history(kind: str | None = None, ref_id: int | None = None, s: AsyncSe
     if kind and ref_id:
         q = q.where(CreatorOutput.kind == kind, CreatorOutput.ref_id == ref_id)
     return [_out(x) for x in (await s.scalars(q)).all()]
+
+
+@router.get("/creator/overview")
+async def overview(s: AsyncSession = Depends(get_session)):
+    """„Meine Videos“: alle Ergebnisse kompakt, neueste zuerst."""
+    rows = (await s.scalars(select(CreatorOutput).order_by(CreatorOutput.id.desc()).limit(200))).all()
+    return [_summary(x) for x in rows]
 
 
 @router.get("/creator/{cid}")
@@ -206,6 +223,17 @@ class CreatorEdit(BaseModel):
     cards: list[EditCard]
     open_points: list[str] = Field(default_factory=list)
     hashtags: list[str] = Field(default_factory=list)
+    hook_variants: list[str] = Field(default_factory=list)
+    title_variants: list[str] = Field(default_factory=list)
+
+
+def _invalidate(r: dict) -> None:
+    """Text geändert: Belegprüfung gilt als veraltet; Neutralitätshinweise einer früheren Prüfung der Fassung entfallen
+    (Hinweise zum eigenen, eingefügten Skript aus der Erstellung bleiben)."""
+    if r.get("check"):
+        if r["check"].get("neutrality_checked"):
+            r["neutrality"] = []
+        r["check"] = {**r["check"], "status": "stale"}
 
 
 TEXT_KEYS = ("title", "hook", "segments", "outro", "cards", "open_points")
@@ -223,9 +251,54 @@ async def edit(cid: int, body: CreatorEdit, s: AsyncSession = Depends(get_sessio
     changed = any(new[k] != r.get(k) for k in TEXT_KEYS)
     r.update(new)
     r["edited_at"] = datetime.now(UTC).isoformat(timespec="seconds")
-    if changed and r.get("check"):
-        r["check"] = {**r["check"], "status": "stale"}
+    if changed:
+        _invalidate(r)
     x.result = G.refresh(r)
+    await s.commit()
+    return _out(x)
+
+
+class StatusIn(BaseModel):
+    status: Literal["draft", "published"]
+
+
+@router.put("/creator/{cid}/status")
+async def set_status(cid: int, body: StatusIn, s: AsyncSession = Depends(get_session)):
+    """Als veröffentlicht markieren: Parallax gleicht das Video dann 30 Tage lang mit neueren Analysen ab."""
+    x = await _output(s, cid)
+    x.status = body.status
+    x.published_at = (x.published_at or datetime.now(UTC)) if body.status == "published" else None
+    if body.status == "draft":
+        x.freshness = None
+    await s.commit()
+    return _out(x)
+
+
+class ReviseIn(BaseModel):
+    target: str = Field(pattern=r"^(hook|outro|all|seg:\d{1,2})$")
+    action: Literal["kuerzer", "einfacher", "einstieg", "gegenposition"]
+
+
+@router.post("/creator/{cid}/revise")
+async def revise(cid: int, body: ReviseIn, s: AsyncSession = Depends(get_session)):
+    """Gezielte Nachbesserung eines Teils oder des ganzen Skripts mit Haiku (Bruchteil eines Cents); Belegprüfung gilt danach als veraltet."""
+    x = await _output(s, cid)
+    r = x.result
+    if not r.get("material"):
+        raise HTTPException(422, "Für dieses ältere Ergebnis fehlt das gespeicherte Material – bitte neu erstellen.")
+    if body.target.startswith("seg:") and int(body.target[4:]) >= len(r.get("segments") or []):
+        raise HTTPException(422, "Abschnitt nicht gefunden")
+    cfg = await s.get(LlmSettings, 1)
+    system, user, schema = G.revise_prompts(r, body.target, body.action)
+    res = await structured_call(s, cfg, system=system, user=user, schema=schema, purpose=G.PURPOSE, ref_id=x.ref_id, model=G.SHORTEN_MODEL,
+                                max_tokens=6000, effort="low", expected_output_tokens=600, budget_mode="ignore")
+    if res.status != "ok" or not res.parsed:
+        raise HTTPException(502, res.detail or res.status)
+    new = G.apply_revision(r, body.target, res.parsed)
+    new["edited_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+    _invalidate(new)
+    x.result = G.refresh(new)
+    x.cost_eur = (x.cost_eur or Decimal(0)) + Decimal(str(res.cost_eur or 0))
     await s.commit()
     return _out(x)
 

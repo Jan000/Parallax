@@ -53,7 +53,9 @@ class Issue(BaseModel):
 
 class CreatorOut(BaseModel):
     title: str = Field(description="Arbeitstitel des Videos, sachlich, max. 70 Zeichen")
+    title_variants: list[str] = Field(default_factory=list, description="2 alternative Titel, ebenso sachlich")
     hook: str = Field(description="Einstiegssatz, der neugierig macht, ohne zu übertreiben")
+    hook_variants: list[str] = Field(default_factory=list, description="2 alternative Einstiegssätze mit anderem Ansatz (z. B. Frage, Zahl, Alltagsbezug), ohne Übertreibung und ohne neue Fakten")
     segments: list[Segment]
     outro: str = Field(description="Schluss: Einordnung, was offen ist, Hinweis auf Quellen in der Beschreibung")
     cards: list[Card] = Field(description="3–6 Faktenkarten")
@@ -346,6 +348,59 @@ def material_text(m: Material) -> str:
     today = datetime.now(UTC).astimezone()
     head = f"Heute ist {WEEKDAYS[today.weekday()]}, {today:%d.%m.%Y}. Stand des Materials: {_de_dt(m.stand)}."
     return head + "\n\nMaterial:\n" + "\n".join(m.lines) + "\n\nQuellen:\n" + srcs
+
+
+# ---------------------------------------------------------------- Gezielte Nachbesserung
+REVISE_ACTIONS = {
+    "kuerzer": "Kürze den Teil deutlich (etwa ein Drittel weniger Wörter), ohne Einschränkungen, Urheber oder Daten zu verlieren. Keine zusätzlichen Aussagen.",
+    "einfacher": "Formuliere den Teil einfacher: kürzere Sätze, Alltagswörter. Nur umformulieren – dieselben Aussagen, keine zusätzlichen, höchstens so viele Wörter wie vorher.",
+    "einstieg": "Schreibe einen neuen Einstieg mit anderem Ansatz (Frage, Zahl oder Alltagsbezug), sachlich, ohne Übertreibung, ohne neue Fakten, etwa gleich lang.",
+    "gegenposition": "Ergänze in einem Satz die wichtigste Gegenposition oder Sicht der anderen Seite zu genau dieser Aussage aus dem Material (mit Urheber und Quellen-ID). Keine anderen Themen, keine Wiederholungen; höchstens ein Satz länger als vorher – kürze dafür anderes. Steht die Gegenposition schon da, formuliere sie nur klarer.",
+}
+REVISE_SYSTEM = """Du überarbeitest einen Teil eines kurzen, neutralen Nachrichtenvideo-Skripts. Auftrag: {action}
+Regeln: nur Material verwenden, nichts Neues erfinden; NICHT belegte Aussagen nicht verwenden; Behauptungen und Meinungen nur mit Urheber;
+keine relativen Zeitangaben; Ton wie bisher. Quellen-IDs (S1 …) nur aus der Quellenliste. Schreibe auf Deutsch."""
+
+
+class RevisedPart(BaseModel):
+    text: str
+    refs: list[str] = Field(default_factory=list, description="Quellen-IDs der Aussagen in diesem Teil")
+
+
+def revise_prompts(r: dict, target: str, action: str) -> tuple[str, str, type[BaseModel]]:
+    """target: hook | outro | seg:N | all → (system, user, Schema)."""
+    import json
+
+    cur = {"hook": r.get("hook", ""), "segments": [{"text": s.get("text", ""), "refs": s.get("refs", []), "card": s.get("card")} for s in r.get("segments") or []],
+           "outro": r.get("outro", "")}
+    user = (r.get("material") or "") + "\n\nAktuelles Skript (JSON):\n" + json.dumps(cur, ensure_ascii=False, indent=1)
+    if target == "all":
+        user += "\n\nÜberarbeite das ganze Skript (hook, segments, outro). Segmente behalten ihr Feld „card“."
+        return REVISE_SYSTEM.format(action=REVISE_ACTIONS[action]), user, ScriptOut
+    label = {"hook": "den Einstieg (hook)", "outro": "den Schluss (outro)"}.get(target) or f"Segment {int(target.split(':')[1]) + 1}"
+    user += f"\n\nÜberarbeite nur {label}. Gib nur den neuen Text dieses Teils und seine Quellen-IDs zurück."
+    return REVISE_SYSTEM.format(action=REVISE_ACTIONS[action]), user, RevisedPart
+
+
+def apply_revision(r: dict, target: str, parsed: BaseModel) -> dict:
+    known = set((r.get("sources") or {}).keys())
+    r = dict(r)
+    if target == "all":
+        d = parsed.model_dump()
+        old = r.get("segments") or []
+        segs = []
+        for i, s in enumerate(d["segments"]):
+            card = s.get("card") if s.get("card") is not None else (old[i].get("card") if i < len(old) else None)
+            segs.append({"text": s["text"], "refs": [x for x in s.get("refs") or [] if x in known], "card": card})
+        r.update(hook=d["hook"], outro=d["outro"], segments=segs)
+    elif target in ("hook", "outro"):
+        r[target] = parsed.text
+    else:
+        i = int(target.split(":")[1])
+        segs = [dict(s) for s in r.get("segments") or []]
+        segs[i] = {**segs[i], "text": parsed.text, "refs": [x for x in parsed.refs if x in known] or segs[i].get("refs", [])}
+        r["segments"] = segs
+    return r
 
 
 # ---------------------------------------------------------------- Längenkontrolle

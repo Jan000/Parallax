@@ -111,7 +111,7 @@ fun CreatorEditor(r: CreatorResult, busy: Boolean, onCancel: () -> Unit, onSave:
                     cards = r.cards.mapIndexed { i, c -> CreatorCardIn(cardTexts[i].trim(), cardStatus[i], cardBy[i].trim(), c.refs, cardBig[i].trim(), c.bars) }
                         .filter { it.text.isNotEmpty() },
                     openPoints = points.lines().map { it.trim().trimStart('•', '-', ' ') }.filter { it.isNotEmpty() }.take(3),
-                    hashtags = r.hashtags,
+                    hashtags = r.hashtags, hookVariants = r.hookVariants, titleVariants = r.titleVariants,
                 ))
             }) { Text(if (busy) "Speichere …" else "Speichern") }
             OutlinedButton(onClick = onCancel, enabled = !busy) { Text("Abbrechen") }
@@ -120,6 +120,14 @@ fun CreatorEditor(r: CreatorResult, busy: Boolean, onCancel: () -> Unit, onSave:
             style = MaterialTheme.typography.bodySmall, color = muted)
     }
 }
+
+/** Aktuelle Fassung als Bearbeitungs-Anfrage (für kleine Änderungen wie das Übernehmen einer Variante). */
+fun editOf(r: CreatorResult) = CreatorEditIn(
+    title = r.title, hook = r.hook, outro = r.outro,
+    segments = r.segments.map { CreatorSegmentIn(it.text, it.refs, it.card) },
+    cards = r.cards.map { CreatorCardIn(it.text, it.status, it.by, it.refs, it.big, it.bars) },
+    openPoints = r.openPoints, hashtags = r.hashtags, hookVariants = r.hookVariants, titleVariants = r.titleVariants,
+)
 
 // ---------------------------------------------------------------- Ablaufplan
 
@@ -253,4 +261,69 @@ fun Teleprompter(r: CreatorResult, onClose: () -> Unit) {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------- Meine Videos
+
+private val KIND_LABEL = mapOf("story" to "Story", "topic" to "Themen-Analyse", "chat" to "Recherche", "project" to "Projekt")
+
+/** Bibliothek → Videos: alle Creator-Ergebnisse mit Status, Belegprüfung und Überholungs-Hinweis. */
+@Composable
+fun VideosTab(vm: AppViewModel, onOpen: (Long) -> Unit) {
+    var list by remember { mutableStateOf<List<net.jandev.parallax.data.CreatorSummary>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var filter by remember { mutableStateOf("all") }
+    LaunchedEffect(Unit) { vm.creatorOverview().onSuccess { list = it }.onFailure { error = it.message } }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("all" to "Alle", "draft" to "Entwürfe", "published" to "Veröffentlicht").forEach { (k, l) ->
+                FilterChip(filter == k, { filter = k }, label = { Text(l) })
+            }
+        }
+        val items = list?.filter { filter == "all" || it.status == filter }
+        when {
+            error != null -> Text(error!!, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
+            items == null -> androidx.compose.material3.CircularProgressIndicator(Modifier.padding(24.dp))
+            items.isEmpty() -> Text(
+                "Noch keine Videos. „Für Video aufbereiten“ gibt es im Teilen-Menü von Story, Themen-Analyse und Recherche sowie in Projekten.",
+                Modifier.padding(24.dp), color = muted,
+            )
+            else -> androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize()) {
+                items(items.size) { i ->
+                    val v = items[i]
+                    Column(Modifier.fillMaxWidth().clickable { onOpen(v.id) }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text(v.title.ifBlank { "Ohne Titel" }, style = MaterialTheme.typography.titleSmall)
+                        val parts = listOfNotNull(
+                            if (v.status == "published") "Veröffentlicht" + (v.publishedAt?.let { " " + relativeTime(it) } ?: "") else "Entwurf",
+                            KIND_LABEL[v.kind], "${v.secondsEst} s", "${v.cards} Karten", v.verdict?.let { "Einordnung: $it" },
+                            v.createdAt?.let { relativeTime(it) },
+                        )
+                        Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = muted)
+                        if (v.outdated > 0) Text("⚠ ${v.outdated} Aussage(n) durch neuere Analyse überholt", style = MaterialTheme.typography.bodySmall, color = Color(0xFFE0A23A))
+                        else if (v.check == "stale") Text("Fassung geändert – noch nicht erneut geprüft", style = MaterialTheme.typography.bodySmall, color = Color(0xFFE0A23A))
+                        else if (v.problems > 0) Text("${v.problems} Stelle(n) nicht voll belegt", style = MaterialTheme.typography.bodySmall, color = Color(0xFFE0A23A))
+                    }
+                    androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
+        }
+    }
+}
+
+/** Ein bestimmtes Ergebnis öffnen (aus „Meine Videos“ oder einer Benachrichtigung). */
+@Composable
+fun CreatorOutScreen(vm: AppViewModel, outId: Long, onBack: () -> Unit) {
+    var o by remember { mutableStateOf<net.jandev.parallax.data.CreatorOut?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(outId) { vm.creatorGet(outId).onSuccess { o = it }.onFailure { error = it.message } }
+    val x = o
+    if (x == null) {
+        androidx.compose.material3.Scaffold(topBar = { SimpleTopBar("Für Video aufbereiten", onBack) }) { pad ->
+            Box(Modifier.padding(pad).fillMaxSize()) {
+                if (error != null) Text(error!!, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
+                else androidx.compose.material3.CircularProgressIndicator(Modifier.align(Alignment.Center))
+            }
+        }
+    } else CreatorScreen(vm, x.kind, x.refId, onBack, initial = x)
 }

@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
                         "player" -> nav.navigate("player") { launchSingleTop = true }
                         "briefing" -> { if (id > 0) vm.playBriefing(id); nav.navigate("player") { launchSingleTop = true } }
                         "dossier" -> if (id > 0) { vm.openDossier(id); nav.navigate("dossier") }
+                        "creator" -> if (id > 0) nav.navigate("creator_out/$id")
                     }
                 }
                 val claimDraftState = androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
@@ -199,6 +200,7 @@ class MainActivity : ComponentActivity() {
                             onOpenStory = { id -> vm.openStory(id); nav.navigate("story") },
                             onOpenStudy = { id -> nav.navigate("study/$id") },
                             onOpenProject = { id -> nav.navigate("project/$id") },
+                            onOpenVideo = { id -> nav.navigate("creator_out/$id") },
                             onOpenTopic = { id -> vm.openTopic(id); nav.navigate("topic") },
                             onNewTopic = { nav.navigate("topic_new") },
                             onFavoriteFeed = { f -> vm.setFilter(f); nav.popBackStack("feed", inclusive = false) },
@@ -226,6 +228,9 @@ class MainActivity : ComponentActivity() {
                     composable("sources") { SourcesScreen(vm, onBack = { nav.popBackStack() }, onYoutube = { nav.navigate("youtube_login") }, onLogin = { id -> nav.navigate("source_login/$id") }) }
                     composable("source_login/{id}") { e ->
                         net.jandev.parallax.ui.SourceLoginScreen(vm, e.arguments?.getString("id")?.toIntOrNull() ?: -1, onBack = { nav.popBackStack() })
+                    }
+                    composable("creator_out/{id}") { e ->
+                        net.jandev.parallax.ui.CreatorOutScreen(vm, e.arguments?.getString("id")?.toLongOrNull() ?: -1L, onBack = { nav.popBackStack() })
                     }
                     composable("creator/{kind}/{id}") { e ->
                         net.jandev.parallax.ui.CreatorScreen(vm, e.arguments?.getString("kind") ?: "story", e.arguments?.getString("id")?.toLongOrNull() ?: -1L,

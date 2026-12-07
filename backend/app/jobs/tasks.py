@@ -85,6 +85,17 @@ async def merge_stories(timestamp: int) -> None:
     log.info("merged stories: %d", await merge_pass())
 
 
+@app.periodic(cron="23 * * * *")
+@app.task(queue="llm", queueing_lock="creator_updates", pass_context=False)
+async def creator_updates(timestamp: int) -> None:
+    """Veröffentlichte Videos mit neueren Analysen abgleichen (app/creator/update.py); ohne neuere Analyse kein KI-Aufruf."""
+    from app.creator.update import check_published
+
+    n = await check_published()
+    if n:
+        log.info("creator updates: %d verglichen", n)
+
+
 @app.periodic(cron="*/10 * * * *")  # prüft nur; ob analysiert wird, entscheidet der Zeitplan in den Einstellungen
 @app.task(queueing_lock="analyze_stories", pass_context=False)
 async def analyze_stories(timestamp: int) -> None:

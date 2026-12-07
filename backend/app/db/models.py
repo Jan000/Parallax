@@ -583,6 +583,9 @@ class CreatorOutput(Base):
     result: Mapped[dict | None] = mapped_column(JSONB)
     model: Mapped[str | None] = mapped_column(String(64))
     cost_eur: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    status: Mapped[str] = mapped_column(String(12), default="draft", server_default="draft", index=True)  # draft | published
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    freshness: Mapped[dict | None] = mapped_column(JSONB)  # Abgleich mit neueren Analysen (app/creator/update.py)
     created_at: Mapped[datetime] = _now()
 
 

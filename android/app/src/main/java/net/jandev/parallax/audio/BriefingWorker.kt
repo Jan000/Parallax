@@ -38,6 +38,7 @@ class BriefingWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             when (n.type) {
                 "briefing" -> notify(applicationContext, n.id, n.title, n.text, "briefing")
                 "dossier" -> notify(applicationContext, n.id, n.title, n.text, "dossier")
+                "creator" -> notify(applicationContext, n.id, n.title, n.text, "creator")
             }
         }
         return Result.success()
@@ -56,10 +57,11 @@ class BriefingWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         fun notify(ctx: Context, id: Long, title: String, text: String, open: String) {
             if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
             val nm = ctx.getSystemService(NotificationManager::class.java)
-            val channel = if (open == "dossier") "dossiers" else CHANNEL
-            nm.createNotificationChannel(NotificationChannel(channel, if (open == "dossier") "Dossier-Updates" else "Audio-Briefings", NotificationManager.IMPORTANCE_DEFAULT))
+            val channel = when (open) { "dossier" -> "dossiers"; "creator" -> "videos"; else -> CHANNEL }
+            val channelName = when (open) { "dossier" -> "Dossier-Updates"; "creator" -> "Hinweise zu eigenen Videos"; else -> "Audio-Briefings" }
+            nm.createNotificationChannel(NotificationChannel(channel, channelName, NotificationManager.IMPORTANCE_DEFAULT))
             val pi = PendingIntent.getActivity(
-                ctx, (if (open == "dossier") 50000 else 0) + id.toInt(),
+                ctx, (when (open) { "dossier" -> 50000; "creator" -> 70000; else -> 0 }) + id.toInt(),
                 Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN, open).putExtra(MainActivity.EXTRA_ID, id)
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -72,7 +74,7 @@ class BriefingWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                 .setContentIntent(pi)
                 .setAutoCancel(true)
                 .build()
-            NotificationManagerCompat.from(ctx).notify((if (open == "dossier") 3000 else 1000) + (id % 1000).toInt(), n)
+            NotificationManagerCompat.from(ctx).notify((when (open) { "dossier" -> 3000; "creator" -> 5000; else -> 1000 }) + (id % 1000).toInt(), n)
         }
     }
 }

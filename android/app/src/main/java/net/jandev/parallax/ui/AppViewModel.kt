@@ -936,6 +936,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun creatorHistory(kind: String, refId: Long) = runCatching { req().creatorHistory(kind, refId) }
     suspend fun creatorGet(id: Long) = runCatching { req().creatorGet(id) }
     suspend fun creatorDeck(id: Long, fmt: String) = runCatching { req().creatorDeck(id, fmt) }
+    suspend fun creatorOverview() = runCatching { req().creatorOverview() }
+    suspend fun creatorRevise(id: Long, target: String, action: String) =
+        runCatching { req().creatorRevise(id, net.jandev.parallax.data.CreatorReviseIn(target, action)) }.also { refreshCreditBanner() }
+    suspend fun creatorStatus(id: Long, status: String) = runCatching { req().creatorStatus(id, status) }
     suspend fun creatorEdit(id: Long, b: net.jandev.parallax.data.CreatorEditIn) = runCatching { req().creatorEdit(id, b) }
     suspend fun creatorRecheck(id: Long, neutrality: Boolean) = runCatching { req().creatorRecheck(id, neutrality) }.also { refreshCreditBanner() }
     suspend fun creatorSettings() = runCatching { req().creatorSettings() }

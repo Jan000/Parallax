@@ -40,6 +40,28 @@ data class CreatorCardIn(val text: String, val status: String, val by: String, v
 data class CreatorEditIn(
     val title: String, val hook: String, val segments: List<CreatorSegmentIn>, val outro: String,
     val cards: List<CreatorCardIn>, val openPoints: List<String>, val hashtags: List<String>,
+    val hookVariants: List<String>, val titleVariants: List<String>,
+)
+
+@Serializable
+data class CreatorReviseIn(val target: String, val action: String)
+
+@Serializable
+data class CreatorStatusIn(val status: String)
+
+@Serializable
+data class CreatorOutdated(val statement: String = "", val problem: String = "", val now: String = "")
+
+/** Abgleich eines veröffentlichten Videos mit neueren Analysen (Server: app/creator/update.py). */
+@Serializable
+data class CreatorFreshness(val checkedAt: String? = null, val outdated: List<CreatorOutdated> = emptyList(), val correction: String = "", val foundAt: String? = null)
+
+/** Eintrag in „Meine Videos“ (GET /creator/overview). */
+@Serializable
+data class CreatorSummary(
+    val id: Long, val kind: String, val refId: Long, val title: String = "", val words: Int = 0, val secondsEst: Int = 0,
+    val status: String = "draft", val publishedAt: String? = null, val createdAt: String? = null, val cards: Int = 0,
+    val check: String? = null, val problems: Int = 0, val outdated: Int = 0, val verdict: String? = null,
 )
 
 @Serializable
@@ -97,13 +119,18 @@ data class CreatorResult(
     val check: CreatorCheck? = null,
     val verdict: CreatorVerdict? = null,
     val openPoints: List<String> = emptyList(),
+    val hookVariants: List<String> = emptyList(),
+    val titleVariants: List<String> = emptyList(),
     val plan: List<CreatorPlanRow> = emptyList(),
     val platforms: CreatorPlatforms? = null,
     val editedAt: String? = null,
 )
 
 @Serializable
-data class CreatorOut(val id: Long, val kind: String, val refId: Long, val result: CreatorResult? = null, val model: String? = null, val costEur: Double = 0.0, val createdAt: String? = null)
+data class CreatorOut(
+    val id: Long, val kind: String, val refId: Long, val result: CreatorResult? = null, val model: String? = null, val costEur: Double = 0.0,
+    val createdAt: String? = null, val status: String = "draft", val publishedAt: String? = null, val freshness: CreatorFreshness? = null,
+)
 
 /** Creator-Profil (Server: /settings/creator). Ohne Defaults, damit immer alle Felder gesendet werden. */
 @Serializable

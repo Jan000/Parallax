@@ -82,4 +82,14 @@ async def notifications(since: datetime | None = None, s: AsyncSession = Depends
                               .order_by(Briefing.created_at))).all():
         out.append({"type": "briefing", "id": b.id, "title": "Dein Briefing ist bereit", "text": f"{b.title or 'Briefing'} · ca. {b.minutes} Min.",
                     "at": b.created_at})
+    # Veröffentlichte Videos, die durch eine neuere Analyse überholt sind (app/creator/update.py)
+    from app.db.models import CreatorOutput
+
+    for x in (await s.scalars(select(CreatorOutput).where(CreatorOutput.status == "published", CreatorOutput.freshness.is_not(None)))).all():
+        found = (x.freshness or {}).get("found_at")
+        if found and datetime.fromisoformat(found) > since:
+            n = len(x.freshness.get("outdated") or [])
+            out.append({"type": "creator", "id": x.id, "title": "Dein Video ist teilweise überholt",
+                        "text": f"„{(x.result or {}).get('title', '')}“: {n} Aussage{'n' if n != 1 else ''} – Update-Kommentar vorbereitet.",
+                        "at": datetime.fromisoformat(found)})
     return {"now": datetime.now(UTC), "items": out}

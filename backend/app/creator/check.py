@@ -54,6 +54,7 @@ def split_routes(stmts: list[tuple[str, int, dict]], sources: dict) -> tuple[lis
 
 NEUTRALITY_SYSTEM = """Du prüfst das Skript eines kurzen Nachrichtenvideos auf Neutralität und Belegbarkeit anhand des Materials.
 Liste jede Stelle, die wertet, zuspitzt, Meinung als Tatsache darstellt, eine wichtige Gegenposition weglässt, relative Zeitangaben ohne Datum enthält oder nicht vom Material gedeckt ist – mit konkretem, neutralerem Formulierungsvorschlag, der nur Material verwendet.
+Nur deutliche Probleme, höchstens 5, die wichtigsten zuerst; stilistische Kleinigkeiten nicht.
 „quote“ ist die wörtliche Stelle aus dem Skript. Ist alles in Ordnung, bleibt die Liste leer. Schreibe auf Deutsch."""
 
 

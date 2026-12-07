@@ -117,3 +117,27 @@ def test_plan_srt_platforms():
     assert "Stand 07.12.2026" in pt["pinned"] and len(pt["pinned"]) < 200
     r = refresh(dict(out))
     assert r["words"] > 10 and r["plan"] and r["platforms"]["tiktok"]
+
+
+def test_revise_prompts_and_apply():
+    from app.creator.generate import RevisedPart, ScriptOut, Segment, apply_revision, revise_prompts
+
+    r = {"material": "Material…", "hook": "H", "outro": "O", "sources": {"S1": {}, "S2": {}},
+         "segments": [{"text": "A", "refs": ["S1"], "card": 1}, {"text": "B", "refs": ["S2"], "card": None}]}
+    system, user, schema = revise_prompts(r, "seg:1", "gegenposition")
+    assert schema is RevisedPart and "Segment 2" in user and "Gegenposition" in system
+    out = apply_revision(r, "seg:1", RevisedPart(text="B neu", refs=["S1", "S9"]))
+    assert out["segments"][1] == {"text": "B neu", "refs": ["S1"], "card": None} and r["segments"][1]["text"] == "B"
+    out = apply_revision(r, "hook", RevisedPart(text="H2"))
+    assert out["hook"] == "H2"
+    _s, _u, schema = revise_prompts(r, "all", "kuerzer")
+    assert schema is ScriptOut
+    out = apply_revision(r, "all", ScriptOut(hook="h", outro="o", segments=[Segment(text="x", refs=["S2", "S7"])]))
+    assert out["segments"] == [{"text": "x", "refs": ["S2"], "card": 1}]  # Kartenzuordnung bleibt
+
+
+def test_video_statements():
+    from app.creator.update import video_statements
+
+    txt = video_statements({"segments": [{"text": "A"}], "cards": [{"status": "belegt", "text": "K", "big": "42"}]})
+    assert txt == "- A\n- Karte (belegt): 42 K"

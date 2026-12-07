@@ -58,7 +58,7 @@ private val STATUS_COLOR = mapOf("belegt" to Color(0xFF5DAE6B), "umstritten" to 
 /** Creator-Modus: Sprechskript 30/60/90 s, Faktenkarten als Bilder, Quellenblock, Neutralitätscheck eines eigenen Skripts. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Unit) {
+fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Unit, initial: CreatorOut? = null) {
     val ctx = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
@@ -70,7 +70,7 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var out by remember { mutableStateOf<CreatorOut?>(null) }
+    var out by remember { mutableStateOf(initial) }
     var withSources by rememberSaveable { mutableStateOf(false) }
     var profile by remember { mutableStateOf<net.jandev.parallax.data.CreatorSettings?>(null) }
     var showProfile by remember { mutableStateOf(false) }
@@ -80,6 +80,19 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
     var editing by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var prompter by remember { mutableStateOf(false) }
+    var revising by remember { mutableStateOf<String?>(null) }
+    fun revise(id: Long, target: String, action: String) {
+        if (revising != null) return
+        revising = target
+        scope.launch {
+            vm.creatorRevise(id, target, action).onSuccess { out = it }
+                .onFailure { e -> android.widget.Toast.makeText(ctx, e.message, android.widget.Toast.LENGTH_LONG).show() }
+            revising = null
+        }
+    }
+    fun save(id: Long, body: net.jandev.parallax.data.CreatorEditIn) = scope.launch {
+        vm.creatorEdit(id, body).onSuccess { out = it }.onFailure { e -> android.widget.Toast.makeText(ctx, e.message, android.widget.Toast.LENGTH_LONG).show() }
+    }
     LaunchedEffect(Unit) {
         vm.creatorSettings().onSuccess { p ->
             if (profile == null && out == null) { seconds = p.creatorSeconds; tone = p.creatorTone }
@@ -165,6 +178,9 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
             val r = out?.result ?: return@Column
             val o = out!!
             Text(r.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 20.dp))
+            if (r.titleVariants.isNotEmpty()) VariantRow("Andere Titel", r.titleVariants) { v ->
+                save(o.id, editOf(r).copy(title = v, titleVariants = r.titleVariants.map { if (it == v) r.title else it }))
+            }
             Text("${r.words} Wörter · ca. ${r.secondsEst} s · ${modelName(o.model ?: "")} · ${euro(o.costEur + (r.check?.costEur ?: 0.0), 3)}" +
                 (if (r.shortened) " · automatisch gekürzt" else ""), style = MaterialTheme.typography.bodySmall, color = muted)
             r.stand?.let { Text("Stand des Materials: ${absoluteTime(it)}", style = MaterialTheme.typography.bodySmall, color = muted) }
@@ -174,8 +190,10 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                     scope.launch { vm.creatorRecheck(o.id, true).onSuccess { out = it }.onFailure { error = it.message } }
                 }, modifier = Modifier.padding(top = 4.dp)) { Text("Meine Fassung prüfen (Belege + Neutralität, < 1 Cent)") }
             }
+            PublishRow(o) { st -> scope.launch { vm.creatorStatus(o.id, st).onSuccess { out = it } } }
+            o.freshness?.takeIf { it.outdated.isNotEmpty() }?.let { fr -> OutdatedCard(fr) { l, txt -> copy(l, txt) } }
             if (prompter) Teleprompter(r) { prompter = false }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                 androidx.compose.material3.Button(onClick = { prompter = true }) { Text("Teleprompter") }
                 OutlinedButton(onClick = { vm.listenText(r.title, r.script) }) { Text("Probe hören") }
                 if (!editing) OutlinedButton(onClick = { editing = true }) { Text("Bearbeiten") }
@@ -211,15 +229,28 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
             }
             val script = if (withSources) r.scriptWithSources else r.script
             if (r.segments.isEmpty()) SelectionContainer { Text(script, style = MaterialTheme.typography.bodyLarge) }
-            else SelectionContainer {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (r.hook.isNotBlank()) Text(r.hook, style = MaterialTheme.typography.bodyLarge)
-                    r.segments.forEachIndexed { i, seg ->
-                        val chk = r.check?.segments?.getOrNull(i)
-                        val src = if (withSources) seg.refs.mapNotNull { r.sources[it]?.name }.distinct().joinToString(", ").takeIf { it.isNotEmpty() }?.let { " [$it]" } ?: "" else ""
-                        CheckedText(seg.text + src, chk)
+            else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Tippen auf einen Abschnitt: kürzer, einfacher oder mit Gegenposition (Haiku, < 1 Cent).", style = MaterialTheme.typography.bodySmall, color = muted)
+                if (r.hook.isNotBlank()) RevisablePart(r.hook, null, revising == "hook", HOOK_ACTIONS, locked = revising != null) { a -> revise(o.id, "hook", a) }
+                if (r.hookVariants.isNotEmpty()) VariantRow("Andere Einstiege", r.hookVariants) { v ->
+                    save(o.id, editOf(r).copy(hook = v, hookVariants = r.hookVariants.map { if (it == v) r.hook else it }))
+                }
+                r.segments.forEachIndexed { i, seg ->
+                    val chk = r.check?.segments?.getOrNull(i)
+                    val src = if (withSources) seg.refs.mapNotNull { r.sources[it]?.name }.distinct().joinToString(", ").takeIf { it.isNotEmpty() }?.let { " [$it]" } ?: "" else ""
+                    RevisablePart(seg.text + src, chk, revising == "seg:$i", SEG_ACTIONS, locked = revising != null) { a -> revise(o.id, "seg:$i", a) }
+                }
+                if (r.outro.isNotBlank()) RevisablePart(r.outro, null, revising == "outro", SEG_ACTIONS.take(2), locked = revising != null) { a -> revise(o.id, "outro", a) }
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Ganzes Skript:", style = MaterialTheme.typography.labelMedium, color = muted, modifier = Modifier.align(Alignment.CenterVertically))
+                    SEG_ACTIONS.forEach { (k, l) ->
+                        androidx.compose.material3.AssistChip(onClick = { revise(o.id, "all", k) }, enabled = revising == null, label = { Text(l) })
                     }
-                    if (r.outro.isNotBlank()) Text(r.outro, style = MaterialTheme.typography.bodyLarge)
+                }
+                if (revising != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.height(16.dp).width(16.dp), strokeWidth = 2.dp)
+                    Text("  Überarbeite …", style = MaterialTheme.typography.bodySmall, color = muted)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
@@ -395,6 +426,72 @@ private fun CheckBanner(c: net.jandev.parallax.data.CreatorCheck?) {
     Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (c.status == "pending") CircularProgressIndicator(Modifier.padding(end = 8.dp).height(16.dp).width(16.dp), strokeWidth = 2.dp)
         Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+    }
+}
+
+private val SEG_ACTIONS = listOf("kuerzer" to "Kürzer", "einfacher" to "Einfacher", "gegenposition" to "Gegenposition")
+private val HOOK_ACTIONS = listOf("einstieg" to "Anderer Einstieg", "kuerzer" to "Kürzer", "einfacher" to "Einfacher")
+
+/** Abschnitt mit Menü zur Nachbesserung. */
+@Composable
+private fun RevisablePart(text: String, chk: net.jandev.parallax.data.CreatorCheckItem?, busy: Boolean, actions: List<Pair<String, String>>,
+                          locked: Boolean = false, onAction: (String) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        Column(Modifier.clickable(enabled = !busy && !locked) { menu = true }.then(if (busy) Modifier.background(Color(0x22E0A23A)) else Modifier)) {
+            CheckedText(text, chk)
+        }
+        androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            actions.forEach { (k, l) -> androidx.compose.material3.DropdownMenuItem(text = { Text(l) }, onClick = { menu = false; onAction(k) }) }
+        }
+    }
+}
+
+/** Alternativen (Titel, Einstieg) zum Übernehmen per Tipp. */
+@Composable
+private fun VariantRow(label: String, variants: List<String>, onPick: (String) -> Unit) {
+    Column(Modifier.padding(vertical = 4.dp)) {
+        Text("$label – tippen zum Übernehmen:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        variants.forEach { v ->
+            Text("› $v", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxWidth().clickable { onPick(v) }.padding(vertical = 4.dp))
+        }
+    }
+}
+
+/** Entwurf/veröffentlicht: Veröffentlichte Videos gleicht Parallax 30 Tage lang mit neueren Analysen ab. */
+@Composable
+private fun PublishRow(o: CreatorOut, onStatus: (String) -> Unit) {
+    val published = o.status == "published"
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(if (published) "Veröffentlicht" + (o.publishedAt?.let { " am ${absoluteTime(it)}" } ?: "") else "Entwurf", style = MaterialTheme.typography.bodyMedium)
+            Text("Veröffentlichte Videos gleicht Parallax 30 Tage lang mit neueren Analysen ab und meldet überholte Aussagen.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(published, { onStatus(if (it) "published" else "draft") })
+    }
+}
+
+/** Hinweis: neuere Analyse überholt Aussagen des Videos – mit vorbereitetem Update-Kommentar. */
+@Composable
+private fun OutdatedCard(fr: net.jandev.parallax.data.CreatorFreshness, copy: (String, String) -> Unit) {
+    androidx.compose.material3.Card(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Amber2.copy(alpha = 0.14f)),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("⚠ Teilweise überholt" + (fr.checkedAt?.let { " (Stand ${absoluteTime(it)})" } ?: ""), style = MaterialTheme.typography.titleSmall, color = Amber2)
+            fr.outdated.forEach { od ->
+                Text("„${od.statement}“", style = MaterialTheme.typography.bodySmall)
+                Text("${od.problem} Jetzt: ${od.now}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (fr.correction.isNotBlank()) {
+                Text("Update-Kommentar:", style = MaterialTheme.typography.labelMedium)
+                Text(fr.correction, style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = { copy("Update-Kommentar", fr.correction) }) { Text("Kommentar kopieren") }
+            }
+        }
     }
 }
 
