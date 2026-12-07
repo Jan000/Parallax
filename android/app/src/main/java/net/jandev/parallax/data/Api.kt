@@ -108,6 +108,7 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun explain(b: ExplainIn): ExplainOut = post("/explain", b)
     suspend fun creatorPreview(b: CreatorIn): CreatorPreview = post("/creator/preview", b)
     suspend fun creatorCreate(b: CreatorIn): CreatorOut = post("/creator", b)
+    suspend fun creatorGet(id: Long): CreatorOut = get("/creator/$id")
     suspend fun creatorHistory(kind: String, refId: Long): List<CreatorOut> = get("/creator", mapOf("kind" to kind, "ref_id" to refId.toString()))
     suspend fun projects(): List<ProjectSummary> = get("/projects")
     suspend fun project(id: Long): ProjectDetail = get("/projects/$id")

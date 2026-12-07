@@ -6,8 +6,40 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class CreatorIn(val kind: String, val refId: Long, val seconds: Int, val tone: String, val ownScript: String?, val model: String?, val overrideBudget: Boolean)
 
+/** Stand eines Material-Teils (Story-/Themen-Analyse, Gespräch). */
 @Serializable
-data class CreatorPreview(val title: String = "", val sources: Int = 0, val defaultModel: String = "", val quotes: List<Quote> = emptyList(), val apiKeyConfigured: Boolean = true)
+data class CreatorBasis(
+    val kind: String = "", val id: Long = 0, val analyzedAt: String? = null, val model: String? = null,
+    val newArticles: Int = 0, val newSources: Int = 0, val newerAnalysis: Boolean = false, val articles: Int = 0, val sources: Int = 0,
+)
+
+@Serializable
+data class CreatorPreview(
+    val title: String = "", val sources: Int = 0, val defaultModel: String = "", val quotes: List<Quote> = emptyList(),
+    val apiKeyConfigured: Boolean = true, val basis: List<CreatorBasis> = emptyList(),
+)
+
+@Serializable
+data class CreatorSegment(val text: String = "", val refs: List<String> = emptyList())
+
+/** Ergebnis der Belegprüfung einer Aussage (null = nicht geprüft). */
+@Serializable
+data class CreatorCheckItem(val verdict: String = "", val note: String? = null, val quote: String? = null)
+
+@Serializable
+data class CreatorCheck(
+    val status: String = "",
+    val segments: List<CreatorCheckItem?> = emptyList(),
+    val cards: List<CreatorCheckItem?> = emptyList(),
+    val summary: Map<String, Int> = emptyMap(),
+    val costEur: Double = 0.0,
+)
+
+@Serializable
+data class CreatorSource(val name: String = "", val title: String? = null, val url: String? = null, val date: String? = null)
+
+@Serializable
+data class CreatorVerdict(val claim: String = "", val rating: String = "", val summary: String = "")
 
 @Serializable
 data class CreatorCard(val text: String, val status: String, val by: String = "", val refs: List<String> = emptyList())
@@ -19,6 +51,8 @@ data class CreatorIssue(val quote: String, val problem: String, val suggestion: 
 data class CreatorResult(
     val title: String = "",
     val hook: String = "",
+    val segments: List<CreatorSegment> = emptyList(),
+    val outro: String = "",
     val script: String = "",
     val scriptWithSources: String = "",
     val cards: List<CreatorCard> = emptyList(),
@@ -28,6 +62,11 @@ data class CreatorResult(
     val description: String = "",
     val words: Int = 0,
     val secondsEst: Int = 0,
+    val sources: Map<String, CreatorSource> = emptyMap(),
+    val stand: String? = null,
+    val shortened: Boolean = false,
+    val check: CreatorCheck? = null,
+    val verdict: CreatorVerdict? = null,
 )
 
 @Serializable

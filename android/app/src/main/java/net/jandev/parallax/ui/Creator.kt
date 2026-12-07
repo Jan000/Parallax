@@ -1,6 +1,7 @@
 package net.jandev.parallax.ui
 
 import android.content.ClipData
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -73,6 +74,16 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
     var withSources by rememberSaveable { mutableStateOf(false) }
     fun req(model: String?, override: Boolean) = CreatorIn(kind, refId, seconds, tone, own.trim().takeIf { checkOwn && it.isNotEmpty() }, model, override)
     LaunchedEffect(kind, refId) { vm.creatorHistory(kind, refId).onSuccess { h -> if (out == null) out = h.firstOrNull() } }
+    // Belegprüfung läuft im Hintergrund: Ergebnis nachladen, bis sie fertig ist (höchstens ca. 3 Minuten)
+    val checkPending = out?.result?.check?.status == "pending"
+    LaunchedEffect(out?.id, checkPending) {
+        val id = out?.id ?: return@LaunchedEffect
+        var n = 0
+        while (checkPending && n++ < 60) {
+            kotlinx.coroutines.delay(3000)
+            vm.creatorGet(id).onSuccess { if (it.result?.check?.status != "pending") { out = it; return@LaunchedEffect } }
+        }
+    }
     LaunchedEffect(seconds, tone, checkOwn) {
         preview = null; error = null
         vm.creatorPreview(req(null, false)).onSuccess { preview = it }.onFailure { error = it.message }
@@ -111,6 +122,7 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                 else -> {
                     val sel = selected ?: p.defaultModel
                     Text("Material: ${p.title} · ${p.sources} Quellen", style = MaterialTheme.typography.bodySmall, color = muted)
+                    p.basis.forEach { b -> CreatorBasisStamp(b) }
                     ModelQuotePicker(p.quotes, sel, p.defaultModel) { selected = it }
                     StartAnalysisButton(p.quotes.firstOrNull { it.model == sel }, p.apiKeyConfigured, busy = busy, verb = "erstellen", busyLabel = "Erstelle …") { override ->
                         busy = true; error = null
@@ -126,7 +138,10 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
             val r = out?.result ?: return@Column
             val o = out!!
             Text(r.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 20.dp))
-            Text("${r.words} Wörter · ca. ${r.secondsEst} s · ${modelName(o.model ?: "")} · ${euro(o.costEur, 3)}", style = MaterialTheme.typography.bodySmall, color = muted)
+            Text("${r.words} Wörter · ca. ${r.secondsEst} s · ${modelName(o.model ?: "")} · ${euro(o.costEur + (r.check?.costEur ?: 0.0), 3)}" +
+                (if (r.shortened) " · automatisch gekürzt" else ""), style = MaterialTheme.typography.bodySmall, color = muted)
+            r.stand?.let { Text("Stand des Materials: ${absoluteTime(it)}", style = MaterialTheme.typography.bodySmall, color = muted) }
+            CheckBanner(r.check)
 
             if (r.neutrality.isNotEmpty()) {
                 SectionLabel("Dein Skript – Hinweise")
@@ -145,7 +160,18 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                 Switch(withSources, { withSources = it })
             }
             val script = if (withSources) r.scriptWithSources else r.script
-            SelectionContainer { Text(script, style = MaterialTheme.typography.bodyLarge) }
+            if (r.segments.isEmpty()) SelectionContainer { Text(script, style = MaterialTheme.typography.bodyLarge) }
+            else SelectionContainer {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (r.hook.isNotBlank()) Text(r.hook, style = MaterialTheme.typography.bodyLarge)
+                    r.segments.forEachIndexed { i, seg ->
+                        val chk = r.check?.segments?.getOrNull(i)
+                        val src = if (withSources) seg.refs.mapNotNull { r.sources[it]?.name }.distinct().joinToString(", ").takeIf { it.isNotEmpty() }?.let { " [$it]" } ?: "" else ""
+                        CheckedText(seg.text + src, chk)
+                    }
+                    if (r.outro.isNotBlank()) Text(r.outro, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                 OutlinedButton(onClick = { copy("Skript", script) }) { Text("Kopieren") }
                 OutlinedButton(onClick = { shareText(ctx, r.title, script) }) { Text("Teilen") }
@@ -170,6 +196,9 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                             },
                         )
                         Text(c.status, style = MaterialTheme.typography.labelSmall, color = STATUS_COLOR[c.status] ?: muted)
+                        r.check?.cards?.getOrNull(i)?.takeIf { it.verdict != "belegt" }?.let { ck ->
+                            Text("⚠ ${VERDICT_LABEL[ck.verdict] ?: ck.verdict}" + (ck.note?.let { ": $it" } ?: ""), style = MaterialTheme.typography.labelSmall, color = Amber2, maxLines = 4)
+                        }
                     }
                 }
             }
@@ -183,6 +212,61 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
             Text("KI-gestützt aus geprüftem Material erstellt – vor dem Veröffentlichen gegenlesen.", style = MaterialTheme.typography.labelSmall, color = muted,
                 modifier = Modifier.padding(vertical = 16.dp))
         }
+    }
+}
+
+private val Amber2 = Color(0xFFE0A23A)
+private val VERDICT_LABEL = mapOf(
+    "teilweise" to "nur teilweise belegt", "nicht_belegt" to "nicht belegt", "widerspricht" to "Quelle widerspricht", "zitat_fehlt" to "Beleg nicht gefunden",
+)
+
+/** Stand des Materials vor dem Erzeugen (wie überall in der App: Alter, Modell, seither neue Artikel). */
+@Composable
+private fun CreatorBasisStamp(b: net.jandev.parallax.data.CreatorBasis) {
+    val at = b.analyzedAt ?: return
+    when (b.kind) {
+        "story", "topic" -> AnalysisStamp(
+            label = if (b.kind == "story") "Story-Analyse" else "Themen-Analyse", analyzedAt = at, model = b.model,
+            basis = "${b.articles} Artikel aus ${b.sources} Quellen", newCount = b.newArticles, newSources = b.newSources,
+            newerHint = if (b.newerAnalysis) "Es gibt eine neuere Analyse zu diesem Thema." else null,
+            extra = if (b.newArticles > 0 || b.newerAnalysis) "Tipp: Analyse erst aktualisieren, damit das Video den neuesten Stand zeigt." else null,
+        )
+        else -> Text("Recherche vom ${absoluteTime(at)} · ${relativeTime(at)}", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+/** Zusammenfassung der Belegprüfung des fertigen Skripts und der Karten. */
+@Composable
+private fun CheckBanner(c: net.jandev.parallax.data.CreatorCheck?) {
+    c ?: return
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val checked = c.summary["checked"] ?: 0
+    val problems = c.summary["problems"] ?: 0
+    val (text, color) = when (c.status) {
+        "pending" -> "Belegprüfung läuft … (Skript und Karten werden gegen die Quellen geprüft)" to muted
+        "budget" -> "Belegprüfung übersprungen: Tagesbudget der Prüfung erreicht" to Amber2
+        "off" -> "Belegprüfung ist ausgeschaltet" to muted
+        "error" -> "Belegprüfung fehlgeschlagen" to Amber2
+        else -> if (problems == 0) "✓ Belegprüfung: alle $checked Aussagen in den Quellen gefunden" to Color(0xFF5DAE6B)
+        else "⚠ Belegprüfung: $problems von $checked Aussagen nicht voll belegt – unten markiert, vor dem Posten anpassen" to Amber2
+    }
+    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (c.status == "pending") CircularProgressIndicator(Modifier.padding(end = 8.dp).height(16.dp).width(16.dp), strokeWidth = 2.dp)
+        Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+    }
+}
+
+/** Skript-Abschnitt, bei Problemen der Belegprüfung farbig markiert mit Hinweis. */
+@Composable
+private fun CheckedText(text: String, chk: net.jandev.parallax.data.CreatorCheckItem?) {
+    val bad = chk != null && chk.verdict != "belegt"
+    Column(
+        if (bad) Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Amber2.copy(alpha = 0.12f)).padding(8.dp) else Modifier,
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyLarge)
+        if (bad) Text("⚠ ${VERDICT_LABEL[chk!!.verdict] ?: chk.verdict}" + (chk.note?.let { ": $it" } ?: ""),
+            style = MaterialTheme.typography.bodySmall, color = Amber2, modifier = Modifier.padding(top = 4.dp))
     }
 }
 

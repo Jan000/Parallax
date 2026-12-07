@@ -58,11 +58,13 @@ SYSTEM_PROMPT = """Du hilfst Creatorinnen und Creatorn, die in kurzen Videos (Ti
 Regeln:
 - Verwende nur das gelieferte Material. Als Tatsache darfst du nur darstellen, was dort als belegt markiert ist. Behauptungen und Meinungen nur mit Urheber („laut …“, „X sagt …“).
 - Neutral: keine Wertung von Parteien, Personen oder Medien; unterschiedliche Sichtweisen fair nebeneinander. Keine Zuspitzung, kein Clickbait, keine Angst- oder Empörungssprache – trotzdem verständlich und lebendig.
-- Verständlich ohne Vorwissen: kurze Sätze, Fachbegriffe kurz erklären, Zahlen gerundet und mit Bezug.
-- Länge: Das gesprochene Skript (hook + segments + outro) hat höchstens {words} Wörter (≈ {seconds} Sekunden).
-- Jede Sachaussage in segments bekommt ihre Quellen-IDs (S1 …). Erfinde keine IDs und keine Links.
+- Kennzeichnungen im Material beachten: „NICHT belegt“ nie verwenden; „nur teilweise belegt“ nur vorsichtig und mit der Einschränkung aus dem Prüfhinweis; „ungeprüft“ nur mit Quellennennung („laut …“). Bei Behauptungen mit nicht belegter Zuschreibung nicht behaupten, dass diese Person das gesagt hat.
+- Verständlich ohne Vorwissen: kurze Sätze, Fachbegriffe kurz erklären, Zahlen gerundet und mit Bezug. Beim Runden darf sich die Aussage nicht ändern.
+- Zeitlos verständlich: Videos werden noch Tage später gesehen. Keine relativen Zeitangaben („gestern“, „am Dienstag“, „nächste Woche“, „zwei Tage vor …“) – immer mit Datum („am 8. Dezember“). Der Stand des Materials steht oben.
+- Länge: Das gesprochene Skript (hook + segments + outro) hat HÖCHSTENS {words} Wörter (≈ {seconds} Sekunden bei ruhigem Sprechtempo), etwa {segments} Segmente. Zähle nach; lieber etwas kürzer.
+- Jede Sachaussage in segments bekommt ihre Quellen-IDs (S1 …). Erfinde keine IDs und keine Links. hook und outro enthalten keine Sachaussagen, die nicht auch in einem Segment mit Quelle stehen.
 - Tonfall: {tone}.
-- Faktenkarten: je eine prägnante Aussage; Status ehrlich (belegt / umstritten / unklar / meinung).
+- Faktenkarten: je eine prägnante Aussage; Status ehrlich (belegt / umstritten / unklar / meinung). Jede Karte wird auch allein als Bild geteilt und muss ohne Video verständlich sein: volle Namen mit Funktion oder Partei, Ort bzw. Land, Datum ausgeschrieben, kein „er“, „dort“, „die Wahl“ ohne Bezug.
 - Schreibe auf Deutsch."""
 
 NEUTRALITY_PROMPT = """
@@ -72,27 +74,83 @@ Skript des Nutzers:
 """
 
 
+def _de_dt(d: datetime | None) -> str:
+    if not d:
+        return "unbekanntem Datum"
+    d = d.astimezone()
+    return f"{WEEKDAYS[d.weekday()]}, {d:%d.%m.%Y}"
+
+
+WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
+
+
 class Material:
     def __init__(self) -> None:
         self.title = ""
         self.lines: list[str] = []
-        self.sources: dict[str, dict] = {}  # S-ID → {name, title, url, date}
+        self.sources: dict[str, dict] = {}  # S-ID → {name, title, url, date, article_id?}
         self._by_key: dict[str, str] = {}
+        self.stand: datetime | None = None  # jüngster Stand des Materials (Analyse bzw. Antwort)
+        self.parts: list[dict] = []  # Herkunft: {kind, id, analysis_id?, analyzed_at, model}
+        self.chats: list[int] = []  # Gespräche, deren gelesenes Material für die Prüfung zählt
+        self.verdict: dict | None = None  # Behauptungsprüfung: {claim, rating, summary}
 
-    def src(self, key: str, name: str, title: str | None, url: str | None, date: datetime | None) -> str:
+    def src(self, key: str, name: str, title: str | None, url: str | None, date: datetime | None, article_id: int | None = None) -> str:
         if key in self._by_key:
             return self._by_key[key]
         sid = f"S{len(self.sources) + 1}"
         self._by_key[key] = sid
         self.sources[sid] = {"name": name, "title": title, "url": url, "date": date.date().isoformat() if date else None}
+        if article_id:
+            self.sources[sid]["article_id"] = article_id
         return sid
+
+    def seen(self, kind: str, ref: int, at: datetime | None, model: str | None = None, analysis_id: int | None = None) -> None:
+        if at and (self.stand is None or at > self.stand):
+            self.stand = at
+        self.parts.append({"kind": kind, "id": ref, "analysis_id": analysis_id, "analyzed_at": at.isoformat() if at else None, "model": model})
 
 
 async def _article_sources(s, m: Material, ids: list[int]) -> dict[int, str]:
     if not ids:
         return {}
     rows = (await s.execute(select(Article, Source.name).join(Source, Source.id == Article.source_id).where(Article.id.in_(ids)))).all()
-    return {a.id: m.src(f"a{a.id}", name, a.title, a.url_canonical, a.published_at or a.fetched_at) for a, name in rows}
+    return {a.id: m.src(f"a{a.id}", name, a.title, a.url_canonical, a.published_at or a.fetched_at, a.id) for a, name in rows}
+
+
+def fact_status(check: dict | None, verified: bool) -> str:
+    """Kennzeichnung eines Fakts nach der Belegprüfung (app/verify/evidence.py)."""
+    if not verified:
+        return "ungeprüft – nur mit Quellennennung („laut …“)"
+    v = (check or {}).get("verdict")
+    if v == "belegt":
+        return "belegt"
+    if v == "teilweise":
+        note = (check or {}).get("note")
+        return "nur teilweise belegt – vorsichtig formulieren" + (f"; Prüfhinweis: {note}" if note else "")
+    return "NICHT belegt – nicht verwenden"
+
+
+def attribution_status(check: dict | None, verified: bool) -> str:
+    """Zuschreibung einer Behauptung/Meinung: steht in der Quelle, dass genau diese Person das sagt?"""
+    if not verified:
+        return ""
+    v = (check or {}).get("verdict")
+    if v == "belegt":
+        return ""
+    if v == "teilweise":
+        note = (check or {}).get("note")
+        return " (Zuschreibung nur teilweise belegt – vorsichtig" + (f"; Prüfhinweis: {note}" if note else "") + ")"
+    return " (Zuschreibung NICHT belegt – nicht verwenden)"
+
+
+def _checks(verification: dict | None) -> tuple[dict, bool]:
+    v = verification or {}
+    return v.get("items") or {}, v.get("status") in ("ok", "partial")
+
+
+def _at(lst: list, i: int) -> dict | None:
+    return lst[i] if i < len(lst) else None
 
 
 def _refs(it: dict, amap: dict[int, str]) -> str:
@@ -107,17 +165,17 @@ async def _story(s, m: Material, story_id: int) -> None:
     m.title = m.title or an.neutral_headline
     ids = {a for sec in (an.facts, an.claims, an.opinions, an.framing) for it in (sec or []) for a in (it.get("article_ids") or [])}
     amap = await _article_sources(s, m, sorted(ids))
-    checks = (an.verification or {}).get("items", {})
-    m.lines.append(f"## Story: {an.neutral_headline}\n{an.summary or ''}")
-    fact_checks = checks.get("facts") or []
+    checks, verified = _checks(an.verification)
+    m.seen("story", story_id, an.created_at, an.model, an.id)
+    m.lines.append(f"## Story: {an.neutral_headline} (Analyse vom {_de_dt(an.created_at)})\n{an.summary or ''}")
     for i, f in enumerate(an.facts or []):
-        v = fact_checks[i].get("verdict") if i < len(fact_checks) else None
-        status = "belegt" if v in (None, "belegt") else ("teilweise belegt – vorsichtig formulieren" if v == "teilweise" else "NICHT belegt – nicht verwenden")
-        m.lines.append(f"- Fakt ({status}): {f.get('text')}{_refs(f, amap)}")
-    for c in an.claims or []:
-        m.lines.append(f"- Behauptung von {c.get('by')}: {c.get('text')}{_refs(c, amap)}")
-    for o in an.opinions or []:
-        m.lines.append(f"- Meinung von {o.get('by')}: {o.get('text')}{_refs(o, amap)}")
+        m.lines.append(f"- Fakt ({fact_status(_at(checks.get('facts') or [], i), verified)}): {f.get('text')}{_refs(f, amap)}")
+    for i, c in enumerate(an.claims or []):
+        st = attribution_status(_at(checks.get("claims") or [], i), verified)
+        m.lines.append(f"- Behauptung von {c.get('by')}{st}: {c.get('text')}{_refs(c, amap)}")
+    for i, o in enumerate(an.opinions or []):
+        st = attribution_status(_at(checks.get("opinions") or [], i), verified)
+        m.lines.append(f"- Meinung von {o.get('by')}{st}: {o.get('text')}{_refs(o, amap)}")
     bubbles = {b.slug: b.name for b in (await s.scalars(select(Bubble))).all()}
     for fr in an.framing or []:
         m.lines.append(f"- Darstellung {bubbles.get(fr.get('bubble'), fr.get('bubble'))}: {fr.get('emphasis')} (Ton: {fr.get('tone')}){_refs(fr, amap)}")
@@ -132,34 +190,95 @@ async def _topic(s, m: Material, topic_id: int) -> None:
     r = t.result
     m.title = m.title or r.get("title") or t.query
     amap = await _article_sources(s, m, list(t.article_ids or []))
-    m.lines.append(f"## Thema: {r.get('title') or t.query}\n{r.get('overview') or ''}\nAktueller Stand: {r.get('current_state') or ''}")
-    for f in r.get("facts") or []:
-        m.lines.append(f"- Fakt (belegt): {f.get('text')}{_refs(f, amap)}")
-    for c in r.get("claims") or []:
-        m.lines.append(f"- Behauptung von {c.get('by')}: {c.get('text')}{_refs(c, amap)}")
-    for e in (r.get("timeline") or [])[:12]:
-        m.lines.append(f"- {e.get('date')}: {e.get('event')}{_refs(e, amap)}")
+    checks, verified = _checks(t.verification)
+    done = t.finished_at or t.created_at
+    m.seen("topic", topic_id, done, t.model, t.id)
+    m.lines.append(f"## Thema: {r.get('title') or t.query} (Analyse vom {_de_dt(done)})\n{r.get('overview') or ''}\nAktueller Stand: {r.get('current_state') or ''}")
+    for i, f in enumerate(r.get("facts") or []):
+        m.lines.append(f"- Fakt ({fact_status(_at(checks.get('facts') or [], i), verified)}): {f.get('text')}{_refs(f, amap)}")
+    for i, c in enumerate(r.get("claims") or []):
+        st = attribution_status(_at(checks.get("claims") or [], i), verified)
+        m.lines.append(f"- Behauptung von {c.get('by')}{st}: {c.get('text')}{_refs(c, amap)}")
+    for i, e in enumerate((r.get("timeline") or [])[:12]):
+        st = fact_status(_at(checks.get("timeline") or [], i), verified)
+        m.lines.append(f"- Zeitachse {e.get('date')} ({st}): {e.get('event')}{_refs(e, amap)}")
     for v in r.get("bubble_views") or []:
         m.lines.append(f"- Sicht {v.get('bubble')}: {v.get('summary')}{_refs(v, amap)}")
 
 
-async def _chat(s, m: Material, session_id: int) -> None:
-    msgs = (await s.scalars(select(ChatMessage).where(ChatMessage.session_id == session_id, ChatMessage.role == "assistant").order_by(ChatMessage.id))).all()
-    from app.api.chat import assistant_text
+CLAIM_SPLIT = "Zu prüfende Behauptung:"
+RATING = re.compile(r"\*\*\s*Einordnung:\s*([^*\n]+?)\s*\*\*\s*\n+(.*?)(?:\n#|\Z)", re.S)
+_MD_LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 
-    text = "\n\n".join(t for msg in msgs if (t := assistant_text(msg.content or []))).strip()
-    if not text:
+
+def parse_verdict(answer: str) -> tuple[str, str] | None:
+    """Einordnung und Fazit aus einer Prüfantwort (Format von CLAIM_PROMPT)."""
+    mt = RATING.search(answer)
+    if not mt:
+        return None
+    rating = mt.group(1).strip().strip("<>").lower()
+    summary = _MD_LINK.sub(r"\1", mt.group(2).strip().split("\n\n")[0])
+    return rating, summary
+
+
+async def _chat(s, m: Material, session_id: int) -> None:
+    from app.api.chat import assistant_text
+    from app.db.models import ChatSession
+
+    sess = await s.get(ChatSession, session_id)
+    msgs = (await s.scalars(select(ChatMessage).where(ChatMessage.session_id == session_id).order_by(ChatMessage.id))).all()
+    answers = [(msg, t) for msg in msgs if msg.role == "assistant" and (t := assistant_text(msg.content or []))]
+    if not answers:
         raise ValueError("Das Gespräch enthält noch keine Antwort.")
+    text = "\n\n".join(t for _m, t in answers).strip()
+    last_msg, last_text = answers[-1]
+    m.seen("chat", session_id, last_msg.created_at, sess.model if sess else None)
+    m.chats.append(session_id)
+
+    # Links, die auf Artikel in der Datenbank zeigen, als Artikelquelle führen (dann ist ihr Text für die Prüfung verfügbar)
+    urls = list(dict.fromkeys(u for _t, u in _MD_LINK.findall(text) if u.startswith("http")))
+    known: dict[str, tuple[int, str, str | None, datetime | None]] = {}
+    if urls:
+        rows = (await s.execute(select(Article.id, Article.url_canonical, Source.name, Article.title, Article.published_at)
+                                .join(Source, Source.id == Article.source_id).where(Article.url_canonical.in_(urls)))).all()
+        known = {u: (aid, name, title, pub) for aid, u, name, title, pub in rows}
 
     def link(mt: re.Match) -> str:
         url = mt.group(2)
         if url.startswith("parallax://"):
             return mt.group(1)
-        sid = m.src(url, re.sub(r"^www\.", "", url.split("/")[2]) if "//" in url else url, mt.group(1), url, None)
+        if url in known:
+            aid, name, title, pub = known[url]
+            sid = m.src(f"a{aid}", name, title, url, pub, aid)
+        else:
+            sid = m.src(url, re.sub(r"^www\.", "", url.split("/")[2]) if "//" in url else url, mt.group(1), url, None)
         return f"{mt.group(1)} [{sid}]"
 
-    m.title = m.title or "Recherche"
-    m.lines.append("## Recherche-Ergebnis (Belege als [S…])\n" + re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", link, text[-12000:]))
+    m.title = m.title or (sess.title if sess else "") or "Recherche"
+    m.lines.append(f"## Recherche-Ergebnis vom {_de_dt(last_msg.created_at)} (Belege als [S…])\n" + _MD_LINK.sub(link, text[-12000:]))
+
+    # Ergebnis der Belegprüfung der Teilaussagen (app/verify/claims.py)
+    v = last_msg.verification or {}
+    items = (v.get("items") or {}).get("teilaussagen") or []
+    stmts = v.get("statements") or []
+    if v.get("status") == "ok" and items:
+        m.lines.append("### Belegprüfung der Teilaussagen (gegen das gelesene Material)")
+        for st, it in zip(stmts, items, strict=False):
+            verdict = it.get("verdict")
+            label = {"belegt": "belegt", "teilweise": "nur teilweise belegt – vorsichtig formulieren"}.get(verdict, "NICHT belegt – nicht als Tatsache verwenden")
+            note = f"; Prüfhinweis: {it['note']}" if it.get("note") and verdict != "belegt" else ""
+            m.lines.append(f"- ({label}{note}) {st}")
+    elif (sess and (sess.context or {}).get("kind") == "claim"):
+        m.lines.append("(Belegprüfung der Teilaussagen fehlt – Sachaussagen nur mit Quellennennung verwenden.)")
+
+    if sess and (sess.context or {}).get("kind") == "claim" and (pv := parse_verdict(last_text)):
+        first_user = next((msg for msg in msgs if msg.role == "user"), None)
+        claim = ""
+        if first_user:
+            raw = "\n".join(b.get("text", "") for b in (first_user.content or []) if isinstance(b, dict) and b.get("type") == "text")
+            claim = raw.split(CLAIM_SPLIT, 1)[-1].strip()
+        m.verdict = {"claim": claim[:400], "rating": pv[0], "summary": pv[1][:400]}
+        m.lines.append(f"### Geprüfte Behauptung\n„{claim[:400]}“ – Einordnung: {pv[0]}")
 
 
 async def collect(s, kind: str, ref_id: int) -> Material:
@@ -197,14 +316,54 @@ async def collect(s, kind: str, ref_id: int) -> Material:
 
 
 def prompts(m: Material, seconds: int, tone: str, own_script: str | None) -> tuple[str, str]:
-    words = int(seconds * WORDS_PER_SECOND)
+    words = target_words(seconds)
     tone_txt = {"sachlich": "sachlich und ruhig", "locker": "locker und direkt (duzen), aber seriös", "jung": "jugendgerecht, einfach, duzen, ohne Anbiederung"}.get(tone, tone)
-    system = SYSTEM_PROMPT.format(words=words, seconds=seconds, tone=tone_txt)
-    srcs = "\n".join(f"{sid}: {v['name']} – {v.get('title') or ''} ({v.get('date') or 'o. D.'})" for sid, v in m.sources.items())
-    user = "Material:\n" + "\n".join(m.lines) + "\n\nQuellen:\n" + srcs
+    system = SYSTEM_PROMPT.format(words=words, seconds=seconds, tone=tone_txt, segments=max(3, seconds // 12))
+    user = material_text(m)
     if own_script:
         user += "\n" + NEUTRALITY_PROMPT + own_script.strip()[:6000]
     return system, user
+
+
+def target_words(seconds: int) -> int:
+    return int(seconds * WORDS_PER_SECOND)
+
+
+def material_text(m: Material) -> str:
+    """Material + Quellenliste (wird mit dem Ergebnis gespeichert, damit Nachbesserungen dieselben Quellen-IDs nutzen)."""
+    srcs = "\n".join(f"{sid}: {v['name']} – {v.get('title') or ''} ({_de(v.get('date')) or 'o. D.'})" for sid, v in m.sources.items())
+    today = datetime.now(UTC).astimezone()
+    head = f"Heute ist {WEEKDAYS[today.weekday()]}, {today:%d.%m.%Y}. Stand des Materials: {_de_dt(m.stand)}."
+    return head + "\n\nMaterial:\n" + "\n".join(m.lines) + "\n\nQuellen:\n" + srcs
+
+
+# ---------------------------------------------------------------- Längenkontrolle
+class ScriptOut(BaseModel):
+    hook: str
+    segments: list[Segment]
+    outro: str
+
+
+SHORTEN_MODEL = "claude-haiku-5-5"
+SHORTEN_SYSTEM = """Du kürzt ein Sprechskript für ein kurzes Nachrichtenvideo auf höchstens {words} Wörter (hook + segments + outro zusammen).
+Regeln:
+- Keine neuen Aussagen, Zahlen oder Namen hinzufügen; nur kürzen, zusammenfassen oder weniger Wichtiges weglassen.
+- Einschränkungen und Urheberangaben („laut …“, „nach Angaben von …“) bleiben erhalten, ebenso Daten.
+- Jedes Segment behält die Quellen-IDs (refs) der Aussagen, die es noch enthält; ein gestrichenes Segment fällt ganz weg.
+- Ton und Stil bleiben gleich. Schreibe auf Deutsch."""
+
+
+def shorten_prompts(out: dict, seconds: int) -> tuple[str, str]:
+    import json
+
+    words = target_words(seconds)
+    cur = {"hook": out.get("hook", ""), "segments": out.get("segments", []), "outro": out.get("outro", "")}
+    user = f"Aktuell {word_count(out)} Wörter, Ziel höchstens {words}.\n\nSkript (JSON):\n" + json.dumps(cur, ensure_ascii=False, indent=1)
+    return SHORTEN_SYSTEM.format(words=words), user
+
+
+def too_long(out: dict, seconds: int) -> bool:
+    return word_count(out) > target_words(seconds) * 1.08
 
 
 TRACKING = re.compile(r"^(utm_\w+|maca|ref|fbclid|gclid|wt_\w+|at_\w+|xtor)$", re.I)
@@ -258,8 +417,8 @@ def word_count(out: dict) -> int:
     return len(script_text(out).split())
 
 
-def finalize(parsed: CreatorOut, m: Material) -> dict:
-    out = parsed.model_dump()
+def finalize(parsed: CreatorOut | dict, m: Material) -> dict:
+    out = parsed.model_dump() if isinstance(parsed, BaseModel) else dict(parsed)
     out["sources"] = m.sources
     out["description"] = description(out, m.sources)
     out["script"] = script_text(out)
@@ -268,4 +427,9 @@ def finalize(parsed: CreatorOut, m: Material) -> dict:
     out["seconds_est"] = round(out["words"] / WORDS_PER_SECOND)
     out["material_title"] = m.title
     out["created"] = datetime.now(UTC).isoformat(timespec="seconds")
+    out["stand"] = m.stand.isoformat() if m.stand else None
+    out["basis"] = {"parts": m.parts, "chats": m.chats}
+    out["material"] = material_text(m)
+    if m.verdict:
+        out["verdict"] = m.verdict
     return out

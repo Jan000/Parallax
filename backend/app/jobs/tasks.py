@@ -182,6 +182,25 @@ async def run_verification(kind: str, analysis_id: int) -> None:
             log.exception("cited studies %s failed", analysis_id)
 
 
+@app.task(queue="llm", pass_context=False)
+async def run_creator_check(output_id: int) -> None:
+    """Belegprüfung eines Creator-Ergebnisses (app/creator/check.py)."""
+    from app.creator.check import check_output
+
+    try:
+        await check_output(output_id)
+    except Exception:
+        log.exception("creator check %s failed", output_id)
+        from app.db.models import CreatorOutput
+        from app.db.session import SessionLocal
+
+        async with SessionLocal() as s:
+            x = await s.get(CreatorOutput, output_id)
+            if x is not None and x.result and (x.result.get("check") or {}).get("status") == "pending":
+                x.result = {**x.result, "check": {"status": "error"}}
+                await s.commit()
+
+
 @app.task(queue="llm", queueing_lock="grouping", pass_context=False)
 async def run_grouping_job(force: bool = True) -> None:
     from app.cluster.grouping import run_grouping

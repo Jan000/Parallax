@@ -83,7 +83,9 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 ### Creator-Modus (Video aufbereiten)
 - Teilen-Menü in Story, Themen-Analyse und Recherche-Chat (auch Behauptungsprüfungen) sowie „Video“ im Projekt → **Für Video aufbereiten**.
 - Ergebnis: Sprechskript für 30/60/90 Sekunden (Ton sachlich, locker oder jung; optional mit Quellen im Text), 3–6 **Faktenkarten** als Bilder (1080 × 1350, Status belegt/umstritten/unklar/Meinung, Quelle) zum direkten Teilen, Hinweise, was nicht als Tatsache dargestellt werden darf, und eine **Videobeschreibung** mit Quellenliste (Links ohne Tracking-Parameter) und Hashtags.
-- Nur belegtes Material wird als Tatsache verwendet (Ergebnis der Belegprüfung fließt ein); Behauptungen und Meinungen immer mit Urheber.
+- Nur belegtes Material wird als Tatsache verwendet: Das Ergebnis der Belegprüfung fließt für Fakten, Zuschreibungen von Behauptungen/Meinungen, Zeitachsen und die Teilaussagen einer Behauptungsprüfung ein (nicht belegt → nicht verwenden, teilweise → vorsichtig mit Prüfhinweis). Behauptungen und Meinungen immer mit Urheber.
+- **Zweite Belegprüfung des fertigen Skripts:** Jedes Segment und jede Karte wird erneut gegen ihre Quellen geprüft (Artikeltext bzw. das im Gespräch gelesene Material), Problemstellen werden in der App markiert. Läuft als Job nach dem Erzeugen, Kosten aus dem Budget der Belegprüfung (≈ 0,3 Cent).
+- **Länge:** Ist das Skript mehr als 8 % zu lang, kürzt Haiku es ohne neue Aussagen. **Zeitlos:** keine relativen Zeitangaben, Karten ohne Video verständlich (Namen, Ort, Datum). Vor dem Erzeugen zeigt die App den Stand des Materials und seither eingegangene Artikel.
 - **Neutralitätscheck:** Eigenes Skript einfügen → markierte Stellen (wertend, zugespitzt, unbelegt, Gegenposition fehlt) mit belegtem Formulierungsvorschlag.
 - Kostenangebot mit Modellwahl wie bei Analysen; mit Sonnet etwa 2–3 Cent. Code: `app/creator/`, API `/creator`.
 

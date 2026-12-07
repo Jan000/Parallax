@@ -31,3 +31,48 @@ def test_charts_png():
     b = charts.bars("Titel", "Untertitel", [("Öffentlich-rechtlich", "#4a7ab0", 7, "7 Quellen"), ("International", "#3a3", 0, "keine")], "Fuß")
     tl = charts.timeline("Thema", "Zeitachse", [("06.09.2026", "Landtagswahl"), ("08.12.2026", "Wahl des Ministerpräsidenten im Landtag")], "Fuß")
     assert b[:4] == b"\x89PNG" and tl[:4] == b"\x89PNG"
+
+
+def test_fact_and_attribution_status():
+    from app.creator.generate import attribution_status, fact_status
+
+    assert fact_status({"verdict": "belegt"}, True) == "belegt"
+    assert fact_status({"verdict": "teilweise", "note": "Zahl gerundet"}, True).endswith("Prüfhinweis: Zahl gerundet")
+    for v in ("nicht_belegt", "widerspricht", "zitat_fehlt", "ohne_quelle"):
+        assert fact_status({"verdict": v}, True).startswith("NICHT belegt")
+    assert fact_status(None, True).startswith("NICHT belegt")  # Prüfung lief, Eintrag fehlt
+    assert fact_status(None, False).startswith("ungeprüft")
+    assert attribution_status({"verdict": "belegt"}, True) == ""
+    assert "NICHT belegt" in attribution_status({"verdict": "zitat_fehlt"}, True)
+    assert attribution_status(None, False) == ""
+
+
+def test_parse_verdict():
+    from app.creator.generate import parse_verdict
+
+    ans = "**Einordnung: irreführend**\n\nDie Zahl stimmt, aber [laut Destatis](https://x.de) nur für 2023.\n\n### Teilaussagen\n- …"
+    assert parse_verdict(ans) == ("irreführend", "Die Zahl stimmt, aber laut Destatis nur für 2023.")
+    assert parse_verdict("ohne Format") is None
+
+
+def test_check_statements_and_routes():
+    from app.creator.check import split_routes, statements, summary
+
+    r = {"segments": [{"text": "Überleitung", "refs": []}, {"text": "A", "refs": ["S1"]}, {"text": "B", "refs": ["S1", "S2"]}],
+         "cards": [{"text": "K", "status": "belegt", "refs": ["S1"]}, {"text": "U", "status": "unklar", "refs": ["S1"]},
+                   {"text": "M", "status": "meinung", "by": "X", "refs": ["S1"]}]}
+    st = statements(r)
+    assert [(a, i) for a, i, _ in st] == [("segments", 1), ("segments", 2), ("cards", 0), ("cards", 2)]
+    assert st[3][2]["by"] == "X"
+    art, chat = split_routes(st, {"S1": {"article_id": 5}, "S2": {"url": "https://x"}})
+    assert [(a, i) for a, i, _ in art] == [("segments", 1), ("cards", 0), ("cards", 2)] and [(a, i) for a, i, _ in chat] == [("segments", 2)]
+    assert summary({"segments": [None, {"verdict": "belegt"}, {"verdict": "teilweise"}], "cards": []}) == {"belegt": 1, "teilweise": 1, "checked": 2, "problems": 1}
+
+
+def test_length_control():
+    from app.creator.generate import shorten_prompts, too_long
+
+    out = {"hook": "eins zwei", "segments": [{"text": " ".join(["wort"] * 170), "refs": ["S1"]}], "outro": "ende"}
+    assert too_long(out, 60) and not too_long(out, 90)
+    system, user = shorten_prompts(out, 60)
+    assert "144 Wörter" in system and '"refs"' in user

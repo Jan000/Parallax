@@ -1,0 +1,133 @@
+"""Belegprüfung des fertigen Creator-Ergebnisses (Skript-Segmente und Faktenkarten).
+
+Die Analyse ist schon geprüft, aber beim Kürzen und Vereinfachen können Einschränkungen verloren gehen oder Zahlen
+verrutschen. Deshalb wird jede Aussage des Skripts und jede Karte erneut gegen ihre Quellen geprüft:
+- Quellen, die Artikel in der Datenbank sind → wie bei Analysen gegen den Artikeltext (app/verify/evidence.py),
+- übrige Quellen (Webseiten, Primärquellen aus einem Recherche-Gespräch) → gegen das im Gespräch gelesene Material
+  (app/verify/claims.py).
+Kosten laufen über das Tagesbudget der Belegprüfung (verify_daily_budget_eur).
+
+Ergebnis in result["check"]: {status, checked_at, model, cost_eur, segments: [entry|None], cards: [entry|None], summary}
+entry = {verdict, note?, quote?}; None = nicht geprüft (Überleitung ohne Quelle, Karte „unklar“).
+"""
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+
+from app.db.models import ChatMessage, CreatorOutput, LlmSettings
+from app.db.session import SessionLocal
+
+log = logging.getLogger(__name__)
+
+
+def statements(result: dict) -> list[tuple[str, int, dict]]:
+    """(Bereich, Index, {text, by?, refs}) aller prüfbaren Aussagen."""
+    out = []
+    for i, seg in enumerate(result.get("segments") or []):
+        if seg.get("refs") and seg.get("text"):
+            out.append(("segments", i, {"text": seg["text"], "refs": seg["refs"]}))
+    for i, c in enumerate(result.get("cards") or []):
+        if c.get("status") == "unklar" or not c.get("refs"):
+            continue
+        txt = c.get("text", "") + (f" ({c['big']})" if c.get("big") else "")
+        out.append(("cards", i, {"text": txt, "refs": c["refs"], "by": c.get("by") if c.get("status") in ("umstritten", "meinung") else None}))
+    return out
+
+
+def split_routes(stmts: list[tuple[str, int, dict]], sources: dict) -> tuple[list, list]:
+    """Aussagen mit ausschließlich Artikel-Quellen → Artikelprüfung, übrige → Prüfung gegen Gesprächsmaterial."""
+    art, chat = [], []
+    for st in stmts:
+        ids = [sources.get(r, {}).get("article_id") for r in st[2]["refs"] if r in sources]
+        (art if ids and all(ids) else chat).append(st)
+    return art, chat
+
+
+async def check_output(output_id: int) -> dict | None:
+    from app.verify import claims as C
+    from app.verify import evidence as E
+
+    async with SessionLocal() as s:
+        x = await s.get(CreatorOutput, output_id)
+        if x is None or not x.result:
+            return None
+        cfg = await s.get(LlmSettings, 1)
+        r = dict(x.result)
+        sources = r.get("sources") or {}
+        stmts = statements(r)
+        res: dict = {"checked_at": datetime.now(UTC).isoformat(timespec="seconds"), "model": None, "cost_eur": 0.0,
+                     "segments": [None] * len(r.get("segments") or []), "cards": [None] * len(r.get("cards") or [])}
+        statuses: list[str] = []
+        if not cfg.verify_enabled:
+            res["status"] = "off"
+        elif stmts and await E.spent_today(s) >= cfg.verify_daily_budget_eur:
+            res["status"] = "budget"
+        else:
+            art, chat = split_routes(stmts, sources)
+            if art:
+                fake = {"facts": [], "claims": []}
+                where: list[tuple[str, int, str, int]] = []  # (Abschnitt im Prüfformat, Index dort, Bereich, Index im Ergebnis)
+                for area, i, st in art:
+                    item = {"text": st["text"], "article_ids": [sources[ref]["article_id"] for ref in st["refs"] if ref in sources]}
+                    sec = "claims" if st.get("by") else "facts"
+                    if st.get("by"):
+                        item["by"] = st["by"]
+                    where.append((sec, len(fake[sec]), area, i))
+                    fake[sec].append(item)
+                v = await E.verify_result(s, cfg, fake, x.id, "creator")
+                res["model"] = v.get("model")
+                res["cost_eur"] += float(v.get("cost_eur") or 0)
+                statuses.append(v.get("status") or "ok")
+                for sec, j, area, i in where:
+                    it = (v.get("items") or {}).get(sec, [])
+                    if j < len(it):
+                        res[area][i] = _slim(it[j])
+            if chat:
+                msgs = (await s.scalars(select(ChatMessage).where(ChatMessage.session_id.in_((r.get("basis") or {}).get("chats") or [0]))
+                                        .order_by(ChatMessage.id))).all()
+                mat = C.material(list(msgs))
+                texts = [(st["text"] + (f" (von: {st['by']})" if st.get("by") else "")) for _a, _i, st in chat]
+                if not mat:
+                    for area, i, _st in chat:
+                        res[area][i] = {"verdict": "nicht_belegt", "note": "Kein gelesenes Material zu dieser Quelle"}
+                    statuses.append("ok")
+                else:
+                    from app.llm.client import structured_call
+
+                    user, qmap = C.build_prompt(texts, mat)
+                    call = await structured_call(
+                        s, cfg, system=C.SYSTEM_PROMPT.replace("Teilaussagen jeweils mit Urteil und Begründung", "Aussagen eines Videoskripts"),
+                        user=user, schema=E.VerifyOut, purpose=E.PURPOSE, ref_id=x.id, model=cfg.verify_model, max_tokens=12000,
+                        effort="low", expected_output_tokens=90 * len(texts) + 300, budget_mode="ignore",
+                    )
+                    res["model"] = call.model or res["model"]
+                    res["cost_eur"] += float(call.cost_eur or 0)
+                    statuses.append(call.status)
+                    if call.status == "ok" and call.parsed:
+                        for (area, i, _st), it in zip(chat, C.apply(texts, call.parsed.checks, qmap, mat), strict=False):
+                            res[area][i] = _slim(it)
+            res["status"] = "ok" if all(st == "ok" for st in statuses) else ("partial" if "ok" in statuses else (statuses[-1] if statuses else "ok"))
+        res["summary"] = summary(res)
+        r["check"] = res
+        x.result = r
+        await s.commit()
+        log.info("creator check %s: %s", output_id, res["summary"])
+        return res
+
+
+def _slim(it: dict) -> dict:
+    return {k: it[k] for k in ("verdict", "note", "quote") if it.get(k)}
+
+
+def summary(res: dict) -> dict:
+    out: dict[str, int] = {}
+    for area in ("segments", "cards"):
+        for it in res.get(area) or []:
+            if it:
+                out[it["verdict"]] = out.get(it["verdict"], 0) + 1
+    out["checked"] = sum(v for k, v in out.items() if k != "checked")
+    out["problems"] = out["checked"] - out.get("belegt", 0)
+    return out
