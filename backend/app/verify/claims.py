@@ -101,6 +101,83 @@ def material(messages: list[ChatMessage]) -> list[tuple[str, str]]:
     return out
 
 
+# ---------------------------------------------------------------- Webseiten aus der Websuche nachladen
+# Die Websuche liefert dem Assistenten Ausschnitte nur verschlüsselt (encrypted_content); lesbar wären nur zitierte Stellen.
+# Damit Aussagen mit Web-Links prüfbar sind, werden verlinkte Treffer, die der Assistent nicht selbst mit read_url gelesen hat,
+# für die Prüfung abgerufen (öffentliche Adressen, Bot-Sperren werden respektiert – wie read_url).
+MAX_WEB_FETCH = 10
+_MD_URL = re.compile(r"\]\((https?://[^)\s]+)\)")
+_SKIP_HOSTS = ("doi.org",)  # Studien: Abstract/Volltext steht schon in den Werkzeug-Ergebnissen
+
+
+def links(text: str) -> list[str]:
+    """Web-Links (Markdown) einer Antwort bzw. Aussage, in Reihenfolge, ohne Dubletten."""
+    return list(dict.fromkeys(_MD_URL.findall(text or "")))
+
+
+def _web_index(messages: list[ChatMessage]) -> tuple[dict[str, str], set[str], str]:
+    """(URL → Titel der Web-Treffer, mit read_url gelesene URLs, alle Werkzeug-Ergebnisse als Text)."""
+    hits: dict[str, str] = {}
+    read: set[str] = set()
+    blob: list[str] = []
+    for m in messages:
+        for b in m.content or []:
+            t = b.get("type")
+            if t == "web_search_tool_result" and isinstance(b.get("content"), list):
+                for h in b["content"]:
+                    if h.get("url"):
+                        hits[h["url"]] = h.get("title") or ""
+            elif t == "tool_use" and b.get("name") == "read_url":
+                read.add(str((b.get("input") or {}).get("url", "")).strip())
+            elif t == "tool_result":
+                blob.append(_tool_content(b.get("content")))
+    return hits, read, "\n".join(blob)
+
+
+def focus(text: str, stmts: list[str], limit: int = SOURCE_CHARS) -> str:
+    """Lange Seiten auf die Absätze kürzen, die Zahlen und Wörter der Aussagen enthalten (Reihenfolge bleibt)."""
+    if len(text) <= limit:
+        return text
+    keys = {w.lower() for st in stmts for w in re.findall(r"\d[\d.,]*|\w{5,}", st)}
+    paras = [p for p in re.split(r"\n\s*\n|\n", text) if p.strip()]
+    scored = sorted(range(len(paras)), key=lambda i: -sum(1 for w in re.findall(r"\d[\d.,]*|\w{5,}", paras[i].lower()) if w in keys))
+    keep, n = set(), 0
+    for i in scored:
+        if n + len(paras[i]) > limit:
+            continue
+        keep.add(i)
+        n += len(paras[i]) + 1
+    return "\n".join(paras[i] for i in sorted(keep))
+
+
+async def web_pages(messages: list[ChatMessage], urls: list[str], stmts: list[str]) -> list[tuple[str, str]]:
+    """Verlinkte Webseiten, die nur aus der Websuche (oder als Link in Werkzeug-Ergebnissen) bekannt sind, abrufen.
+    Nur Adressen, die in Werkzeug- oder Suchergebnissen vorkamen – erfundene Links werden nicht abgerufen."""
+    import asyncio
+    from urllib.parse import urlparse
+
+    from app.research.studies import _fulltext
+
+    hits, read, blob = _web_index(messages)
+    todo = [u for u in urls if u not in read and (u in hits or u in blob)
+            and not any(urlparse(u).netloc.endswith(h) for h in _SKIP_HOSTS)][:MAX_WEB_FETCH]
+    sem = asyncio.Semaphore(4)
+
+    async def one(u: str) -> tuple[str, str] | None:
+        async with sem:
+            try:
+                text, _kind, _data = await asyncio.wait_for(_fulltext(u), 60)
+            except Exception as e:  # noqa: BLE001 – nicht abrufbar: Aussage bleibt dann eben unbelegt
+                log.info("Belegprüfung: %s nicht abrufbar (%s)", u, type(e).__name__)
+                return None
+        if not text:
+            return None
+        host = re.sub(r"^www\.", "", urlparse(u).netloc)
+        return (f"Webseite: {hits.get(u) or host} ({host})"[:120], focus(text, stmts))
+
+    return [r for r in await asyncio.gather(*(one(u) for u in todo)) if r]
+
+
 def build_prompt(stmts: list[str], mat: list[tuple[str, str]]) -> tuple[str, dict[str, int]]:
     per = min(SOURCE_CHARS, max(1000, TOTAL_CHARS // max(1, len(mat))))
     parts = ["Material:"]
@@ -159,6 +236,7 @@ async def verify_claim_answer(message_id: int, override_budget: bool = False) ->
             await s.scalars(select(ChatMessage).where(ChatMessage.session_id == msg.session_id, ChatMessage.id <= msg.id).order_by(ChatMessage.id))
         ).all()
         mat = material(list(history))
+        mat += await web_pages(list(history), links(assistant_text(msg.content)), stmts)
         out: dict = {"checked_at": datetime.now(UTC).isoformat(timespec="seconds"), "model": None, "cost_eur": 0.0, "statements": stmts}
         if not mat:
             out.update(status="ok", items={SECTION: [{"verdict": "nicht_belegt", "note": "Kein Material gelesen"} for _ in stmts]})

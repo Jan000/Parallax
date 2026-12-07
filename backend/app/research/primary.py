@@ -308,14 +308,32 @@ def _genesis_auth() -> tuple[dict, bool]:
     return ({"username": user, "password": pw} if user and pw else {"username": "GAST", "password": "GAST"}), bool(user and pw)
 
 
+# Themen, die GENESIS über die Stichwortsuche schlecht findet (Suchwort → Statistik-Code als Zusatzsuche)
+DESTATIS_THEMES = {"suizid": "23211", "selbsttoetung": "23211", "todesursache": "23211", "sterbefaelle": "12613", "gestorbene": "12613"}
+
+
 async def destatis_search(query: str, limit: int = 10) -> dict:
+    """GENESIS-Tabellensuche. Die Suche verknüpft Wörter streng; findet sie nichts, wird mit Einzelwörtern (und bekannten
+    Statistik-Codes zum Thema) erneut gesucht."""
     auth, own = _genesis_auth()
+    term = query.translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"}))  # GENESIS findet Umlaute nicht
+    words = [w for w in re.findall(r"\w+", term) if len(w) >= 4 and w.lower() not in ("nach", "deutschland", "jahre", "anteil")]
+    extra = list(dict.fromkeys(code for w in words for k, code in DESTATIS_THEMES.items() if w.lower().startswith(k[:6])))
+    tables: dict[str, dict] = {}
+    # gestuft: ganze Anfrage → bekannte Codes zum Thema → höchstens drei Einzelwörter; Schluss nach der ersten Stufe mit Treffern
+    stages = [[term], extra, words[:3] if len(words) > 1 else []]
     async with _client(60) as c:
-        term = query.translate(str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss"}))  # GENESIS findet Umlaute nicht
-        r = await c.post(GENESIS + "find/find", data={"term": term, "category": "tables", "pagelength": str(limit), "language": "de"}, headers={**UA, **auth})
-    d = r.json()
-    return {"tables": [{"code": t["Code"], "title": re.sub(r"\s+", " ", t["Content"]), "time": t.get("Time")} for t in (d.get("Tables") or [])],
-            "data_access": own, "hint": None if own else "Tabellenwerte nur mit Destatis-Konto (DESTATIS_USER/PASSWORD) abrufbar; Tabelle sonst verlinken."}
+        for stage in stages:
+            for t in stage:
+                r = await c.post(GENESIS + "find/find", data={"term": t, "category": "tables", "pagelength": str(limit), "language": "de"}, headers={**UA, **auth})
+                for x in r.json().get("Tables") or []:
+                    tables.setdefault(x["Code"], {"code": x["Code"], "title": re.sub(r"\s+", " ", x["Content"]), "time": x.get("Time")})
+            if tables:
+                break
+    hint = None if own else "Tabellenwerte nur mit Destatis-Konto (DESTATIS_USER/PASSWORD) abrufbar; Tabelle sonst verlinken."
+    if not tables:
+        hint = "Keine Tabelle gefunden. GENESIS sucht nach einzelnen Stichwörtern oder Statistik-Codes (z. B. „Gestorbene“, „23211“)."
+    return {"tables": list(tables.values())[: 2 * limit], "data_access": own, "hint": hint}
 
 
 async def destatis_table(code: str, startyear: str | None = None, max_lines: int = 120) -> dict:

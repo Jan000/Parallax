@@ -832,12 +832,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Gespräch öffnen (id) oder neues mit Kontext anlegen (kind/id/title, z. B. aus einer Story). */
-    fun openChat(id: Long?, context: Map<String, String> = emptyMap(), firstQuestion: String? = null) {
+    fun openChat(id: Long?, context: Map<String, String> = emptyMap(), firstQuestion: String? = null, depth: String = "") {
         val a = api ?: return
         chatJob?.cancel()
         if (id == null) {
             // neues Gespräch erst beim ersten Senden anlegen (keine leeren Gespräche)
-            _chat.value = ChatUi(context = context)
+            _chat.value = ChatUi(context = context, depth = depth)
             if (firstQuestion != null) sendChat(firstQuestion)
             return
         }
@@ -855,10 +855,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** „Behauptung prüfen“: neues Gespräch im Prüfmodus (Server: CLAIM_PROMPT) mit der Aussage als erster Nachricht. */
-    fun checkClaim(claim: String, source: String?) {
+    fun checkClaim(claim: String, source: String?, depth: String = "") {
         // volle Behauptung zusätzlich im Kontext: der Server nimmt sie, falls die erste Nachricht leer ankommt
         val ctx = buildMap { put("kind", "claim"); put("title", claim.take(80)); put("text", claim.take(6000)); source?.let { put("source", it) } }
-        openChat(null, ctx, firstQuestion = claim)
+        openChat(null, ctx, firstQuestion = claim, depth = depth)
     }
 
     fun deleteChat(id: Long) {
@@ -887,6 +887,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         "text" -> { val d = j.decodeFromString<net.jandev.parallax.data.ChatDelta>(data).delta
                             _chat.update { it.copy(live = it.live?.copy(text = it.live.text + d, thinking = false)) } }
                         "thinking" -> _chat.update { it.copy(live = it.live?.copy(thinking = true)) }
+                        // kritische Durchsicht hat offene Punkte gefunden: der Entwurf wird durch die überarbeitete Antwort ersetzt
+                        "review" -> _chat.update { it.copy(live = it.live?.copy(text = "", thinking = true)) }
                         "round" -> _chat.update { it.copy(live = it.live?.copy(thinking = true, text = if (it.live.text.isEmpty()) "" else it.live.text + "\n\n")) }
                         "tool" -> { val t = j.decodeFromString<net.jandev.parallax.data.ChatToolEvent>(data)
                             _chat.update { st ->
@@ -920,7 +922,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val id = st.detail?.id ?: runCatching { a.createChat(net.jandev.parallax.data.ChatSessionIn("", st.context)) }
                 .getOrElse { e -> _chat.update { it.copy(busy = false, live = null, error = e.message) }; return@launch }.id
                 .also { newId -> _chat.update { it.copy(detail = net.jandev.parallax.data.ChatDetail(newId, model = "")) } }
-            runStream(id, a.chatAsk(id, q))
+            runStream(id, a.chatAsk(id, q, st.depth))
         }
     }
 
@@ -956,6 +958,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** Recherchetiefe für die nächste Frage ("" = zuletzt im Gespräch gewählt bzw. Standard aus den Einstellungen). */
+    fun setChatDepth(depth: String) = _chat.update { it.copy(depth = depth) }
 
     fun stopChatStream() { chatJob?.cancel(); _chat.value.detail?.id?.let { reloadChat(it) } }
 
@@ -1173,6 +1178,7 @@ data class ChatUi(
     val live: LiveTurn? = null,
     val error: String? = null,
     val budgetBlocked: Boolean = false,  // letzter Abbruch wegen Tagesbudget → „Trotzdem fortfahren“ anbieten
+    val depth: String = "",  // gewählte Recherchetiefe für die nächste Frage ("" = Standard)
 )
 
 data class LiveTurn(

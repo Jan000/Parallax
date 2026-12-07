@@ -38,3 +38,55 @@ def test_render_hides_claim_instructions():
 
     m = SimpleNamespace(id=1, role="user", created_at=None, content=[{"type": "text", "text": CLAIM_PROMPT + "(Herkunft laut Nutzer: msn)\n„Satellit abgestürzt“"}])
     assert render([m], [])[0]["text"] == "(Herkunft laut Nutzer: msn)\n„Satellit abgestürzt“"
+
+
+def test_depth_and_review_helpers():
+    from app.chat.agent import DEPTHS, REVIEW_MARK, ReviewGap, depth_block, depth_of, review_message, review_points
+
+    assert depth_of("", "tief") == "tief" and depth_of("schnell", "tief") == "schnell" and depth_of("", "x") == "gruendlich"
+    assert depth_block("tief")["text"].startswith("[Recherchetiefe: tief]")
+    assert DEPTHS["schnell"]["reviews"] == 0 and DEPTHS["tief"]["reviews"] > DEPTHS["gruendlich"]["reviews"]
+    msg = review_message([ReviewGap(point="Destatis-Zahl nur aus Medien", action="destatis_table 23211-0002"), ReviewGap(point="Nur Abstract", action="get_study")])
+    assert msg.startswith(REVIEW_MARK)
+    assert review_points(msg) == ["Destatis-Zahl nur aus Medien", "Nur Abstract"]
+
+
+def test_render_review_replaces_draft():
+    from types import SimpleNamespace
+
+    from app.api.chat import render
+    from app.chat.agent import ReviewGap, depth_block, review_message
+
+    msgs = [
+        SimpleNamespace(id=1, role="user", created_at=None, content=[depth_block("gruendlich"), {"type": "text", "text": "Frage?"}]),
+        SimpleNamespace(id=2, role="assistant", created_at=None, cost_eur=0, verification=None, content=[{"type": "text", "text": "Entwurf"}]),
+        SimpleNamespace(id=3, role="user", created_at=None, cost_eur=0, content=[{"type": "text", "text": review_message([ReviewGap(point="Zahl prüfen", action="read_url")])}]),
+        SimpleNamespace(id=31, role="assistant", created_at=None, cost_eur=0, verification=None, content=[{"type": "tool_use", "id": "t1", "name": "read_url", "input": {}}]),
+        SimpleNamespace(id=32, role="user", created_at=None, cost_eur=0, content=[{"type": "tool_result", "tool_use_id": "t1", "content": "x"}]),
+        SimpleNamespace(id=4, role="assistant", created_at=None, cost_eur=0, verification=None, content=[{"type": "text", "text": "Überarbeitet"}]),
+    ]
+    items = render(msgs, [])
+    assert items[0] == {"id": 1, "role": "user", "text": "Frage?", "created_at": None}
+    assert items[1]["text"] == "" and any("überarbeitet" in t["label"] for t in items[1]["tools"])
+    assert items[2]["role"] == "assistant" and items[2]["tools"][0]["label"] == "Nachrecherche: Zahl prüfen"
+    assert items[-1]["text"] == "Überarbeitet" and items[-2]["text"] == ""
+    # ohne überarbeitete Antwort (z. B. Abbruch) bleibt der Entwurf sichtbar
+    assert render(msgs[:3], [])[1]["text"] == "Entwurf"
+
+
+def test_verify_web_links_and_focus():
+    from types import SimpleNamespace
+
+    from app.verify.claims import _web_index, focus, links
+
+    ans = "Laut [Ärzteblatt](https://www.aerzteblatt.de/news/x) und [Studie](https://doi.org/10.1/x) sowie [A](https://www.aerzteblatt.de/news/x)."
+    assert links(ans) == ["https://www.aerzteblatt.de/news/x", "https://doi.org/10.1/x"]
+    msgs = [SimpleNamespace(role="assistant", content=[
+        {"type": "web_search_tool_result", "content": [{"url": "https://www.aerzteblatt.de/news/x", "title": "Suizidzahlen"}]},
+        {"type": "tool_use", "name": "read_url", "input": {"url": "https://a.de/b"}},
+    ])]
+    hits, read, _blob = _web_index(msgs)
+    assert hits == {"https://www.aerzteblatt.de/news/x": "Suizidzahlen"} and read == {"https://a.de/b"}
+    text = "\n".join(["Füllabsatz ohne Bezug " * 20] * 30 + ["2025 starben 11.334 Menschen durch Suizid."])
+    out = focus(text, ["11.334 Suizide im Jahr 2025"], limit=600)
+    assert "11.334" in out and len(out) <= 600

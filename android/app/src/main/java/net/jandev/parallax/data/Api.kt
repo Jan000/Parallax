@@ -256,7 +256,7 @@ class Api(private val baseUrl: String, private val token: String) {
             .header("Authorization", "Bearer $token").header("Accept", "text/event-stream").build())
 
     /** Frage stellen: Antwort als SSE-Ereignisse (text, thinking, tool, confirm, attachment, waiting, done, error). */
-    fun chatAsk(sessionId: Long, text: String) = ssePost("/chat/sessions/$sessionId/messages", ApiJson.encodeToString(ChatAsk(text)))
+    fun chatAsk(sessionId: Long, text: String, depth: String) = ssePost("/chat/sessions/$sessionId/messages", ApiJson.encodeToString(ChatAsk(text, depth)))
     fun chatDecide(actionId: Long, d: ChatDecision) = ssePost("/chat/actions/$actionId", ApiJson.encodeToString(d))
     /** Abgebrochene Antwort fortsetzen (z. B. nach „Tagesbudget erreicht“, mit bestätigtem Überschreiten). */
     fun chatContinue(sessionId: Long, overrideBudget: Boolean) = ssePost("/chat/sessions/$sessionId/continue", ApiJson.encodeToString(ChatContinue(overrideBudget)))

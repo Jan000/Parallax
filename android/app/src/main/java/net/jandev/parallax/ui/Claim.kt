@@ -36,6 +36,7 @@ fun ClaimScreen(vm: AppViewModel, draft: String, onBack: () -> Unit, onStarted: 
     val (c0, s0) = splitShared(draft)
     var claim by rememberSaveable(draft) { mutableStateOf(c0) }
     var source by rememberSaveable(draft) { mutableStateOf(s0) }
+    var depth by rememberSaveable { mutableStateOf("gruendlich") }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Scaffold(topBar = { SimpleTopBar("Behauptung prüfen", onBack) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
@@ -50,15 +51,17 @@ fun ClaimScreen(vm: AppViewModel, draft: String, onBack: () -> Unit, onStarted: 
                 source, { source = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
                 label = { Text("Herkunft (optional)") }, placeholder = { Text("Link oder z. B. „TikTok, @kanal“") }, singleLine = true,
             )
+            DepthChips(depth, Modifier.padding(top = 8.dp)) { depth = it }
+            Text(DEPTH_HELP, style = MaterialTheme.typography.bodySmall, color = muted)
             Spacer(Modifier.height(12.dp))
             Button(
-                onClick = { vm.checkClaim(claim.trim(), source.trim().ifBlank { null }); onStarted() },
+                onClick = { vm.checkClaim(claim.trim(), source.trim().ifBlank { null }, depth); onStarted() },
                 enabled = claim.trim().length >= 10, modifier = Modifier.fillMaxWidth(),
             ) { Text("Prüfen") }
             Spacer(Modifier.height(12.dp))
             Text(
                 "Ergebnis: Einordnung (stimmt … falsch / nicht überprüfbar), Teilaussagen, Kontext und Belege nach Beweiskraft – jeweils mit Links. " +
-                    "Kosten je nach Modell des Assistenten etwa 5–15 Cent (Sonnet) bzw. unter 2 Cent (Haiku).",
+                    "Mit Haiku deutlich günstiger, aber oberflächlicher.",
                 style = MaterialTheme.typography.bodySmall, color = muted,
             )
             Text(

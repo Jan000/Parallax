@@ -77,6 +77,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import net.jandev.parallax.data.CHAT_DEPTHS
 import net.jandev.parallax.data.ChatAction
 import net.jandev.parallax.data.ChatAttachment
 import net.jandev.parallax.data.ChatItem
@@ -183,6 +184,9 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit, onInternalLink: (kind: Stri
     val list = rememberLazyListState()
     val d = st.detail
     val all = remember(d?.items) { turns(d?.items.orEmpty()) }
+    val chatCfg by vm.chatSettings.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { if (chatCfg !is Load.Ok) vm.loadChatSettings() }
+    val depth = st.depth.ifEmpty { d?.depth.orEmpty() }.ifEmpty { (chatCfg as? Load.Ok)?.value?.depth ?: "gruendlich" }
     val onLink: (String) -> Unit = { url ->
         val m = Regex("^parallax://(story|topic|dossier|group)/(\\d+)").find(url)
         when {
@@ -240,7 +244,8 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit, onInternalLink: (kind: Stri
                 }
             }
             if (count == 0) st.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) }
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            DepthChips(depth, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp)) { vm.setChatDepth(it) }
+            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     input, { input = it }, Modifier.weight(1f),
                     placeholder = { Text("Frage stellen …") }, maxLines = 5,
@@ -529,7 +534,18 @@ fun ChatSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     }
 }
 
-private val EFFORTS = listOf("low" to "Schnell", "medium" to "Ausgewogen", "high" to "Gründlich")
+/** Recherchetiefe wählen: Schnell (ohne Nachrecherche), Gründlich (Belege selbst lesen, eine kritische Durchsicht), Tief (zwei). */
+@Composable
+fun DepthChips(selected: String, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Tiefe", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        CHAT_DEPTHS.forEach { (id, n) -> FilterChip(selected == id, { onSelect(id) }, label = { Text(n) }) }
+    }
+}
+
+val DEPTH_HELP = "Schnell: wenige gezielte Abfragen, offene Punkte werden nur benannt (≈ 3–10 Cent). " +
+    "Gründlich: liest zentrale Quellen im Volltext, danach kritische Durchsicht mit Nachrecherche (≈ 20–60 Cent). " +
+    "Tief: mehr Websuchen und Arbeitsschritte, zwei Durchsichten, Gegenbelege werden geprüft (≈ 0,50–1,50 €). Preise für Sonnet."
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -537,11 +553,12 @@ private fun ChatSettingsForm(vm: AppViewModel, cfg: ChatSettings) {
     val scope = rememberCoroutineScope()
     var enabled by rememberSaveable { mutableStateOf(cfg.enabled) }
     var model by rememberSaveable { mutableStateOf(cfg.model) }
-    var effort by rememberSaveable { mutableStateOf(cfg.effort) }
+    val effort = cfg.effort  // Denktiefe ergibt sich jetzt aus der Recherchetiefe
     var budget by rememberSaveable { mutableStateOf(cfg.dailyBudgetEur.toString().replace('.', ',')) }
     var rounds by rememberSaveable { mutableIntStateOf(cfg.maxRounds) }
     var web by rememberSaveable { mutableStateOf(cfg.webSearch) }
     var webMax by rememberSaveable { mutableIntStateOf(cfg.webSearchMax) }
+    var depth by rememberSaveable { mutableStateOf(cfg.depth) }
     var msg by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Text(
@@ -560,10 +577,9 @@ private fun ChatSettingsForm(vm: AppViewModel, cfg: ChatSettings) {
         }
         Text("Sonnet: gründliche Recherche für ≈ 3–8 Cent je Frage (längere Gespräche kosten mehr). Haiku: unter 1 Cent, aber oberflächlicher.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        SectionLabel("Denktiefe")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            EFFORTS.forEach { (id, n) -> FilterChip(effort == id, { effort = id }, label = { Text(n) }) }
-        }
+        SectionLabel("Recherchetiefe (Standard)")
+        DepthChips(depth) { depth = it }
+        Text(DEPTH_HELP + " Je Frage im Gespräch änderbar.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SectionLabel("Websuche")
         Row(Modifier.fillMaxWidth().clickable { web = !web }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -581,13 +597,13 @@ private fun ChatSettingsForm(vm: AppViewModel, cfg: ChatSettings) {
         }
         SectionLabel("Grenzen")
         NumField("Höchstens € pro Tag (nur Assistent)", budget, Modifier.fillMaxWidth()) { budget = it }
-        Text("Max. Arbeitsschritte je Frage: $rounds", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+        Text("Max. Arbeitsschritte je Frage: $rounds (Schnell × 0,6, Tief × 1,5)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
         androidx.compose.material3.Slider(rounds.toFloat(), { rounds = it.toInt() }, valueRange = 2f..20f, steps = 17)
         msg?.let { Text(it, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp)) }
         Button(
             onClick = {
                 scope.launch {
-                    val u = ChatSettingsUpdate(enabled, model, effort, budget.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 20.0) ?: 0.5, rounds, web, webMax)
+                    val u = ChatSettingsUpdate(enabled, model, effort, budget.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 20.0) ?: 0.5, rounds, web, webMax, depth)
                     msg = vm.saveChatSettings(u).fold({ "Gespeichert" }, { "Fehler: ${it.message}" })
                 }
             },

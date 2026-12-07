@@ -69,13 +69,14 @@ data class ChatDetail(
     val id: Long,
     val title: String? = null,
     val model: String,
+    val depth: String = "",
     val costEur: Double = 0.0,
     val status: String = "idle",
     val items: List<ChatItem> = emptyList(),
 )
 
 @Serializable
-data class ChatAsk(val text: String)
+data class ChatAsk(val text: String, val depth: String)
 
 @Serializable
 data class ChatDecision(val decision: String, val model: String, val overrideBudget: Boolean)
@@ -89,11 +90,15 @@ data class ChatSettings(
     val maxRounds: Int,
     val webSearch: Boolean = true,
     val webSearchMax: Int = 5,
+    val depth: String = "gruendlich",
     val spentTodayEur: Double = 0.0,
 )
 
+/** Recherchetiefe (Server: app/chat/agent.DEPTHS). */
+val CHAT_DEPTHS = listOf("schnell" to "Schnell", "gruendlich" to "Gründlich", "tief" to "Tief")
+
 @Serializable
-data class ChatSettingsUpdate(val enabled: Boolean, val model: String, val effort: String, val dailyBudgetEur: Double, val maxRounds: Int, val webSearch: Boolean, val webSearchMax: Int)
+data class ChatSettingsUpdate(val enabled: Boolean, val model: String, val effort: String, val dailyBudgetEur: Double, val maxRounds: Int, val webSearch: Boolean, val webSearchMax: Int, val depth: String)
 
 // Einzelne SSE-Ereignisse
 @Serializable

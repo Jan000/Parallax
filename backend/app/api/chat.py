@@ -61,7 +61,7 @@ class SessionIn(BaseModel):
 
 def _session_out(x: ChatSession) -> dict:
     return {"id": x.id, "title": x.title, "model": x.model, "context": x.context, "cost_eur": float(x.cost_eur or 0), "status": x.status,
-            "created_at": x.created_at, "updated_at": x.updated_at}
+            "depth": x.depth or "", "created_at": x.created_at, "updated_at": x.updated_at}
 
 
 @router.get("/chat/sessions")
@@ -117,17 +117,25 @@ def verification_out(v: dict) -> dict:
 
 def render(messages: list[ChatMessage], actions: list[ChatAction]) -> list[dict]:
     """Gespeicherte API-Blöcke → Anzeige-Elemente (Nutzertext, Antworttext, Werkzeug-Chips, Bestätigungskarten, Anhänge)."""
-    from app.chat.agent import action_out
+    from app.chat.agent import REVIEW_MARK, action_out, review_points
     from app.chat.tools import BY_NAME
 
     by_tool = {a.tool_use_id: a for a in actions}
     # Websuche-Ergebnisse können erst in der Folgenachricht stehen (Suche zusammen mit eigenem Werkzeug aufgerufen)
     web_ok = {b.get("tool_use_id"): isinstance(b.get("content"), list) for m in messages for b in m.content if b.get("type") == "web_search_tool_result"}
     items: list[dict] = []
+    reviewed: int | None = None  # Index des Antwort-Entwurfs vor der letzten Nachrecherche
     for m in messages:
         texts = [b.get("text", "") for b in m.content if b.get("type") == "text"]
+        if m.role == "user" and texts and texts[-1].startswith(REVIEW_MARK):
+            # kritische Durchsicht: als Arbeitsschritt des Assistenten anzeigen, der Entwurf davor wird ersetzt
+            reviewed = next((i for i in range(len(items) - 1, -1, -1) if items[i]["role"] == "assistant" and items[i]["text"]), None)
+            items.append({"id": m.id, "role": "assistant", "text": "", "actions": [], "attachments": [], "cost_eur": float(m.cost_eur or 0),
+                          "created_at": m.created_at, "tools": [{"label": f"Nachrecherche: {p}", "status": "done"} for p in review_points(texts[-1])]})
+            continue
         if m.role == "user":
             if texts:
+                reviewed = None  # neue Frage (Werkzeug-Ergebnisse haben keinen Text)
                 t = texts[-1]
                 if t.startswith("[Kontext:"):
                     t = t.split("]\n\n", 1)[-1]
@@ -158,7 +166,14 @@ def render(messages: list[ChatMessage], actions: list[ChatAction]) -> list[dict]
                         path = None
                     if path:
                         atts.append({"type": "pdf", "title": "Gesprächsprotokoll (PDF)" if "/chat/" in path else "PDF", "path": path})
-        items.append({"id": m.id, "role": "assistant", "text": assistant_text(m.content), "tools": tools, "actions": cards,
+        text = assistant_text(m.content)
+        if text and reviewed is not None:
+            # überarbeitete Antwort liegt vor: Entwurf ausblenden (bleibt im Verlauf für das Modell erhalten)
+            items[reviewed]["text"] = ""
+            items[reviewed]["tools"] = items[reviewed]["tools"] + [{"label": "Entwurf nach kritischer Durchsicht überarbeitet", "status": "done"}]
+            items[reviewed].pop("verification", None)
+            reviewed = None
+        items.append({"id": m.id, "role": "assistant", "text": text, "tools": tools, "actions": cards,
                       "attachments": atts, "cost_eur": float(m.cost_eur or 0), "created_at": m.created_at,
                       **({"verification": verification_out(m.verification)} if m.verification else {})})
     return items
@@ -184,6 +199,7 @@ async def delete_session(session_id: int, s: AsyncSession = Depends(get_session)
 
 class AskIn(BaseModel):
     text: str = Field(min_length=1, max_length=8000)
+    depth: Literal["", "schnell", "gruendlich", "tief"] = ""  # "" = zuletzt im Gespräch gewählt bzw. Standard
 
 
 @router.post("/chat/sessions/{session_id}/messages")
@@ -195,7 +211,7 @@ async def ask(session_id: int, body: AskIn, s: AsyncSession = Depends(get_sessio
         raise HTTPException(404)
     if x.status == "running":
         raise HTTPException(409, "Der Assistent arbeitet noch an der letzten Frage")
-    return _sse(lambda emit: agent.ask(session_id, body.text.strip(), emit))
+    return _sse(lambda emit: agent.ask(session_id, body.text.strip(), emit, body.depth))
 
 
 class ContinueIn(BaseModel):
@@ -268,6 +284,7 @@ class ChatSettings(BaseModel):
     max_rounds: int = Field(ge=2, le=20)
     web_search: bool = True
     web_search_max: int = Field(default=5, ge=0, le=20)
+    depth: Literal["", "schnell", "gruendlich", "tief"] = ""  # Standard-Recherchetiefe ("" = unverändert)
 
 
 async def _chat_settings(s: AsyncSession, cfg: LlmSettings) -> dict:
@@ -275,7 +292,7 @@ async def _chat_settings(s: AsyncSession, cfg: LlmSettings) -> dict:
 
     return {"enabled": cfg.chat_enabled, "model": cfg.chat_model, "effort": cfg.chat_effort, "daily_budget_eur": float(cfg.chat_daily_budget_eur),
             "max_rounds": cfg.chat_max_rounds,
-            "web_search": cfg.chat_web_search, "web_search_max": cfg.chat_web_search_max, "spent_today_eur": float(await spent_today(s))}
+            "web_search": cfg.chat_web_search, "web_search_max": cfg.chat_web_search_max, "depth": cfg.chat_depth, "spent_today_eur": float(await spent_today(s))}
 
 
 @router.get("/settings/chat")
@@ -293,5 +310,7 @@ async def put_chat_settings(body: ChatSettings, s: AsyncSession = Depends(get_se
     cfg.chat_enabled, cfg.chat_model, cfg.chat_effort = body.enabled, body.model, body.effort
     cfg.chat_daily_budget_eur, cfg.chat_max_rounds = Decimal(str(body.daily_budget_eur)), body.max_rounds
     cfg.chat_web_search, cfg.chat_web_search_max = body.web_search, body.web_search_max
+    if body.depth:
+        cfg.chat_depth = body.depth
     await s.commit()
     return await _chat_settings(s, cfg)

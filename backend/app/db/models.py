@@ -325,6 +325,7 @@ class LlmSettings(Base):
     chat_max_rounds: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
     chat_web_search: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     chat_web_search_max: Mapped[int] = mapped_column(Integer, default=5, server_default="5")  # Websuchen je Antwort
+    chat_depth: Mapped[str] = mapped_column(String(12), default="gruendlich", server_default="gruendlich")  # schnell | gruendlich | tief
     # Audio-Briefings
     briefing_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     briefing_times: Mapped[list[str]] = mapped_column(ARRAY(String(5)), default=lambda: ["07:00", "18:00"], server_default="{07:00,18:00}")
@@ -466,6 +467,7 @@ class ChatSession(Base):
     context: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")  # Einstieg: {"kind": "story", "id": 1}
     cost_eur: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0), server_default="0")
     status: Mapped[str] = mapped_column(String(16), default="idle", server_default="idle")  # idle | running | waiting
+    depth: Mapped[str] = mapped_column(String(12), default="", server_default="")  # zuletzt gewählte Recherchetiefe ("" = Standard)
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
 

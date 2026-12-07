@@ -17,8 +17,10 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import re
+
 import anthropic
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
 
 from app.chat import tools as T
@@ -74,7 +76,11 @@ Arbeitsweise:
 - Websuche (web_search, falls verfügbar): für Ereignisse, über die keine Parallax-Quelle berichtet, für aktuelle
   Mitteilungen von Behörden und Organisationen und um das Original eines geteilten Artikels zu finden. Durchsuche zuerst
   Parallax; bevorzuge im Web Primärquellen (Behörden, Organisationen, Originaldokumente) und etablierte Medien, nenne
-  Herausgeber und Datum. Web-Treffer liest du bei Bedarf mit read_url im Volltext. Hat keine Parallax-Quelle berichtet,
+  Herausgeber und Datum. Die Websuche liefert nur Ausschnitte: Zahlen, Zitate und Kernaussagen aus Web-Treffern liest du
+  vor dem Zitieren mit read_url im Volltext nach (sonst lassen sie sich später nicht belegen). Web-Quellen außerhalb von
+  Parallax ordnest du keiner Bubble zu – Bubbles gibt es nur für Parallax-Quellen. Nenne stattdessen Herausgeber und,
+  soweit bekannt, die Trägerschaft (z. B. staatlich, Partei, Verband, Unternehmen). Ein Web-Treffer belegt, was dort
+  verbreitet wird; als Beleg für Tatsachen stützt du dich zusätzlich auf Primärquellen oder unabhängige Quellen. Hat keine Parallax-Quelle berichtet,
   sag das ausdrücklich („In den Parallax-Quellen kam das nicht vor …“) – das ist eine Abdeckungslücke, kein Gegenbeleg.
 - Recherche-Projekte bündeln Material zu einem Thema. Wenn der Nutzer etwas festhalten will, nutze add_to_project
   (Notizen in eigenen Worten mit Quelle); ein Quellenverzeichnis entsteht daraus in der App.
@@ -132,6 +138,95 @@ def web_tools(max_uses: int) -> list[dict]:
     }]
 
 
+# ---------------------------------------------------------------- Recherchetiefe
+# effort: Denktiefe je Runde; web/rounds: Faktor auf die Einstellungen; reviews: Anzahl kritischer Durchsichten mit Nachrecherche
+DEPTHS: dict[str, dict] = {
+    "schnell": {"label": "schnell", "effort": "medium", "web": 0.6, "rounds": 0.6, "reviews": 0},
+    "gruendlich": {"label": "gründlich", "effort": "high", "web": 1.0, "rounds": 1.0, "reviews": 1},
+    "tief": {"label": "tief", "effort": "high", "web": 2.0, "rounds": 1.5, "reviews": 2},
+}
+DEPTH_MARK = "[Recherchetiefe:"
+REVIEW_MARK = "[Nachrecherche]"
+
+_DEPTH_GUIDE = {
+    "schnell": "Beantworte zügig mit wenigen, gezielten Werkzeugaufrufen. Sag offen, was du dabei nicht geprüft hast.",
+    "gruendlich": (
+        "Lies die zentralen Belege selbst, statt dich auf Suchtreffer zu verlassen: Zahlen, Zitate und Kernaussagen aus der "
+        "Websuche mit read_url im Volltext nachlesen; Studien, auf die sich das Ergebnis stützt, mit get_study (Volltext, "
+        "Effektgrößen, Stichprobe). Amtliche Zahlen möglichst direkt aus der Tabelle (destatis_table, eurostat_data) statt aus "
+        "Medienberichten. Bevor du antwortest: Was ist noch offen und mit deinen Werkzeugen klärbar? Das klärst du zuerst. "
+        "Unter „Was offen bleibt“ steht nur, was sich wirklich nicht klären ließ – jeweils mit Grund."
+    ),
+}
+_DEPTH_GUIDE["tief"] = _DEPTH_GUIDE["gruendlich"] + (
+    " Zusätzlich: Stütze jede Kernaussage auf mindestens zwei unabhängige Quellen, lies die 3–5 wichtigsten Quellen im "
+    "Volltext, suche aktiv nach Gegenbelegen und alternativen Erklärungen und prüfe sie, statt sie nur zu erwähnen. "
+    "Ausführlichkeit ist hier erwünscht."
+)
+
+
+def depth_of(sess_depth: str | None, cfg_depth: str | None) -> str:
+    for d in (sess_depth, cfg_depth):
+        if d in DEPTHS:
+            return d
+    return "gruendlich"
+
+
+def depth_block(depth: str) -> dict:
+    """Anweisung zur Recherchetiefe als eigener Textblock vor der Frage (render() zeigt nur den letzten Textblock)."""
+    return {"type": "text", "text": f"{DEPTH_MARK} {DEPTHS[depth]['label']}]\n{_DEPTH_GUIDE[depth]}"}
+
+
+REVIEW_SYSTEM = """Du bist kritische Redaktion eines Recherche-Assistenten. Du erhältst eine Nutzerfrage, die Liste der bereits
+genutzten Werkzeuge und die fertige Antwort. Finde Lücken, die sich mit den verfügbaren Werkzeugen JETZT noch schließen lassen:
+- Zahlen, Zitate oder Kernaussagen, die nur auf Suchtreffern/Medienberichten beruhen, obwohl das Original (Webseite per read_url,
+  amtliche Tabelle, Studie im Volltext) abrufbar wäre;
+- Aussagen, die ausdrücklich ungeprüft sind („nur Abstract gelesen“, „nicht gefunden“, „nicht geprüft“, „Details habe ich nicht“);
+- Punkte unter „Was offen bleibt“, die mit einem Werkzeug klärbar sind;
+- fehlende Gegenpositionen oder alternative Erklärungen, die die Antwort nur erwähnt, aber nicht prüft;
+- Widersprüche innerhalb der Antwort oder Schlüsse, die über die Belege hinausgehen.
+Nicht aufnehmen: Lücken, die grundsätzlich nicht zu schließen sind (Daten existieren nicht, Paywall/Bot-Sperre bereits gemeldet),
+Stil- und Formatfragen, bloße Wünsche nach mehr Ausführlichkeit.
+Höchstens {n} Punkte, die wichtigsten zuerst. „point“: was offen/schwach ist (ein Satz). „action“: konkreter nächster Schritt mit
+Werkzeug und Suchbegriff/URL/Tabellencode, soweit bekannt. Ist die Antwort gut belegt, bleibt die Liste leer. Schreibe auf Deutsch."""
+
+REVIEW_TOOLS = (
+    "Verfügbare Werkzeuge: search_articles/get_article/get_story (Parallax-Quellen), read_url (Webseite/PDF im Volltext), "
+    "web_search, research_overview/search_studies/get_study (Studien, Volltext bei Open Access), destatis_search/destatis_table, "
+    "eurostat_search/eurostat_data, parliament_votes, politician_profile, bundestag_documents, search_factchecks, wikipedia, "
+    "satellite_catalog."
+)
+
+
+class ReviewGap(BaseModel):
+    point: str
+    action: str
+
+
+class ReviewOut(BaseModel):
+    gaps: list[ReviewGap]
+
+
+def review_message(gaps: list[ReviewGap]) -> str:
+    lines = [REVIEW_MARK, "Kritische Durchsicht deiner Antwort – diese Punkte lassen sich mit deinen Werkzeugen noch klären:"]
+    lines += [f"{i}. {g.point} → {g.action}" for i, g in enumerate(gaps, 1)]
+    lines.append(
+        "Recherchiere sie jetzt nach. Gib danach die vollständige, überarbeitete Antwort im selben Format aus – sie ersetzt die "
+        "bisherige, verweise also nicht auf sie. Was sich trotz Nachrecherche nicht klären lässt, steht mit Grund unter „Was offen bleibt“."
+    )
+    return "\n".join(lines)
+
+
+def review_points(text: str) -> list[str]:
+    """Punkte aus einer gespeicherten Nachrecherche-Nachricht (für die Anzeige)."""
+    out = []
+    for ln in text.splitlines():
+        m = re.match(r"^\d+\.\s+(.*?)(?:\s+→\s+.*)?$", ln.strip())
+        if m:
+            out.append(m.group(1))
+    return out
+
+
 def _system() -> list[dict]:
     # Datum nur auf Tagesbasis → Cache-Präfix bleibt den ganzen Tag stabil
     today = datetime.now(TZ).strftime("%A, %d.%m.%Y")
@@ -176,14 +271,14 @@ def action_out(a: ChatAction) -> dict:
 
 
 # ---------------------------------------------------------------- eine LLM-Runde
-async def _llm_round(session_id: int, model: str, effort: str, emit: Emit) -> tuple[object | None, Decimal, str | None]:
+async def _llm_round(session_id: int, model: str, effort: str, emit: Emit, web_factor: float = 1.0) -> tuple[object | None, Decimal, str | None]:
     """Streamt eine Antwort. Rückgabe: (finale Nachricht | None, Kosten €, Fehlertext)."""
     async with SessionLocal() as s:
         cfg = await s.get(LlmSettings, 1)
         messages = await _history(s, session_id)
         rate = cfg.usd_eur_rate
         overrides = cfg.price_overrides
-        web = cfg.chat_web_search_max if cfg.chat_web_search else 0
+        web = max(1, round(cfg.chat_web_search_max * web_factor)) if cfg.chat_web_search and cfg.chat_web_search_max > 0 else 0
     kwargs: dict = dict(
         model=model, max_tokens=MAX_TOKENS, system=_system(), tools=T.definitions() + web_tools(web), messages=messages,
         thinking={"type": "adaptive", "display": "summarized"}, output_config={"effort": effort},
@@ -337,15 +432,63 @@ async def _queue_claim_check(message_id: int) -> None:
         log.exception("Belegprüfung für Chat-Nachricht %s nicht eingereiht", message_id)
 
 
+async def _review(session_id: int, model: str, n: int) -> tuple[list[ReviewGap], Decimal]:
+    """Kritische Durchsicht der letzten Antwort: Welche Lücken lassen sich mit den Werkzeugen noch schließen?"""
+    from app.api.chat import assistant_text
+    from app.llm.client import structured_call
+
+    async with SessionLocal() as s:
+        cfg = await s.get(LlmSettings, 1)
+        rows = (await s.scalars(select(ChatMessage).where(ChatMessage.session_id == session_id).order_by(ChatMessage.id))).all()
+        # Beginn der aktuellen Frage: letzte Nutzer-Nachricht mit eigenem Text (keine Werkzeug-Ergebnisse, keine Nachrecherche)
+        start = 0
+        for i, m in enumerate(rows):
+            texts = [b.get("text", "") for b in m.content if b.get("type") == "text"]
+            if m.role == "user" and texts and not texts[-1].startswith(REVIEW_MARK):
+                start = i
+        question = [b.get("text", "") for b in rows[start].content if b.get("type") == "text"][-1] if rows else ""
+        used = []
+        for m in rows[start:]:
+            for b in m.content:
+                if b.get("type") in ("tool_use", "server_tool_use"):
+                    used.append(T.label_for(b["name"], b.get("input") or {}) if b.get("name") in T.BY_NAME else f"Websuche: {(b.get('input') or {}).get('query', '')}")
+        answer = assistant_text(rows[-1].content) if rows else ""
+        if len(answer) < 200:
+            return [], Decimal(0)
+        user = (f"Frage:\n{question[-6000:]}\n\nGenutzte Werkzeuge:\n" + "\n".join(f"- {u}" for u in used[-60:])
+                + f"\n\n{REVIEW_TOOLS}\n\nAntwort:\n{answer[-20000:]}")
+        res = await structured_call(
+            s, cfg, system=REVIEW_SYSTEM.format(n=n), user=user, schema=ReviewOut, purpose=PURPOSE, ref_id=session_id, model=model,
+            max_tokens=8000, effort="low", expected_output_tokens=500, budget_mode="ignore",
+        )
+        cost = Decimal(str(res.cost_eur or 0))
+        if res.status != "ok" or not res.parsed:
+            log.warning("chat %s: kritische Durchsicht fehlgeschlagen (%s)", session_id, res.status)
+            return [], cost
+        return [g for g in res.parsed.gaps if g.point.strip()][:n], cost
+
+
 # ---------------------------------------------------------------- Schleife
 async def _loop(session_id: int, emit: Emit, override_budget: bool = False) -> None:
     """override_budget: Tagesbudget des Assistenten für diesen Durchlauf bewusst überschreiten (vom Nutzer bestätigt)."""
     async with SessionLocal() as s:
         cfg = await s.get(LlmSettings, 1)
         sess = await s.get(ChatSession, session_id)
-        model, effort, rounds_max = sess.model, cfg.chat_effort, cfg.chat_max_rounds
+        depth = DEPTHS[depth_of(sess.depth, cfg.chat_depth)]
+        model, effort = sess.model, depth["effort"]
+        rounds_max = max(4, min(40, round(cfg.chat_max_rounds * depth["rounds"])))
         budget = Decimal(str(cfg.chat_daily_budget_eur))
         claim_session = (sess.context or {}).get("kind") == "claim"
+        # Nachrecherchen zählen je Frage: bereits erfolgte seit der letzten echten Nutzerfrage abziehen (z. B. nach Bestätigung)
+        rows = (await s.scalars(select(ChatMessage).where(ChatMessage.session_id == session_id, ChatMessage.role == "user").order_by(ChatMessage.id))).all()
+        done_reviews = 0
+        for m in rows:
+            texts = [b.get("text", "") for b in m.content if b.get("type") == "text"]
+            if texts and texts[-1].startswith(REVIEW_MARK):
+                done_reviews += 1
+            elif texts:
+                done_reviews = 0
+        reviews_left = max(0, depth["reviews"] - done_reviews)
     final_id: int | None = None  # fertige Antwort (ohne weitere Werkzeugaufrufe)
     total = Decimal(0)
     ctx: dict = {"session_id": session_id}
@@ -363,7 +506,7 @@ async def _loop(session_id: int, emit: Emit, override_budget: bool = False) -> N
             await emit("error", {"message": "Anthropic-Guthaben aufgebraucht"})
             break
         await emit("round", {"n": _round + 1})
-        resp, cost, err = await _llm_round(session_id, model, effort, emit)
+        resp, cost, err = await _llm_round(session_id, model, effort, emit, depth["web"])
         total += cost
         if resp is None:
             await emit("error", {"message": err or "Unbekannter Fehler"})
@@ -381,6 +524,22 @@ async def _loop(session_id: int, emit: Emit, override_budget: bool = False) -> N
             continue
         if not tool_ids:
             final_id = msg_id
+            if reviews_left > 0 and _round < rounds_max - 2:
+                reviews_left -= 1
+                await emit("tool", {"name": "review", "label": "Kritische Durchsicht", "status": "running"})
+                gaps, rcost = await _review(session_id, model, 5 if depth["reviews"] > 1 else 4)
+                total += rcost
+                await emit("tool", {"name": "review", "label": f"Kritische Durchsicht: {len(gaps)} offene Punkte" if gaps else "Kritische Durchsicht: keine klärbaren Lücken",
+                                    "status": "done"})
+                if gaps:
+                    await _add_message(session_id, "user", [{"type": "text", "text": review_message(gaps)}], rcost)
+                    await emit("review", {"points": [g.point for g in gaps]})
+                    continue
+                if rcost:
+                    async with SessionLocal() as s:
+                        sess = await s.get(ChatSession, session_id)
+                        sess.cost_eur = (sess.cost_eur or 0) + rcost
+                        await s.commit()
             break
         if not await _handle_tools(session_id, resp, emit, ctx):
             await _set_status(session_id, "waiting")
@@ -397,7 +556,7 @@ async def _loop(session_id: int, emit: Emit, override_budget: bool = False) -> N
         await emit("done", {"cost_eur": float(total), "session_cost_eur": float(sess.cost_eur)})
 
 
-async def ask(session_id: int, question: str, emit: Emit) -> None:
+async def ask(session_id: int, question: str, emit: Emit, depth: str = "") -> None:
     if not api_key_configured():
         await emit("error", {"message": "Auf dem Server ist kein ANTHROPIC_API_KEY gesetzt"})
         return
@@ -425,6 +584,10 @@ async def ask(session_id: int, question: str, emit: Emit) -> None:
             prefix = CLAIM_PROMPT + (f"(Herkunft laut Nutzer: {src})\n" if src else "")
         elif first and sess.context.get("kind"):
             prefix = f"[Kontext: Der Nutzer kommt von {sess.context['kind']} {sess.context.get('id')} – {sess.context.get('title', '')}]\n\n"
+        if depth in DEPTHS:
+            sess.depth = depth
+        cfg = await s.get(LlmSettings, 1)
+        content.append(depth_block(depth_of(sess.depth, cfg.chat_depth)))
         content.append({"type": "text", "text": prefix + (f"„{question.strip()}“" if claim else question)})
         if first:
             sess.title = ("Prüfung: " if claim else "") + question.strip().splitlines()[0][:80]

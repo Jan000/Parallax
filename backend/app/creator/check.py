@@ -119,6 +119,8 @@ async def check_output(output_id: int, neutrality: bool = False, override_budget
                                         .order_by(ChatMessage.id))).all()
                 mat = C.material(list(msgs))
                 texts = [(st["text"] + (f" (von: {st['by']})" if st.get("by") else "")) for _a, _i, st in chat]
+                urls = list(dict.fromkeys(sources[ref]["url"] for _a, _i, st in chat for ref in st["refs"] if (sources.get(ref) or {}).get("url")))
+                mat += await C.web_pages(list(msgs), urls, texts)
                 if not mat:
                     for area, i, _st in chat:
                         res[area][i] = {"verdict": "nicht_belegt", "note": "Kein gelesenes Material zu dieser Quelle"}
