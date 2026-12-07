@@ -149,7 +149,7 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, o
                     extra = basis?.notUsed?.takeIf { it > 0 }?.let { "$it ältere Artikel der Story flossen nicht ein (Auswahl je Bubble bzw. später zusammengeführt)." },
                 )
                 val verifying by vm.verifying.collectAsStateWithLifecycle()
-                VerificationSummary(a.verification, busy = verifying == "story:${s.id}") { vm.verify("story", s.id, a.id) }
+                VerificationSummary(a.verification, busy = verifying == "story:${s.id}", onVerifyOverBudget = { vm.verify("story", s.id, a.id, true) }) { vm.verify("story", s.id, a.id) }
                 // Bei veralteter Analyse den Knopf direkt hier anbieten, sonst wie bisher unten
                 if (outdated) AnalyzePanel(s.id, vm, openLabel = "Mit den neuen Artikeln neu analysieren …")
                 a.summary?.let {
@@ -400,5 +400,8 @@ private fun AnalyzePanel(storyId: Long, vm: AppViewModel, openLabel: String) {
             color = MaterialTheme.colorScheme.error,
             modifier = Modifier.padding(top = 6.dp),
         )
+        if (r.status == "blocked" && isBudgetBlock(r.detail)) OverBudgetButton("Trotz Budget starten") {
+            vm.analyzeStory(storyId, selected ?: (preview as? Load.Ok)?.value?.defaultModel ?: "", true, chosen)
+        }
     }
 }

@@ -70,7 +70,7 @@ fun EvidenceBadge(check: EvidenceCheck?, source: (Long) -> Pair<String, String>?
 
 /** Zusammenfassung der Belegprüfung unter dem Analyse-Stand; ohne Prüfung ein Knopf zum Nachholen. */
 @Composable
-fun VerificationSummary(v: Verification?, busy: Boolean, onVerify: () -> Unit) {
+fun VerificationSummary(v: Verification?, busy: Boolean, onVerifyOverBudget: () -> Unit = {}, onVerify: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.padding(top = 8.dp)) {
         if (v == null || v.status == "budget" || (v.status != "ok" && v.status != "partial" && v.summary.values.sum() == 0)) {
@@ -83,7 +83,12 @@ fun VerificationSummary(v: Verification?, busy: Boolean, onVerify: () -> Unit) {
                 },
                 style = MaterialTheme.typography.bodySmall, color = muted,
             )
-            if (!busy) OutlinedButton(onClick = onVerify, modifier = Modifier.padding(top = 4.dp)) { Text("Belege prüfen (ca. 1 Cent)") }
+            if (!busy && v?.status == "budget") OverBudgetButton(
+                "Trotz Budget prüfen (ca. 1 Cent)",
+                "Das Tagesbudget der Belegprüfung ist erreicht. Diese Analyse trotzdem prüfen? Die Kosten werden normal verbucht.",
+                onConfirm = onVerifyOverBudget,
+            )
+            else if (!busy) OutlinedButton(onClick = onVerify, modifier = Modifier.padding(top = 4.dp)) { Text("Belege prüfen (ca. 1 Cent)") }
             return@Column
         }
         val s = v.summary

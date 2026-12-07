@@ -185,6 +185,10 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                 (if (r.shortened) " · automatisch gekürzt" else ""), style = MaterialTheme.typography.bodySmall, color = muted)
             r.stand?.let { Text("Stand des Materials: ${absoluteTime(it)}", style = MaterialTheme.typography.bodySmall, color = muted) }
             CheckBanner(r.check)
+            if (r.check?.status == "budget") OverBudgetButton(
+                "Trotz Budget prüfen (< 1 Cent)",
+                "Das Tagesbudget der Belegprüfung ist erreicht. Skript und Karten trotzdem prüfen? Die Kosten werden normal verbucht.",
+            ) { scope.launch { vm.creatorRecheck(o.id, r.editedAt != null, overrideBudget = true).onSuccess { out = it }.onFailure { error = it.message } } }
             if (r.check?.status == "stale" || (r.editedAt != null && r.check?.status != "pending")) {
                 OutlinedButton(onClick = {
                     scope.launch { vm.creatorRecheck(o.id, true).onSuccess { out = it }.onFailure { error = it.message } }

@@ -221,14 +221,14 @@ async def put_grouping(body: GroupingSettings, s: AsyncSession = Depends(get_ses
 
 
 @router.post("/grouping/run", status_code=202)
-async def run_now():
-    """Sofort einordnen (unabhängig von Zeitplan und Schalter; Tagesbudget gilt)."""
+async def run_now(override_budget: bool = False):
+    """Sofort einordnen (unabhängig von Zeitplan und Schalter; Tagesbudget gilt, außer mit override_budget)."""
     from app.jobs.tasks import run_grouping_job
 
     from procrastinate.exceptions import AlreadyEnqueued
 
     try:
-        await run_grouping_job.defer_async(force=True)
+        await run_grouping_job.defer_async(force=True, override_budget=override_budget)
     except AlreadyEnqueued:
         return {"status": "already_queued"}
     return {"status": "queued"}

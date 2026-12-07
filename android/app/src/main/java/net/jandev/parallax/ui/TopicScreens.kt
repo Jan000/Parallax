@@ -312,6 +312,7 @@ private fun TopicBody(
         }
         if (r == null) {
             Text("${topicStatus(t.status)}: ${t.error ?: ""}", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 12.dp))
+            if (vm != null && t.status == "blocked" && isBudgetBlock(t.error)) OverBudgetButton("Trotz Budget starten") { vm.retryTopicOverBudget(t) }
             return@Column
         }
 

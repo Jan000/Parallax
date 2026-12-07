@@ -125,6 +125,8 @@ async def structured_call(
     exact = None if dry_run else await count_input_tokens(model or cfg.primary_model, system, full_user, schema)
     in_tokens = exact or rough_input_tokens(system, full_user)
     state = await budget_state(s, cfg)
+    if budget_mode == "ignore" and model is None:
+        model = cfg.primary_model  # bewusst bestätigt: Standardmodell ohne Budget-Guard
 
     if model is None:
         candidates = {m: estimate_usd(cfg, m, in_tokens, expected_output_tokens) * cfg.usd_eur_rate for m in (cfg.primary_model, cfg.fallback_model) if m}

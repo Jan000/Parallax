@@ -10,6 +10,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -78,4 +85,30 @@ fun StartAnalysisButton(
         enabled = q != null && apiKey && q.creditOk && enabledExtra && !busy,
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
     ) { Text(label) }
+}
+
+/** Sperrgrund ist ein Budget (Tages-/Monatsbudget, eigenes Tagesbudget) – nicht das Guthaben, das bleibt hart. */
+fun isBudgetBlock(detail: String?): Boolean = detail?.contains("budget", ignoreCase = true) == true
+
+/**
+ * Knopf an Budget-Meldungen („Tagesbudget erreicht“ usw.): fragt nach und führt die Aktion dann bewusst über das
+ * Budget hinaus aus. Das Anthropic-Guthaben prüft der Server weiterhin.
+ */
+@Composable
+fun OverBudgetButton(
+    label: String = "Trotz Budget ausführen",
+    message: String = "Das Budget ist erreicht. Trotzdem ausführen? Die Kosten werden normal verbucht, das Guthaben wird weiterhin geprüft.",
+    modifier: Modifier = Modifier.padding(top = 4.dp),
+    enabled: Boolean = true,
+    onConfirm: () -> Unit,
+) {
+    var ask by rememberSaveable { mutableStateOf(false) }
+    OutlinedButton(onClick = { ask = true }, enabled = enabled, modifier = modifier) { Text(label) }
+    if (ask) AlertDialog(
+        onDismissRequest = { ask = false },
+        title = { Text("Budget überschreiten?") },
+        text = { Text(message) },
+        confirmButton = { TextButton(onClick = { ask = false; onConfirm() }) { Text("Trotzdem") } },
+        dismissButton = { TextButton(onClick = { ask = false }) { Text("Abbrechen") } },
+    )
 }

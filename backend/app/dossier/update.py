@@ -266,7 +266,7 @@ async def update_dossier(dossier_id: int, *, trigger: str = "auto", model: str |
         res = await structured_call(
             s, cfg, system=SYSTEM_PROMPT, user=user, schema=DossierUpdateOut, purpose="dossier_update", ref_id=d.id,
             model=model, max_tokens=MAX_TOKENS, effort=d.effort or "medium", expected_output_tokens=exp_out,
-            budget_mode="ignore" if (override_budget and model) else ("enforce" if model else "auto"),
+            budget_mode="ignore" if override_budget else ("enforce" if model else "auto"),
         )
         if res.status != "ok" or not res.parsed:
             d.last_update_status, d.last_update_detail = res.status, res.detail

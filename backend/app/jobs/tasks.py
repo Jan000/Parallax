@@ -165,23 +165,23 @@ async def run_dossier_update(dossier_id: int, trigger: str = "auto", model: str 
 
 
 @app.task(queue="llm", pass_context=False)
-async def run_claim_verification(message_id: int) -> None:
+async def run_claim_verification(message_id: int, override_budget: bool = False) -> None:
     """Belegprüfung einer Antwort im Modus „Behauptung prüfen“ (app/verify/claims.py)."""
     from app.verify.claims import verify_claim_answer
 
     try:
-        await verify_claim_answer(message_id)
+        await verify_claim_answer(message_id, override_budget)
     except Exception:
         log.exception("claim verification %s failed", message_id)
 
 
 @app.task(queue="llm", pass_context=False)
-async def run_verification(kind: str, analysis_id: int) -> None:
+async def run_verification(kind: str, analysis_id: int, override_budget: bool = False) -> None:
     """Belegprüfung einer Story- oder Themen-Analyse (app/verify/evidence.py)."""
     from app.verify.evidence import verify_analysis
 
     try:
-        await verify_analysis(kind, analysis_id)
+        await verify_analysis(kind, analysis_id, override_budget)
     except Exception:
         log.exception("verification %s %s failed", kind, analysis_id)
     if kind == "story":
@@ -194,12 +194,12 @@ async def run_verification(kind: str, analysis_id: int) -> None:
 
 
 @app.task(queue="llm", pass_context=False)
-async def run_creator_check(output_id: int, neutrality: bool = False) -> None:
+async def run_creator_check(output_id: int, neutrality: bool = False, override_budget: bool = False) -> None:
     """Belegprüfung eines Creator-Ergebnisses (app/creator/check.py), auf Wunsch mit Neutralitätsprüfung der eigenen Fassung."""
     from app.creator.check import check_output
 
     try:
-        await check_output(output_id, neutrality=neutrality)
+        await check_output(output_id, neutrality=neutrality, override_budget=override_budget)
     except Exception:
         log.exception("creator check %s failed", output_id)
         from app.db.models import CreatorOutput
@@ -213,11 +213,11 @@ async def run_creator_check(output_id: int, neutrality: bool = False) -> None:
 
 
 @app.task(queue="llm", queueing_lock="grouping", pass_context=False)
-async def run_grouping_job(force: bool = True) -> None:
+async def run_grouping_job(force: bool = True, override_budget: bool = False) -> None:
     from app.cluster.grouping import run_grouping
 
     try:
-        log.info("grouping (manuell): %s", await run_grouping(force=force))
+        log.info("grouping (manuell): %s", await run_grouping(force=force, override_budget=override_budget))
     except Exception:
         log.exception("grouping failed")
 

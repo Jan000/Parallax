@@ -75,7 +75,7 @@ async def neutrality_review(s, cfg, r: dict, ref_id: int) -> tuple[list[dict] | 
     return None, float(res.cost_eur or 0)
 
 
-async def check_output(output_id: int, neutrality: bool = False) -> dict | None:
+async def check_output(output_id: int, neutrality: bool = False, override_budget: bool = False) -> dict | None:
     from app.verify import claims as C
     from app.verify import evidence as E
 
@@ -92,7 +92,7 @@ async def check_output(output_id: int, neutrality: bool = False) -> dict | None:
         statuses: list[str] = []
         if not cfg.verify_enabled:
             res["status"] = "off"
-        elif stmts and await E.spent_today(s) >= cfg.verify_daily_budget_eur:
+        elif stmts and not override_budget and await E.spent_today(s) >= cfg.verify_daily_budget_eur:
             res["status"] = "budget"
         else:
             art, chat = split_routes(stmts, sources)

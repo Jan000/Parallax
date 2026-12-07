@@ -526,6 +526,7 @@ private fun UpdatePanel(vm: AppViewModel, d: DossierDetail, progress: net.jandev
     dossierStatus(d.lastUpdateStatus, d.lastUpdateDetail)?.let {
         Text(it, style = MaterialTheme.typography.bodySmall, color = if (d.lastUpdateStatus == "no_news") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 6.dp))
     }
+    if (d.lastUpdateStatus == "blocked" && isBudgetBlock(d.lastUpdateDetail)) OverBudgetButton("Trotz Budget aktualisieren") { vm.startDossierUpdate("", true) }
     when (val p = preview) {
         null -> OutlinedButton(onClick = { vm.loadDossierPreview() }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
             Text(if (d.current == null) "Ersten Stand erstellen …" else "Jetzt aktualisieren …")

@@ -338,7 +338,8 @@ async def _queue_claim_check(message_id: int) -> None:
 
 
 # ---------------------------------------------------------------- Schleife
-async def _loop(session_id: int, emit: Emit) -> None:
+async def _loop(session_id: int, emit: Emit, override_budget: bool = False) -> None:
+    """override_budget: Tagesbudget des Assistenten für diesen Durchlauf bewusst überschreiten (vom Nutzer bestätigt)."""
     async with SessionLocal() as s:
         cfg = await s.get(LlmSettings, 1)
         sess = await s.get(ChatSession, session_id)
@@ -353,8 +354,10 @@ async def _loop(session_id: int, emit: Emit) -> None:
             cfg = await s.get(LlmSettings, 1)
             spent = await spent_today(s)
             credit = await credit_state(s, cfg)
-        if spent >= budget:
-            await emit("error", {"message": f"Tagesbudget des Assistenten erreicht ({float(spent):.2f} € von {float(budget):.2f} €). In den Einstellungen anpassbar."})
+        if spent >= budget and not override_budget:
+            # code=budget: die App bietet „Trotzdem fortfahren“ an (POST /chat/sessions/{id}/continue)
+            await emit("error", {"message": f"Tagesbudget des Assistenten erreicht ({float(spent):.2f} € von {float(budget):.2f} €). In den Einstellungen anpassbar.",
+                                 "code": "budget"})
             break
         if credit.exhausted:
             await emit("error", {"message": "Anthropic-Guthaben aufgebraucht"})
@@ -430,6 +433,26 @@ async def ask(session_id: int, question: str, emit: Emit) -> None:
     await _add_message(session_id, "user", content)
     try:
         await _loop(session_id, emit)
+    except Exception as e:
+        log.exception("chat %s fehlgeschlagen", session_id)
+        await _set_status(session_id, "idle")
+        await emit("error", {"message": f"{type(e).__name__}: {str(e)[:200]}"})
+
+
+async def cont(session_id: int, override_budget: bool, emit: Emit) -> None:
+    """Nach einem Abbruch (z. B. Tagesbudget erreicht) dort weitermachen, wo die Schleife stand: Die letzte Nachricht ist
+    dann die Frage bzw. die Werkzeug-Ergebnisse des Nutzers."""
+    if not api_key_configured():
+        await emit("error", {"message": "Auf dem Server ist kein ANTHROPIC_API_KEY gesetzt"})
+        return
+    async with SessionLocal() as s:
+        last = await s.scalar(select(ChatMessage).where(ChatMessage.session_id == session_id).order_by(ChatMessage.id.desc()).limit(1))
+        if last is None or last.role != "user":
+            await emit("error", {"message": "Nichts fortzusetzen – stell einfach eine neue Frage"})
+            return
+    await _set_status(session_id, "running")
+    try:
+        await _loop(session_id, emit, override_budget)
     except Exception as e:
         log.exception("chat %s fehlgeschlagen", session_id)
         await _set_status(session_id, "idle")

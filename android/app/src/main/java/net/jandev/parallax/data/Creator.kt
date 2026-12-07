@@ -65,7 +65,7 @@ data class CreatorSummary(
 )
 
 @Serializable
-data class CreatorCheckIn(val neutrality: Boolean)
+data class CreatorCheckIn(val neutrality: Boolean, val overrideBudget: Boolean)
 
 /** Ergebnis der Belegprüfung einer Aussage (null = nicht geprüft). */
 @Serializable

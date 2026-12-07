@@ -249,7 +249,7 @@ fun BriefingsScreen(vm: AppViewModel, onBack: () -> Unit, onPlay: () -> Unit, on
                     Text("Noch keine Briefings. Sie entstehen automatisch zu den eingestellten Zeiten, wenn es Neues gibt.", Modifier.padding(24.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else LazyColumn(Modifier.fillMaxSize()) {
-                    items(s.value, key = { it.id }) { b -> BriefingRow(b, onPlay = { vm.playBriefing(b.id); onPlay() }, onDelete = { confirmDelete = b.id }); HorizontalDivider() }
+                    items(s.value, key = { it.id }) { b -> BriefingRow(b, onPlay = { vm.playBriefing(b.id); onPlay() }, onDelete = { confirmDelete = b.id }, onRetryOverBudget = { vm.retryBriefingOverBudget(b.id) }); HorizontalDivider() }
                 }
             }
         }
@@ -263,7 +263,7 @@ fun BriefingsScreen(vm: AppViewModel, onBack: () -> Unit, onPlay: () -> Unit, on
 }
 
 @Composable
-private fun BriefingRow(b: BriefingSummary, onPlay: () -> Unit, onDelete: () -> Unit) {
+private fun BriefingRow(b: BriefingSummary, onPlay: () -> Unit, onDelete: () -> Unit, onRetryOverBudget: () -> Unit = {}) {
     val ok = b.status == "done"
     Row(Modifier.fillMaxWidth().clickable(enabled = ok, onClick = onPlay).padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -278,6 +278,11 @@ private fun BriefingRow(b: BriefingSummary, onPlay: () -> Unit, onDelete: () -> 
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             b.error?.takeIf { b.status == "failed" }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            if (b.status == "failed" && isBudgetBlock(b.error)) OverBudgetButton(
+                "Trotz Budget erstellen",
+                "Das Tagesbudget der Briefings ist erreicht. Dieses Briefing trotzdem erstellen? Die Kosten werden normal verbucht, das Guthaben wird weiterhin geprüft.",
+                onConfirm = onRetryOverBudget,
+            )
         }
         if (b.status == "running") CircularProgressIndicator(Modifier.size(20.dp).padding(end = 8.dp), strokeWidth = 2.dp)
         if (ok) IconButton(onClick = onPlay) { Icon(Icons.Filled.PlayArrow, "Anhören") }

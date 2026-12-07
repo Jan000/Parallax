@@ -80,7 +80,9 @@ class Api(private val baseUrl: String, private val token: String) {
         val json = ApiJson.encodeToString(g).toRequestBody("application/json".toMediaType())
         return ApiJson.decodeFromString(call(Request.Builder().url(url("/settings/grouping")).put(json).build()))
     }
-    suspend fun runGrouping() { call(Request.Builder().url(url("/grouping/run")).post(ByteArray(0).toRequestBody()).build()) }
+    suspend fun runGrouping(overrideBudget: Boolean = false) {
+        call(Request.Builder().url(url("/grouping/run", mapOf("override_budget" to overrideBudget.toString()))).post(ByteArray(0).toRequestBody()).build())
+    }
     suspend fun story(id: Long): StoryDetail = get("/stories/$id")
     suspend fun sources(): List<Source> = get("/sources")
     suspend fun setSourceActive(id: Int, active: Boolean): Source = patch("/sources/$id", mapOf("active" to active))
@@ -118,7 +120,8 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun creatorRevise(id: Long, b: CreatorReviseIn): CreatorOut = post("/creator/$id/revise", b)
     suspend fun creatorStatus(id: Long, status: String): CreatorOut = put("/creator/$id/status", CreatorStatusIn(status))
     suspend fun creatorEdit(id: Long, b: CreatorEditIn): CreatorOut = put("/creator/$id", b)
-    suspend fun creatorRecheck(id: Long, neutrality: Boolean): CreatorOut = post("/creator/$id/check", CreatorCheckIn(neutrality))
+    suspend fun creatorRecheck(id: Long, neutrality: Boolean, overrideBudget: Boolean = false): CreatorOut =
+        post("/creator/$id/check", CreatorCheckIn(neutrality, overrideBudget))
     suspend fun creatorDeck(id: Long, fmt: String): CreatorDeck = get("/creator/$id/deck", mapOf("fmt" to fmt))
     suspend fun creatorSettings(): CreatorSettings = get("/settings/creator")
     suspend fun saveCreatorSettings(b: CreatorSettings): CreatorSettings = put("/settings/creator", b)
@@ -133,7 +136,11 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun bibliography(id: Long, style: String): String =
         call(Request.Builder().url(url("/projects/$id/bibliography", mapOf("style" to style))).get().build())
     suspend fun actor(name: String, days: Int): ActorProfile = get("/actors/profile", mapOf("name" to name, "days" to days.toString()))
-    suspend fun verify(kind: String, analysisId: Long) = send("POST", "/verify/$kind/$analysisId")
+    suspend fun verify(kind: String, analysisId: Long, overrideBudget: Boolean = false) =
+        call(Request.Builder().url(url("/verify/$kind/$analysisId", mapOf("override_budget" to overrideBudget.toString()))).post(ByteArray(0).toRequestBody()).build())
+    /** Belegprüfung einer Prüfantwort im Chat (erneut) anstoßen. */
+    suspend fun verifyChatMessage(messageId: Long, overrideBudget: Boolean) =
+        call(Request.Builder().url(url("/chat/messages/$messageId/verify", mapOf("override_budget" to overrideBudget.toString()))).post(ByteArray(0).toRequestBody()).build())
     suspend fun verifyStats(days: Int): VerifyStats = get("/verify/stats", mapOf("days" to days.toString()))
     suspend fun studies(q: String?, offset: Int): StudyPage = get("/studies", mapOf("q" to q?.ifBlank { null }, "offset" to offset.toString()))
     suspend fun study(id: Long): StudyDetail = get("/studies/$id")
@@ -223,6 +230,8 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun briefing(id: Long): BriefingDetail = get("/briefings/$id")
     suspend fun briefingHeard(id: Long) = send("POST", "/briefings/$id/heard")
     suspend fun deleteBriefing(id: Long) = send("DELETE", "/briefings/$id")
+    suspend fun retryBriefing(id: Long, overrideBudget: Boolean) =
+        call(Request.Builder().url(url("/briefings/$id/retry", mapOf("override_budget" to overrideBudget.toString()))).post(ByteArray(0).toRequestBody()).build())
     suspend fun briefingPreview(p: BriefingPeriod): BriefingPreview = post("/briefings/preview", p)
     suspend fun createBriefing(c: BriefingCreate): BriefingSummary = post("/briefings", c)
     suspend fun briefingConfig(): BriefingConfig = get("/settings/briefings")
@@ -249,6 +258,8 @@ class Api(private val baseUrl: String, private val token: String) {
     /** Frage stellen: Antwort als SSE-Ereignisse (text, thinking, tool, confirm, attachment, waiting, done, error). */
     fun chatAsk(sessionId: Long, text: String) = ssePost("/chat/sessions/$sessionId/messages", ApiJson.encodeToString(ChatAsk(text)))
     fun chatDecide(actionId: Long, d: ChatDecision) = ssePost("/chat/actions/$actionId", ApiJson.encodeToString(d))
+    /** Abgebrochene Antwort fortsetzen (z. B. nach „Tagesbudget erreicht“, mit bestätigtem Überschreiten). */
+    fun chatContinue(sessionId: Long, overrideBudget: Boolean) = ssePost("/chat/sessions/$sessionId/continue", ApiJson.encodeToString(ChatContinue(overrideBudget)))
 
     /** Live-Ticker (SSE): neue Einträge eines Dossiers. */
     fun tickerStream(dossierId: Long): kotlinx.coroutines.flow.Flow<TickerItem> =

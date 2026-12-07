@@ -140,7 +140,7 @@ def apply(stmts: list[str], checks, qmap: dict[str, int], mat: list[tuple[str, s
     return items
 
 
-async def verify_claim_answer(message_id: int) -> dict | None:
+async def verify_claim_answer(message_id: int, override_budget: bool = False) -> dict | None:
     """Prüfantwort (Assistenten-Nachricht) gegen das im Gespräch gelesene Material prüfen und ablegen."""
     from app.api.chat import assistant_text
     from app.llm.client import structured_call
@@ -162,7 +162,7 @@ async def verify_claim_answer(message_id: int) -> dict | None:
         out: dict = {"checked_at": datetime.now(UTC).isoformat(timespec="seconds"), "model": None, "cost_eur": 0.0, "statements": stmts}
         if not mat:
             out.update(status="ok", items={SECTION: [{"verdict": "nicht_belegt", "note": "Kein Material gelesen"} for _ in stmts]})
-        elif await spent_today(s) >= cfg.verify_daily_budget_eur:
+        elif not override_budget and await spent_today(s) >= cfg.verify_daily_budget_eur:
             out.update(status="budget", items={SECTION: []})
         else:
             sess = await s.get(ChatSession, msg.session_id)

@@ -291,7 +291,11 @@ async def verify_stats(days: int = Query(90, ge=1, le=730), s: AsyncSession = De
 
 
 @router.post("/verify/{kind}/{analysis_id}", status_code=202)
-async def verify(kind: Literal["story", "topic"], analysis_id: int, s: AsyncSession = Depends(get_session)):
+async def verify(
+    kind: Literal["story", "topic"], analysis_id: int,
+    override_budget: bool = Query(False, description="Tagesbudget der Prüfung bewusst überschreiten (Guthaben wird trotzdem geprüft)"),
+    s: AsyncSession = Depends(get_session),
+):
     """Belegprüfung einer (älteren) Analyse anstoßen; läuft im Hintergrund (Haiku, ca. 1 Cent)."""
     from app.db.models import StoryAnalysis, TopicAnalysis
     from app.llm.analysis import queue_verification
@@ -299,5 +303,5 @@ async def verify(kind: Literal["story", "topic"], analysis_id: int, s: AsyncSess
     model = StoryAnalysis if kind == "story" else TopicAnalysis
     if await s.get(model, analysis_id) is None:
         raise HTTPException(404)
-    await queue_verification(kind, analysis_id)
+    await queue_verification(kind, analysis_id, override_budget)
     return {"queued": True}

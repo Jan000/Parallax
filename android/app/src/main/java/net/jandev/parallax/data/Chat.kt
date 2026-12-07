@@ -106,4 +106,7 @@ data class ChatToolEvent(val name: String, val label: String, val status: String
 data class ChatDone(val costEur: Double = 0.0, val sessionCostEur: Double = 0.0)
 
 @Serializable
-data class ChatError(val message: String)
+data class ChatError(val message: String, val code: String? = null)
+
+@Serializable
+data class ChatContinue(val overrideBudget: Boolean)

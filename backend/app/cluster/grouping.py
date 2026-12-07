@@ -269,15 +269,15 @@ async def refresh_all_groups() -> None:
 _lock = asyncio.Lock()  # automatischer und manueller Lauf laufen im selben Worker-Prozess
 
 
-async def run_grouping(force: bool = False) -> dict:
+async def run_grouping(force: bool = False, override_budget: bool = False) -> dict:
     """Wird alle 10 Min. vom Worker aufgerufen (läuft nur zu den eingestellten Takten) oder manuell mit force=True."""
     if _lock.locked():
         return {"skipped": "läuft bereits"}
     async with _lock:
-        return await _run_grouping(force)
+        return await _run_grouping(force, override_budget)
 
 
-async def _run_grouping(force: bool) -> dict:
+async def _run_grouping(force: bool, override_budget: bool = False) -> dict:
     from app.llm import schedule
     from app.llm.budget import TZ
     from app.llm.client import api_key_configured, structured_call
@@ -304,7 +304,7 @@ async def _run_grouping(force: bool) -> dict:
         if not api_key_configured():
             return await done("Kein API-Key auf dem Server")
         spent = await spent_today(s)
-        if spent >= cfg.grouping_daily_budget_eur:
+        if spent >= cfg.grouping_daily_budget_eur and not override_budget:
             return await done(f"Tagesbudget erreicht ({spent:.3f} € von {cfg.grouping_daily_budget_eur:.2f} €)")
 
         since = datetime.now(UTC) - timedelta(hours=STORY_WINDOW_H)

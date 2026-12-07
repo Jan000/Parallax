@@ -104,7 +104,7 @@ async def create(body: CreatorIn, s: AsyncSession = Depends(get_session)):
     m, system, user = await _material(s, body)
     res = await structured_call(s, cfg, system=system, user=user, schema=G.CreatorOut, purpose=G.PURPOSE, ref_id=body.ref_id,
                                 model=body.model, max_tokens=G.MAX_TOKENS, expected_output_tokens=G.DEFAULT_OUTPUT,
-                                budget_mode="ignore" if (body.override_budget and body.model) else "auto")
+                                budget_mode="ignore" if body.override_budget else "auto")
     if res.status != "ok" or not res.parsed:
         raise HTTPException(409 if res.status == "blocked" else 502, res.detail or res.status)
     out, cost = res.parsed.model_dump(), Decimal(str(res.cost_eur or 0))
@@ -305,6 +305,7 @@ async def revise(cid: int, body: ReviseIn, s: AsyncSession = Depends(get_session
 
 class CheckIn(BaseModel):
     neutrality: bool = True
+    override_budget: bool = False  # Tagesbudget der Prüfung bewusst überschreiten
 
 
 @router.post("/creator/{cid}/check")
@@ -315,7 +316,7 @@ async def recheck(cid: int, body: CheckIn, s: AsyncSession = Depends(get_session
     await s.commit()
     from app.jobs.tasks import run_creator_check
 
-    await run_creator_check.defer_async(output_id=x.id, neutrality=body.neutrality)
+    await run_creator_check.defer_async(output_id=x.id, neutrality=body.neutrality, override_budget=body.override_budget)
     return _out(x)
 
 

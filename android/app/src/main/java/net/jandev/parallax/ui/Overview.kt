@@ -318,7 +318,12 @@ private fun GroupingForm(vm: AppViewModel, cfg: GroupingConfig) {
                         " · ${st.runsPerDay} Läufe/Tag" + (st.projectedMonthEur?.let { " · ≈ ${euro(it)} im Monat" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                OutlinedButton(
+                if (!running && st.spentTodayEur >= init.dailyBudgetEur) OverBudgetButton(
+                    "Trotz Budget einordnen",
+                    "Das Tagesbudget der Gruppierung ist erreicht. Trotzdem jetzt einordnen? Die Kosten werden normal verbucht, das Guthaben wird weiterhin geprüft.",
+                    modifier = Modifier.padding(top = 8.dp),
+                ) { running = true; vm.runGroupingNow(overrideBudget = true) }
+                else OutlinedButton(
                     onClick = { running = true; vm.runGroupingNow() },
                     enabled = !running,
                     modifier = Modifier.padding(top = 8.dp),

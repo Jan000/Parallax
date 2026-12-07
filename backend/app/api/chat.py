@@ -198,6 +198,35 @@ async def ask(session_id: int, body: AskIn, s: AsyncSession = Depends(get_sessio
     return _sse(lambda emit: agent.ask(session_id, body.text.strip(), emit))
 
 
+class ContinueIn(BaseModel):
+    override_budget: bool = False
+
+
+@router.post("/chat/sessions/{session_id}/continue")
+async def cont(session_id: int, body: ContinueIn, s: AsyncSession = Depends(get_session)):
+    """Abgebrochene Antwort fortsetzen, z. B. nach „Tagesbudget erreicht“ mit override_budget (vom Nutzer bestätigt)."""
+    from app.chat import agent
+
+    x = await s.get(ChatSession, session_id)
+    if x is None:
+        raise HTTPException(404)
+    if x.status == "running":
+        raise HTTPException(409, "Der Assistent arbeitet noch an der letzten Frage")
+    return _sse(lambda emit: agent.cont(session_id, body.override_budget, emit))
+
+
+@router.post("/chat/messages/{message_id}/verify", status_code=202)
+async def verify_message(message_id: int, override_budget: bool = False, s: AsyncSession = Depends(get_session)):
+    """Belegprüfung einer Antwort im Modus „Behauptung prüfen“ (erneut) anstoßen, auf Wunsch über das Tagesbudget der Prüfung."""
+    from app.jobs.tasks import run_claim_verification
+
+    m = await s.get(ChatMessage, message_id)
+    if m is None or m.role != "assistant":
+        raise HTTPException(404)
+    await run_claim_verification.defer_async(message_id=message_id, override_budget=override_budget)
+    return {"queued": True}
+
+
 class DecisionIn(BaseModel):
     decision: Literal["confirm", "decline"]
     model: str | None = None

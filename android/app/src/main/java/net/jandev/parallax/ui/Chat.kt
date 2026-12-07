@@ -221,14 +221,22 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit, onInternalLink: (kind: Stri
                 } else LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
                     items(all.size) { i ->
                         val t = all[i]
-                        TurnView(t.user, t.parts.map { p -> Part(p.text, p.tools.map { it.label to it.status }, p.actions, p.attachments, p.verification) }, t.cost, false, st.busy, vm, onLink)
+                        TurnView(t.user, t.parts.map { p -> Part(p.text, p.tools.map { it.label to it.status }, p.actions, p.attachments, p.verification, p.id) }, t.cost, false, st.busy, vm, onLink)
                     }
                     st.live?.let { l ->
                         item {
                             TurnView(l.userText, listOf(Part(l.text, l.tools.map { it.label to it.status }, l.actions, l.attachments)), null, l.thinking, true, vm, onLink)
                         }
                     }
-                    st.error?.let { e -> item { Text(e, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) } }
+                    st.error?.let { e -> item {
+                        Column(Modifier.padding(8.dp)) {
+                            Text(e, color = MaterialTheme.colorScheme.error)
+                            if (st.budgetBlocked && !st.busy) OverBudgetButton(
+                                "Trotzdem fortfahren",
+                                "Das Tagesbudget des Assistenten ist erreicht. Diese Antwort trotzdem fortsetzen? Die Kosten werden normal verbucht, das Guthaben wird weiterhin geprüft.",
+                            ) { vm.continueChatOverBudget() }
+                        }
+                    } }
                 }
             }
             if (count == 0) st.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) }
@@ -273,6 +281,7 @@ private fun TurnView(user: String?, parts: List<Part>, cost: Double?, thinking: 
 private data class Part(
     val text: String, val tools: List<Pair<String, String>>, val actions: List<ChatAction>, val attachments: List<ChatAttachment>,
     val verification: ChatVerification? = null,
+    val messageId: Long? = null,
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -293,7 +302,15 @@ private fun PartView(p: Part, busy: Boolean, vm: AppViewModel, onLink: (String) 
         if (text.isNotBlank()) SelectionContainer { MarkdownText(text, onLink, Modifier.padding(top = 4.dp)) }
         actions.forEach { ActionCard(it, busy, vm) }
         attachments.forEach { AttachmentChip(it, vm) }
-        verification?.let { ClaimCheck(it) }
+        verification?.let { v ->
+            if (v.status == "budget") {
+                Text("Belegprüfung übersprungen: Tagesbudget der Prüfung erreicht.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                p.messageId?.let { mid -> OverBudgetButton("Trotz Budget prüfen (< 1 Cent)",
+                    "Das Tagesbudget der Belegprüfung ist erreicht. Diese Antwort trotzdem prüfen? Die Kosten werden normal verbucht.",
+                    enabled = !busy) { vm.verifyChatMessage(mid) } }
+            } else ClaimCheck(v)
+        }
     }
 }
 

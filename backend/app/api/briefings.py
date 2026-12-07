@@ -108,6 +108,22 @@ async def create(body: CreateIn, s: AsyncSession = Depends(get_session)):
     return _out(b)
 
 
+@router.post("/briefings/{briefing_id}/retry", status_code=202)
+async def retry(briefing_id: int, override_budget: bool = False, s: AsyncSession = Depends(get_session)):
+    """Fehlgeschlagenes Briefing mit demselben Zeitraum neu erzeugen, z. B. nach „Tagesbudget erreicht“ mit override_budget."""
+    from app.jobs.tasks import run_briefing
+
+    b = await s.get(Briefing, briefing_id)
+    if b is None:
+        raise HTTPException(404)
+    if b.status != "failed":
+        raise HTTPException(409, "Nur fehlgeschlagene Briefings lassen sich neu erzeugen")
+    b.status, b.error = "running", None
+    await s.commit()
+    await run_briefing.defer_async(briefing_id=b.id, model=b.model or None, override_budget=override_budget)
+    return _out(b)
+
+
 # ---------------------------------------------------------------- Einstellungen
 class BriefingSettings(BaseModel):
     enabled: bool

@@ -215,7 +215,7 @@ async def analyze_story(
         res = await structured_call(
             s, cfg, system=SYSTEM_PROMPT, user=user, schema=StoryAnalysisOut, purpose="story_analysis", ref_id=story_id,
             model=model, dry_run=dry_run, max_tokens=STORY_MAX_TOKENS, expected_output_tokens=exp_out, effort=effort,
-            budget_mode="ignore" if (override_budget and model) else "auto",
+            budget_mode="ignore" if override_budget else "auto",
         )
         if res.status == "ok" and res.parsed:
             out: StoryAnalysisOut = res.parsed
@@ -246,12 +246,12 @@ async def analyze_story(
         return res
 
 
-async def queue_verification(kind: str, analysis_id: int) -> None:
+async def queue_verification(kind: str, analysis_id: int, override_budget: bool = False) -> None:
     """Belegprüfung im Hintergrund einreihen (Fehler beim Einreihen dürfen die Analyse nicht stören)."""
     try:
         from app.jobs.tasks import run_verification
 
-        await run_verification.defer_async(kind=kind, analysis_id=analysis_id)
+        await run_verification.defer_async(kind=kind, analysis_id=analysis_id, override_budget=override_budget)
     except Exception:
         log.exception("Belegprüfung %s %s nicht eingereiht", kind, analysis_id)
 

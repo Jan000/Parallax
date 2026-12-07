@@ -202,8 +202,9 @@ def summarize(items: dict[str, list[dict]], wording: list[list[bool]]) -> dict:
     return summ
 
 
-async def verify_result(s, cfg: LlmSettings, result: dict, ref_id: int, kind: str) -> dict:
-    """Prüft ein Analyse-Ergebnis (facts/claims/opinions/timeline/framing bzw. bubble_views)."""
+async def verify_result(s, cfg: LlmSettings, result: dict, ref_id: int, kind: str, override_budget: bool = False) -> dict:
+    """Prüft ein Analyse-Ergebnis (facts/claims/opinions/timeline/framing bzw. bubble_views).
+    override_budget: Tagesbudget der Prüfung bewusst überschreiten (vom Nutzer bestätigt)."""
     stmts = statements(result)
     framing = result.get("framing") or result.get("bubble_views") or []
     ids = {a for _s, _i, it in stmts for a in it["article_ids"]} | {a for f in framing for a in (f.get("article_ids") or [])}
@@ -216,7 +217,7 @@ async def verify_result(s, cfg: LlmSettings, result: dict, ref_id: int, kind: st
     if not stmts:
         out["summary"] = summarize(items, wording)
         return out
-    if await spent_today(s) >= cfg.verify_daily_budget_eur:
+    if not override_budget and await spent_today(s) >= cfg.verify_daily_budget_eur:
         out["status"] = "budget"
         out["summary"] = summarize(items, wording)
         return out
@@ -294,7 +295,7 @@ def _apply(chunk, checks, qmap, texts, items) -> None:
         items[sec][i] = {k: v for k, v in entry.items() if v is not None}
 
 
-async def verify_analysis(kind: Literal["story", "topic"], analysis_id: int) -> dict | None:
+async def verify_analysis(kind: Literal["story", "topic"], analysis_id: int, override_budget: bool = False) -> dict | None:
     """Belegprüfung einer gespeicherten Analyse ausführen und am Datensatz ablegen."""
     async with SessionLocal() as s:
         cfg = await s.get(LlmSettings, 1)
@@ -309,7 +310,7 @@ async def verify_analysis(kind: Literal["story", "topic"], analysis_id: int) -> 
             if a is None or not a.result:
                 return None
             result, ref = a.result, a.id
-        v = await verify_result(s, cfg, result, ref, kind)
+        v = await verify_result(s, cfg, result, ref, kind, override_budget)
         a.verification = v
         await s.commit()
         log.info("verification %s %s: %s", kind, analysis_id, v.get("summary"))

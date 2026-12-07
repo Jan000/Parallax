@@ -345,10 +345,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var verifyJob: kotlinx.coroutines.Job? = null
 
     /** Prüfung anstoßen (für ältere Analysen) und auf das Ergebnis warten. */
-    fun verify(kind: String, ownerId: Long, analysisId: Long) {
+    fun verify(kind: String, ownerId: Long, analysisId: Long, overrideBudget: Boolean = false) {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.verify(kind, analysisId) }.onSuccess { awaitVerification(kind, ownerId) }
+            runCatching { a.verify(kind, analysisId, overrideBudget) }.onSuccess { awaitVerification(kind, ownerId) }
         }
     }
 
@@ -538,6 +538,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun startTopic(r: TopicCreateRequest): Result<Long> =
         api?.let { a -> runCatching { a.createTopic(r).id } } ?: Result.failure(IllegalStateException("Kein Server"))
+
+    /** Wegen Budget nicht gestartete Themen-Analyse mit denselben Einstellungen bewusst über das Budget neu starten. */
+    fun retryTopicOverBudget(t: net.jandev.parallax.data.TopicDetail) {
+        viewModelScope.launch {
+            startTopic(TopicCreateRequest(t.query, t.days, t.depth, t.model, overrideBudget = true))
+                .onSuccess { openTopic(it) }
+                .onFailure { e -> _topic.value = Load.Err(e.message ?: "Fehler") }
+        }
+    }
 
     /** Lädt eine Themen-Analyse und fragt alle 5 s nach, solange sie läuft. */
     fun openTopic(id: Long) {
@@ -778,11 +787,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Sofort einordnen; danach den Status nachladen, bis der Lauf durch ist (max. ~3 Min.). */
-    fun runGroupingNow() {
+    fun runGroupingNow(overrideBudget: Boolean = false) {
         val a = api ?: return
         val before = (_grouping.value as? Load.Ok)?.value?.status?.lastRunAt
         viewModelScope.launch {
-            runCatching { a.runGrouping() }
+            runCatching { a.runGrouping(overrideBudget) }
             repeat(60) {
                 delay(3000)
                 val cfg = runCatching { a.groupingConfig() }.getOrNull() ?: return@repeat
@@ -857,11 +866,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { runCatching { a.deleteChat(id) }; loadChats() }
     }
 
-    private fun reloadChat(id: Long, error: String? = null) {
+    private fun reloadChat(id: Long, error: String? = null, budgetBlocked: Boolean = false) {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.chat(id) }.onSuccess { d -> _chat.update { it.copy(detail = d, live = null, busy = false, error = error) } }
-                .onFailure { e -> _chat.update { it.copy(live = null, busy = false, error = error ?: e.message) } }
+            runCatching { a.chat(id) }.onSuccess { d -> _chat.update { it.copy(detail = d, live = null, busy = false, error = error, budgetBlocked = budgetBlocked) } }
+                .onFailure { e -> _chat.update { it.copy(live = null, busy = false, error = error ?: e.message, budgetBlocked = budgetBlocked) } }
             refreshCreditBanner()
         }
     }
@@ -870,6 +879,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun runStream(sessionId: Long, flow: kotlinx.coroutines.flow.Flow<Pair<String, String>>) {
         chatJob = viewModelScope.launch {
             var err: String? = null
+            var budgetHit = false
             runCatching {
                 flow.collect { (ev, data) ->
                     val j = net.jandev.parallax.data.ApiJson
@@ -889,13 +899,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             _chat.update { it.copy(live = it.live?.copy(attachments = it.live.attachments + att)) } }
                         "confirm", "action" -> { val act = j.decodeFromString<net.jandev.parallax.data.ChatAction>(data)
                             _chat.update { it.copy(live = it.live?.copy(actions = it.live.actions.filter { a -> a.id != act.id } + act)) } }
-                        "error" -> err = j.decodeFromString<net.jandev.parallax.data.ChatError>(data).message
+                        "error" -> j.decodeFromString<net.jandev.parallax.data.ChatError>(data).let { e -> err = e.message; budgetHit = e.code == "budget" }
                     }
                 }
             }.onFailure { if (it !is kotlinx.coroutines.CancellationException) err = it.message ?: "Verbindung abgebrochen" }
             // abgebrochen (anderes Gespräch geöffnet): nicht das alte Gespräch zurückladen
             if (!kotlinx.coroutines.currentCoroutineContext().isActive) return@launch
-            reloadChat(sessionId, err)
+            reloadChat(sessionId, err, budgetHit)
             loadChats()
         }
     }
@@ -904,7 +914,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val a = api ?: return
         val q = text.trim()
         if (q.isEmpty() || _chat.value.busy) return
-        _chat.update { it.copy(busy = true, error = null, live = LiveTurn(userText = q, thinking = true)) }
+        _chat.update { it.copy(busy = true, error = null, budgetBlocked = false, live = LiveTurn(userText = q, thinking = true)) }
         viewModelScope.launch {
             val st = _chat.value
             val id = st.detail?.id ?: runCatching { a.createChat(net.jandev.parallax.data.ChatSessionIn("", st.context)) }
@@ -918,8 +928,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val a = api ?: return
         val id = _chat.value.detail?.id ?: return
         if (_chat.value.busy) return
-        _chat.update { it.copy(busy = true, error = null, live = LiveTurn(thinking = confirm)) }
+        _chat.update { it.copy(busy = true, error = null, budgetBlocked = false, live = LiveTurn(thinking = confirm)) }
         runStream(id, a.chatDecide(actionId, net.jandev.parallax.data.ChatDecision(if (confirm) "confirm" else "decline", model, overrideBudget)))
+    }
+
+    /** Nach „Tagesbudget des Assistenten erreicht“: bestätigt über das Budget hinaus weitermachen. */
+    fun continueChatOverBudget() {
+        val a = api ?: return
+        val id = _chat.value.detail?.id ?: return
+        if (_chat.value.busy) return
+        _chat.update { it.copy(busy = true, error = null, budgetBlocked = false, live = LiveTurn(thinking = true)) }
+        runStream(id, a.chatContinue(id, true))
+    }
+
+    /** Belegprüfung einer Prüfantwort trotz erreichtem Prüf-Tagesbudget; lädt das Gespräch nach, bis sie da ist. */
+    fun verifyChatMessage(messageId: Long) {
+        val a = api ?: return
+        val id = _chat.value.detail?.id ?: return
+        viewModelScope.launch {
+            runCatching { a.verifyChatMessage(messageId, true) }.onFailure { e -> _chat.update { it.copy(error = e.message) }; return@launch }
+            repeat(24) {
+                delay(5000)
+                val d = runCatching { a.chat(id) }.getOrNull() ?: return@repeat
+                if (_chat.value.detail?.id != id) return@launch
+                _chat.update { it.copy(detail = d) }
+                if (d.items.firstOrNull { m -> m.id == messageId }?.verification?.status != "budget") { refreshCreditBanner(); return@launch }
+            }
+        }
     }
 
     fun stopChatStream() { chatJob?.cancel(); _chat.value.detail?.id?.let { reloadChat(it) } }
@@ -941,7 +976,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { req().creatorRevise(id, net.jandev.parallax.data.CreatorReviseIn(target, action)) }.also { refreshCreditBanner() }
     suspend fun creatorStatus(id: Long, status: String) = runCatching { req().creatorStatus(id, status) }
     suspend fun creatorEdit(id: Long, b: net.jandev.parallax.data.CreatorEditIn) = runCatching { req().creatorEdit(id, b) }
-    suspend fun creatorRecheck(id: Long, neutrality: Boolean) = runCatching { req().creatorRecheck(id, neutrality) }.also { refreshCreditBanner() }
+    suspend fun creatorRecheck(id: Long, neutrality: Boolean, overrideBudget: Boolean = false) =
+        runCatching { req().creatorRecheck(id, neutrality, overrideBudget) }.also { refreshCreditBanner() }
     suspend fun creatorSettings() = runCatching { req().creatorSettings() }
     suspend fun saveCreatorSettings(b: net.jandev.parallax.data.CreatorSettings) = runCatching { req().saveCreatorSettings(b) }
 
@@ -1017,6 +1053,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 net.jandev.parallax.audio.Tts.load(getApplication(), b.speech, autoplay = autoplay)
                 if (!b.heard) { runCatching { a.briefingHeard(id) }; loadBriefings() }
             }.onFailure { _speechBusy.value = "Briefing konnte nicht geladen werden: ${it.message}" }
+        }
+    }
+
+    /** Wegen Tagesbudget fehlgeschlagenes Briefing bewusst über das Budget neu erzeugen; nachladen, bis es fertig ist. */
+    fun retryBriefingOverBudget(id: Long) {
+        val a = api ?: return
+        viewModelScope.launch {
+            runCatching { a.retryBriefing(id, true) }.onFailure { _speechBusy.value = "Briefing konnte nicht gestartet werden: ${it.message}"; return@launch }
+            loadBriefings()
+            repeat(48) {
+                delay(5000)
+                val list = runCatching { a.briefings() }.getOrNull() ?: return@repeat
+                _briefings.value = Load.Ok(list)
+                if (list.firstOrNull { it.id == id }?.status != "running") { refreshCreditBanner(); return@launch }
+            }
         }
     }
 
@@ -1121,6 +1172,7 @@ data class ChatUi(
     val busy: Boolean = false,
     val live: LiveTurn? = null,
     val error: String? = null,
+    val budgetBlocked: Boolean = false,  // letzter Abbruch wegen Tagesbudget → „Trotzdem fortfahren“ anbieten
 )
 
 data class LiveTurn(
