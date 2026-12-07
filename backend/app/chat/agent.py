@@ -32,6 +32,7 @@ from app.llm.pricing import SERVER_FALLBACK_MODELS, cost_usd, price_for, to_eur
 log = logging.getLogger(__name__)
 
 PURPOSE = "chat"
+WEB_SEARCH_USD = 0.01  # Anthropic-Websuche: 10 $ je 1.000 Suchen (zzgl. Tokens der Treffer)
 MAX_TOKENS = 32000
 Emit = Callable[[str, dict], Awaitable[None]]
 
@@ -64,7 +65,14 @@ Arbeitsweise:
   amtliche Statistik (eurostat_*, destatis_*), namentliche Abstimmungen und Abgeordnetenprofile (parliament_votes,
   politician_profile), Bundestag-Dokumente (bundestag_documents). Nenne bei Zahlen Quelle, Stand und Definition.
 - Faktenchecks (search_factchecks) sind eine Quelle unter mehreren: Prüfer und Datum nennen.
-- Wikipedia nur für Hintergrund und Begriffe, nie als einziger Beleg für Strittiges.
+- Wikipedia nur für Hintergrund und Begriffe, nie als einziger Beleg für Strittiges. Zuerst deutsch, bei ausländischen
+  Themen auch englisch.
+- Raumfahrt: satellite_catalog (CelesTrak) liefert Start, Wiedereintritt/Absturz und letzte Bahnhöhe von Satelliten.
+- Websuche (web_search, falls verfügbar): für Ereignisse, über die keine Parallax-Quelle berichtet, für aktuelle
+  Mitteilungen von Behörden und Organisationen und um das Original eines geteilten Artikels zu finden. Durchsuche zuerst
+  Parallax; bevorzuge im Web Primärquellen (Behörden, Organisationen, Originaldokumente) und etablierte Medien, nenne
+  Herausgeber und Datum. Web-Treffer liest du bei Bedarf mit read_url im Volltext. Hat keine Parallax-Quelle berichtet,
+  sag das ausdrücklich („In den Parallax-Quellen kam das nicht vor …“) – das ist eine Abdeckungslücke, kein Gegenbeleg.
 - Recherche-Projekte bündeln Material zu einem Thema. Wenn der Nutzer etwas festhalten will, nutze add_to_project
   (Notizen in eigenen Worten mit Quelle); ein Quellenverzeichnis entsteht daraus in der App.
 - PDFs (make_pdf, export_chat_pdf) sind kostenlos; biete sie an, wenn ein Ergebnis zum Weitergeben taugt.
@@ -79,6 +87,7 @@ Prüfe die Behauptung unten gründlich, neutral und nachvollziehbar.
 
 Vorgehen:
 1. Zerlege sie in prüfbare Teilaussagen (Zahlen, Zitate, Zeitangaben, Ursache-Wirkung). Wertungen und Meinungen kennzeichnest du als solche – sie sind nicht wahr oder falsch.
+Ist eine Herkunft mit Link angegeben, lies den Artikel zuerst mit read_url. Scheitert das (z. B. MSN, Paywall, nur per JavaScript lesbar), such Titel und Kernaussage mit der Websuche und lies das Original.
 2. Suche Belege mit mehreren Werkzeugen, in dieser Rangfolge der Beweiskraft: Primärquellen (amtliche Statistik, namentliche Abstimmungen, Bundestag-Dokumente, Gesetzestexte, offizielle Mitteilungen) > wissenschaftliche Studien (Übersichtsarbeiten vor Einzelstudien) > Faktenchecks > Berichterstattung aus mehreren Bubbles. Suche gezielt auch nach Belegen, die der Behauptung widersprechen, und nach solchen, die sie stützen.
 3. Prüfe den Kontext: Gilt die Aussage nur unter Bedingungen? Ist sie veraltet, verkürzt, aus dem Zusammenhang gerissen, eine falsche Verallgemeinerung oder eine Korrelation, die als Ursache ausgegeben wird?
 
@@ -98,7 +107,8 @@ Antworte genau in diesem Format:
 - **Studien:** … (Art, Jahr, Link)
 - **Faktenchecks:** … (Prüfer, Datum, Link)
 - **Berichterstattung:** … (Medium/Bubble, Link)
-(Leere Kategorien weglassen.)
+- **Weitere Webquellen:** … (Herausgeber, Datum, Link – aus der Websuche)
+(Leere Kategorien weglassen. Kam das Thema in keiner Parallax-Quelle vor, sag das unter „Berichterstattung“.)
 
 ### Was offen bleibt
 <Unsicherheiten, fehlende Daten>
@@ -107,6 +117,16 @@ Erfinde nichts und nutze nur Links aus Werkzeug-Ergebnissen. Ist die Datenlage d
 
 Zu prüfende Behauptung:
 """
+
+
+def web_tools(max_uses: int) -> list[dict]:
+    """Anthropic-Websuche (Server-Werkzeug). Direkt aufgerufen (ohne Code-Ausführung), damit der Verlauf schlicht bleibt."""
+    if max_uses <= 0:
+        return []
+    return [{
+        "type": "web_search_20260318", "name": "web_search", "max_uses": max_uses, "allowed_callers": ["direct"],
+        "user_location": {"type": "approximate", "country": "DE", "timezone": "Europe/Berlin"},
+    }]
 
 
 def _system() -> list[dict]:
@@ -158,8 +178,9 @@ async def _llm_round(session_id: int, model: str, effort: str, emit: Emit) -> tu
         messages = await _history(s, session_id)
         rate = cfg.usd_eur_rate
         overrides = cfg.price_overrides
+        web = cfg.chat_web_search_max if cfg.chat_web_search else 0
     kwargs: dict = dict(
-        model=model, max_tokens=MAX_TOKENS, system=_system(), tools=T.definitions(), messages=messages,
+        model=model, max_tokens=MAX_TOKENS, system=_system(), tools=T.definitions() + web_tools(web), messages=messages,
         thinking={"type": "adaptive", "display": "summarized"}, output_config={"effort": effort},
         cache_control={"type": "ephemeral"},  # Auto-Caching: System + Werkzeuge + bisheriger Verlauf
     )
@@ -176,6 +197,17 @@ async def _llm_round(session_id: int, model: str, effort: str, emit: Emit) -> tu
                         seen_in = ev.message.usage.input_tokens or 0
                     elif ev.type == "message_delta" and getattr(ev, "usage", None):
                         seen_out = ev.usage.output_tokens or seen_out
+                    elif ev.type == "content_block_start" and ev.content_block.type == "server_tool_use":
+                        if text_len:
+                            await emit("text", {"delta": "\n\n"})  # Absatz wie in der gespeicherten Fassung
+                        await emit("tool", {"name": ev.content_block.name, "label": "Websuche", "status": "running"})
+                    elif ev.type == "content_block_stop" and getattr(stream.current_message_snapshot.content[ev.index], "type", "") == "server_tool_use":
+                        b = stream.current_message_snapshot.content[ev.index]
+                        q = (b.input or {}).get("query") if isinstance(b.input, dict) else None
+                        await emit("tool", {"name": b.name, "label": f"Websuche: {q}" if q else "Websuche", "status": "running"})
+                    elif ev.type == "content_block_start" and ev.content_block.type == "web_search_tool_result":
+                        ok = isinstance(ev.content_block.content, list)
+                        await emit("tool", {"name": "web_search", "label": "Websuche", "status": "done" if ok else "failed"})
                     elif ev.type == "content_block_start" and ev.content_block.type == "tool_use":
                         await emit("tool", {"name": ev.content_block.name, "label": T.BY_NAME[ev.content_block.name].label if ev.content_block.name in T.BY_NAME else ev.content_block.name, "status": "planned"})
                     elif ev.type == "content_block_delta":
@@ -207,10 +239,12 @@ async def _llm_round(session_id: int, model: str, effort: str, emit: Emit) -> tu
             price = price_for(served, overrides) or price_for(model, overrides)
             cr, cw = u.cache_read_input_tokens or 0, u.cache_creation_input_tokens or 0
             usd = cost_usd(price, u.input_tokens, u.output_tokens, cr, cw) if price else 0.0
+            searches = getattr(getattr(u, "server_tool_use", None), "web_search_requests", 0) or 0
+            usd += searches * WEB_SEARCH_USD
             row.tokens_in, row.tokens_out, row.cache_read_tokens, row.cache_write_tokens = u.input_tokens, u.output_tokens, cr, cw
             row.served_model = served
             row.status = {"refusal": "refused", "max_tokens": "truncated"}.get(resp.stop_reason, "ok")
-            row.detail = f"stop={resp.stop_reason}" + (f" · Fallback {served}" if served != model else "")
+            row.detail = f"stop={resp.stop_reason}" + (f" · Fallback {served}" if served != model else "") + (f" · {searches} Websuche(n)" if searches else "")
         else:
             price = price_for(model, overrides)
             out_est = seen_out or int(text_len / 3)
@@ -361,6 +395,8 @@ async def ask(session_id: int, question: str, emit: Emit) -> None:
         content: list[dict] = list(results or [])
         prefix = ""
         claim = first and sess.context.get("kind") == "claim"
+        if claim and len(question.strip(" .\n\t")) < 10 and len(sess.context.get("text") or "") >= 10:
+            question = sess.context["text"]  # leere/abgeschnittene Eingabe: Behauptung aus dem Prüfauftrag der App
         if claim:
             src = sess.context.get("source")
             prefix = CLAIM_PROMPT + (f"(Herkunft laut Nutzer: {src})\n" if src else "")

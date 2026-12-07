@@ -217,7 +217,7 @@ async def search_stories(s: AsyncSession, a: SearchStories, ctx: dict) -> dict:
         "articles": x.article_count, "sources": x.source_count, "bubbles_reporting": cov.get(x.id, []),
         "blindspot_missing_side": x.blindspot_side if x.blindspot_score > 0 else None, "is_top": x.is_top,
         "has_analysis": x.id in heads, "dachthema": groups.get(x.group_id), "ressort": x.category,
-    } for x in stories], "hint": "Details mit get_story; Links als parallax://story/<id> setzen."}
+    } for x in stories], "hint": "Details mit get_story; Links als parallax://story/<id> setzen." if stories else NO_COVERAGE.format(days=a.days)}
 
 
 async def get_story(s: AsyncSession, a: StoryId, ctx: dict) -> dict:
@@ -249,6 +249,10 @@ async def get_story(s: AsyncSession, a: StoryId, ctx: dict) -> dict:
     return out
 
 
+NO_COVERAGE = ("Keine Treffer in den Parallax-Quellen der letzten {days} Tage. Das ist eine Abdeckungslücke, kein Gegenbeleg: "
+               "andere Suchbegriffe (auch englisch) versuchen, sonst die Websuche nutzen und dem Nutzer sagen, dass keine Parallax-Quelle berichtet hat.")
+
+
 async def search_articles(s: AsyncSession, a: SearchArticles, ctx: dict) -> dict:
     since = datetime.now(UTC) - timedelta(days=a.days)
     tsq = func.websearch_to_tsquery("simple", a.query)
@@ -267,7 +271,7 @@ async def search_articles(s: AsyncSession, a: SearchArticles, ctx: dict) -> dict
     return {"articles": [{
         "id": x.id, "source": name, "bubble": slug, "title": x.title, "lead": (x.lead or "")[:300], "published": x.published_at,
         "url": x.url_canonical, "story_id": x.story_id, **({"media": x.media_type} if x.media_type != "text" else {}),
-    } for x, name, slug in rows], "hint": "Volltext/Transkript mit get_article."}
+    } for x, name, slug in rows], "hint": "Volltext/Transkript mit get_article." if rows else NO_COVERAGE.format(days=a.days)}
 
 
 async def get_article(s: AsyncSession, a: ArticleId, ctx: dict) -> dict:
@@ -349,7 +353,24 @@ async def search_factchecks(s: AsyncSession, a: QueryIn, ctx: dict) -> dict:
 async def wikipedia(s: AsyncSession, a: WikiIn, ctx: dict) -> dict:
     from app.research import primary
 
-    return await _primary(primary.wikipedia(a.query, a.lang))
+    res = await _primary(primary.wikipedia(a.query, a.lang))
+    if "error" in res:  # in der anderen Sprache nachsehen (z. B. ausländische Themen nur auf Englisch)
+        other = "en" if a.lang == "de" else "de"
+        alt = await _primary(primary.wikipedia(a.query, other))
+        if "error" not in alt:
+            alt["note"] = f"Kein Treffer in der {a.lang}-Wikipedia, daher {other}."
+            return alt
+    return res
+
+
+class SatIn(BaseModel):
+    query: str = Field(min_length=2, description="Name (z. B. RISAT-1, ISS) oder NORAD-Katalognummer")
+
+
+async def satellite_catalog(s: AsyncSession, a: SatIn, ctx: dict) -> dict:
+    from app.research import primary
+
+    return await _primary(primary.satellite(a.query))
 
 
 async def eurostat_search(s: AsyncSession, a: QueryIn, ctx: dict) -> dict:
@@ -631,6 +652,7 @@ TOOLS: list[Tool] = [
     Tool("destatis_table", "read", DestatisTable, "Werte einer Destatis-Tabelle abrufen (nur mit Destatis-Konto, sonst Link).", "Lese Destatis-Tabelle", destatis_table),
     Tool("bundestag_documents", "read", DipIn, "Bundestag-Dokumente (DIP): Drucksachen (Gesetzentwürfe, Anträge, Anfragen), Plenarprotokolle, Vorgänge.", "Suche Bundestag-Dokumente", bundestag_documents),
     Tool("read_url", "read", UrlIn, "Eine verlinkte Seite oder ein PDF aus einem Werkzeug-Ergebnis im Volltext lesen (z. B. Faktencheck, Pressemitteilung, Gesetzestext).", "Lese Webseite", read_url),
+    Tool("satellite_catalog", "read", SatIn, "Satellitenkatalog (CelesTrak): Start, Betreiberland, Wiedereintritt/Absturz-Datum und letzte Bahnhöhe von Satelliten, Raketenstufen und Trümmern.", "Suche im Satellitenkatalog", satellite_catalog),
     Tool("wikipedia", "read", WikiIn, "Hintergrund aus Wikipedia (Begriffe, Vorgeschichte, Personen) – Tertiärquelle, nicht als Beleg für Strittiges.", "Lese Wikipedia", wikipedia),
     Tool("topic_overview", "read", Empty, "Alle aktuellen Dachthemen je Ressort (Überblick über die Nachrichtenlage).", "Lese Themenübersicht", topic_overview),
     Tool("get_topic_group", "read", GroupId, "Storys eines Dachthemas.", "Lese Dachthema", get_topic_group),

@@ -489,6 +489,8 @@ private fun ChatSettingsForm(vm: AppViewModel, cfg: ChatSettings) {
     var effort by rememberSaveable { mutableStateOf(cfg.effort) }
     var budget by rememberSaveable { mutableStateOf(cfg.dailyBudgetEur.toString().replace('.', ',')) }
     var rounds by rememberSaveable { mutableIntStateOf(cfg.maxRounds) }
+    var web by rememberSaveable { mutableStateOf(cfg.webSearch) }
+    var webMax by rememberSaveable { mutableIntStateOf(cfg.webSearchMax) }
     var msg by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Text(
@@ -511,6 +513,21 @@ private fun ChatSettingsForm(vm: AppViewModel, cfg: ChatSettings) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             EFFORTS.forEach { (id, n) -> FilterChip(effort == id, { effort = id }, label = { Text(n) }) }
         }
+        SectionLabel("Websuche")
+        Row(Modifier.fillMaxWidth().clickable { web = !web }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Im Web suchen", style = MaterialTheme.typography.bodyLarge)
+                Text("Für Ereignisse ohne Parallax-Quelle und um Originale geteilter Artikel zu finden. 1 Cent je Suche plus Lesekosten (≈ 1–2 Cent).",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(web, { web = it })
+        }
+        if (web) {
+            Text("Höchstens $webMax Suchen je Antwort", style = MaterialTheme.typography.bodyMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(2, 5, 10).forEach { n -> FilterChip(webMax == n, { webMax = n }, label = { Text("$n") }) }
+            }
+        }
         SectionLabel("Grenzen")
         NumField("Höchstens € pro Tag (nur Assistent)", budget, Modifier.fillMaxWidth()) { budget = it }
         Text("Max. Arbeitsschritte je Frage: $rounds", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
@@ -519,7 +536,7 @@ private fun ChatSettingsForm(vm: AppViewModel, cfg: ChatSettings) {
         Button(
             onClick = {
                 scope.launch {
-                    val u = ChatSettingsUpdate(enabled, model, effort, budget.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 20.0) ?: 0.5, rounds)
+                    val u = ChatSettingsUpdate(enabled, model, effort, budget.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 20.0) ?: 0.5, rounds, web, webMax)
                     msg = vm.saveChatSettings(u).fold({ "Gespeichert" }, { "Fehler: ${it.message}" })
                 }
             },

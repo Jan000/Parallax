@@ -87,6 +87,21 @@ async def create_session(body: SessionIn, s: AsyncSession = Depends(get_session)
     return _session_out(x)
 
 
+def assistant_text(blocks: list[dict]) -> str:
+    """Textblöcke einer Antwort zusammensetzen. Mit Websuche ist der Text an jeder Quellenangabe in Blöcke geteilt:
+    direkt aufeinanderfolgende Blöcke ohne Trenner verbinden, nach Werkzeugaufrufen einen Absatz setzen."""
+    out, gap = "", False
+    for b in blocks:
+        if b.get("type") == "text":
+            t = b.get("text", "")
+            if t:
+                out += ("\n\n" if gap and out else "") + t
+                gap = False
+        elif b.get("type") != "thinking":
+            gap = True
+    return out.strip()
+
+
 def render(messages: list[ChatMessage], actions: list[ChatAction]) -> list[dict]:
     """Gespeicherte API-Blöcke → Anzeige-Elemente (Nutzertext, Antworttext, Werkzeug-Chips, Bestätigungskarten, Anhänge)."""
     from app.chat.agent import action_out
@@ -104,7 +119,12 @@ def render(messages: list[ChatMessage], actions: list[ChatAction]) -> list[dict]
                 items.append({"id": m.id, "role": "user", "text": t, "created_at": m.created_at})
             continue
         tools, cards, atts = [], [], []
+        web_ok = {b.get("tool_use_id"): isinstance(b.get("content"), list) for b in m.content if b.get("type") == "web_search_tool_result"}
         for b in m.content:
+            if b.get("type") == "server_tool_use" and b.get("name") == "web_search":
+                q = (b.get("input") or {}).get("query")
+                tools.append({"label": f"Websuche: {q}" if q else "Websuche", "status": "done" if web_ok.get(b.get("id")) else "failed"})
+                continue
             if b.get("type") != "tool_use":
                 continue
             a = by_tool.get(b["id"])
@@ -122,7 +142,7 @@ def render(messages: list[ChatMessage], actions: list[ChatAction]) -> list[dict]
                         path = None
                     if path:
                         atts.append({"type": "pdf", "title": "Gesprächsprotokoll (PDF)" if "/chat/" in path else "PDF", "path": path})
-        items.append({"id": m.id, "role": "assistant", "text": "\n\n".join(t for t in texts if t), "tools": tools, "actions": cards,
+        items.append({"id": m.id, "role": "assistant", "text": assistant_text(m.content), "tools": tools, "actions": cards,
                       "attachments": atts, "cost_eur": float(m.cost_eur or 0), "created_at": m.created_at})
     return items
 
@@ -200,13 +220,16 @@ class ChatSettings(BaseModel):
     effort: Literal["low", "medium", "high"]
     daily_budget_eur: float = Field(ge=0, le=20)
     max_rounds: int = Field(ge=2, le=20)
+    web_search: bool = True
+    web_search_max: int = Field(default=5, ge=0, le=20)
 
 
 async def _chat_settings(s: AsyncSession, cfg: LlmSettings) -> dict:
     from app.chat.agent import spent_today
 
     return {"enabled": cfg.chat_enabled, "model": cfg.chat_model, "effort": cfg.chat_effort, "daily_budget_eur": float(cfg.chat_daily_budget_eur),
-            "max_rounds": cfg.chat_max_rounds, "spent_today_eur": float(await spent_today(s))}
+            "max_rounds": cfg.chat_max_rounds,
+            "web_search": cfg.chat_web_search, "web_search_max": cfg.chat_web_search_max, "spent_today_eur": float(await spent_today(s))}
 
 
 @router.get("/settings/chat")
@@ -223,5 +246,6 @@ async def put_chat_settings(body: ChatSettings, s: AsyncSession = Depends(get_se
     cfg = await s.get(LlmSettings, 1)
     cfg.chat_enabled, cfg.chat_model, cfg.chat_effort = body.enabled, body.model, body.effort
     cfg.chat_daily_budget_eur, cfg.chat_max_rounds = Decimal(str(body.daily_budget_eur)), body.max_rounds
+    cfg.chat_web_search, cfg.chat_web_search_max = body.web_search, body.web_search_max
     await s.commit()
     return await _chat_settings(s, cfg)

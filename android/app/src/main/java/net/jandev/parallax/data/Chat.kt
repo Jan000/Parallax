@@ -73,11 +73,13 @@ data class ChatSettings(
     val effort: String,
     val dailyBudgetEur: Double,
     val maxRounds: Int,
+    val webSearch: Boolean = true,
+    val webSearchMax: Int = 5,
     val spentTodayEur: Double = 0.0,
 )
 
 @Serializable
-data class ChatSettingsUpdate(val enabled: Boolean, val model: String, val effort: String, val dailyBudgetEur: Double, val maxRounds: Int)
+data class ChatSettingsUpdate(val enabled: Boolean, val model: String, val effort: String, val dailyBudgetEur: Double, val maxRounds: Int, val webSearch: Boolean, val webSearchMax: Int)
 
 // Einzelne SSE-Ereignisse
 @Serializable

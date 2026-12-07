@@ -184,6 +184,41 @@ async def wikipedia(query: str, lang: str = "de", chars: int = 4000) -> dict:
             "hint": "Wikipedia ist eine Tertiärquelle: für Hintergrund und Begriffe, nicht als Beleg für strittige Aussagen."}
 
 
+# ---------------------------------------------------------------- Satellitenkatalog (CelesTrak SATCAT)
+CELESTRAK = "https://celestrak.org/satcat/records.php"
+_SAT_TYPES = {"PAY": "Nutzlast", "R/B": "Raketenstufe", "DEB": "Trümmerteil", "UNK": "unbekannt"}
+
+
+async def satellite(query: str, limit: int = 8) -> dict:
+    """Satellitenkatalog: Start, Betreiberland, Wiedereintritt (Absturz) und Bahnhöhe. Name oder NORAD-Nummer."""
+    q = query.strip()
+    params = {"CATNR": q} if q.isdigit() else {"NAME": q}
+    async with _client(30) as c:
+        r = await c.get(CELESTRAK, params={**params, "FORMAT": "json"})
+    if r.status_code >= 400:
+        raise SourceError(f"celestrak.org: HTTP {r.status_code}")
+    rows = r.json() if r.text.strip().startswith("[") else []
+    if not rows:
+        return {"error": f"Kein Objekt „{q}“ im Satellitenkatalog", "hint": "Anderen Namen (z. B. englische Schreibweise) oder die NORAD-Nummer versuchen."}
+    # Nutzlasten zuerst, Trümmer zuletzt
+    rows.sort(key=lambda x: (x.get("OBJECT_TYPE") != "PAY", x.get("OBJECT_TYPE") == "DEB", x.get("OBJECT_NAME") or ""))
+    out = []
+    for x in rows[:limit]:
+        n = x.get("NORAD_CAT_ID")
+        out.append({
+            "name": x.get("OBJECT_NAME"), "norad_id": n, "intl_id": x.get("OBJECT_ID"), "type": _SAT_TYPES.get(x.get("OBJECT_TYPE"), x.get("OBJECT_TYPE")),
+            "owner": x.get("OWNER"), "launch_date": x.get("LAUNCH_DATE"), "decay_date": x.get("DECAY_DATE") or None,
+            "apogee_km": x.get("APOGEE"), "perigee_km": x.get("PERIGEE"),
+            "url": f"https://celestrak.org/satcat/table-satcat.php?CATNR={n}" if n else None,
+        })
+    return {
+        "objects": out, "total": len(rows), "source": "CelesTrak SATCAT (aus Daten des US Space Force 18th SDS)",
+        "hint": "decay_date = Wiedereintritt (Absturz). Leer heißt: laut Katalog noch im Orbit – der Katalog trägt Wiedereintritte "
+                "oft erst Tage später nach. Apogäum/Perigäum in km sind der Stand der letzten Bahndaten; sehr niedrige Werte "
+                "(unter etwa 200 km) deuten auf einen nahen Wiedereintritt hin.",
+    }
+
+
 # ---------------------------------------------------------------- Eurostat
 _TOC: dict[str, Any] = {"at": 0.0, "rows": []}
 ES = "https://ec.europa.eu/eurostat/api/dissemination/"

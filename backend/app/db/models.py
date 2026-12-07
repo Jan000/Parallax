@@ -314,6 +314,8 @@ class LlmSettings(Base):
     chat_effort: Mapped[str] = mapped_column(String(8), default="medium", server_default="medium")
     chat_daily_budget_eur: Mapped[Decimal] = mapped_column(Numeric(8, 2), default=Decimal("0.50"), server_default="0.50")
     chat_max_rounds: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
+    chat_web_search: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    chat_web_search_max: Mapped[int] = mapped_column(Integer, default=5, server_default="5")  # Websuchen je Antwort
     # Audio-Briefings
     briefing_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     briefing_times: Mapped[list[str]] = mapped_column(ARRAY(String(5)), default=lambda: ["07:00", "18:00"], server_default="{07:00,18:00}")

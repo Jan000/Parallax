@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import net.jandev.parallax.data.Api
 import net.jandev.parallax.data.AnalyzeResult
@@ -825,6 +826,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openChat(id: Long?, context: Map<String, String> = emptyMap(), firstQuestion: String? = null) {
         val a = api ?: return
         chatJob?.cancel()
+        if (id == null) {
+            // neues Gespräch erst beim ersten Senden anlegen (keine leeren Gespräche)
+            _chat.value = ChatUi(context = context)
+            if (firstQuestion != null) sendChat(firstQuestion)
+            return
+        }
         _chat.value = ChatUi(loading = true, context = context)
         viewModelScope.launch {
             runCatching {
@@ -840,7 +847,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** „Behauptung prüfen“: neues Gespräch im Prüfmodus (Server: CLAIM_PROMPT) mit der Aussage als erster Nachricht. */
     fun checkClaim(claim: String, source: String?) {
-        val ctx = buildMap { put("kind", "claim"); put("title", claim.take(80)); source?.let { put("source", it) } }
+        // volle Behauptung zusätzlich im Kontext: der Server nimmt sie, falls die erste Nachricht leer ankommt
+        val ctx = buildMap { put("kind", "claim"); put("title", claim.take(80)); put("text", claim.take(6000)); source?.let { put("source", it) } }
         openChat(null, ctx, firstQuestion = claim)
     }
 
@@ -885,6 +893,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }.onFailure { if (it !is kotlinx.coroutines.CancellationException) err = it.message ?: "Verbindung abgebrochen" }
+            // abgebrochen (anderes Gespräch geöffnet): nicht das alte Gespräch zurückladen
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) return@launch
             reloadChat(sessionId, err)
             loadChats()
         }

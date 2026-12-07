@@ -145,7 +145,9 @@ async def _topic(s, m: Material, topic_id: int) -> None:
 
 async def _chat(s, m: Material, session_id: int) -> None:
     msgs = (await s.scalars(select(ChatMessage).where(ChatMessage.session_id == session_id, ChatMessage.role == "assistant").order_by(ChatMessage.id))).all()
-    text = "\n".join(b.get("text", "") for msg in msgs for b in (msg.content or []) if b.get("type") == "text").strip()
+    from app.api.chat import assistant_text
+
+    text = "\n\n".join(t for msg in msgs if (t := assistant_text(msg.content or []))).strip()
     if not text:
         raise ValueError("Das Gespräch enthält noch keine Antwort.")
 
