@@ -183,12 +183,12 @@ async def run_verification(kind: str, analysis_id: int) -> None:
 
 
 @app.task(queue="llm", pass_context=False)
-async def run_creator_check(output_id: int) -> None:
-    """Belegprüfung eines Creator-Ergebnisses (app/creator/check.py)."""
+async def run_creator_check(output_id: int, neutrality: bool = False) -> None:
+    """Belegprüfung eines Creator-Ergebnisses (app/creator/check.py), auf Wunsch mit Neutralitätsprüfung der eigenen Fassung."""
     from app.creator.check import check_output
 
     try:
-        await check_output(output_id)
+        await check_output(output_id, neutrality=neutrality)
     except Exception:
         log.exception("creator check %s failed", output_id)
         from app.db.models import CreatorOutput

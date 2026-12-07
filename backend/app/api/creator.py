@@ -1,4 +1,5 @@
 """Creator-Modus: Skript, Faktenkarten (PNG) und Quellenblock."""
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Literal
 
@@ -79,6 +80,8 @@ async def freshness(s, m) -> list[dict]:
 
 def _out(x: CreatorOutput) -> dict:
     r = {k: v for k, v in (x.result or {}).items() if k != "material"} if x.result else None  # Material nur intern (Nachbesserung)
+    if r and "platforms" not in r:  # ältere Ergebnisse: abgeleitete Felder nachrechnen
+        r = G.refresh(r)
     return {"id": x.id, "kind": x.kind, "ref_id": x.ref_id, "params": x.params, "result": r, "model": x.model,
             "cost_eur": float(x.cost_eur or 0), "created_at": x.created_at}
 
@@ -178,6 +181,76 @@ async def card(cid: int, n: int, s: AsyncSession = Depends(get_session)):
     if idx is None:
         raise HTTPException(404)
     return await slide(cid, idx, None, s)
+
+
+class EditSegment(BaseModel):
+    text: str = Field(max_length=2000)
+    refs: list[str] = Field(default_factory=list)
+    card: int | None = None
+
+
+class EditCard(BaseModel):
+    text: str = Field(max_length=400)
+    status: Literal["belegt", "umstritten", "unklar", "meinung"]
+    by: str = ""
+    refs: list[str] = Field(default_factory=list)
+    big: str = ""
+    bars: list[G.Bar] = Field(default_factory=list)
+
+
+class CreatorEdit(BaseModel):
+    title: str = Field(max_length=200)
+    hook: str = Field(max_length=1000)
+    segments: list[EditSegment]
+    outro: str = Field(max_length=1000)
+    cards: list[EditCard]
+    open_points: list[str] = Field(default_factory=list)
+    hashtags: list[str] = Field(default_factory=list)
+
+
+TEXT_KEYS = ("title", "hook", "segments", "outro", "cards", "open_points")
+
+
+@router.put("/creator/{cid}")
+async def edit(cid: int, body: CreatorEdit, s: AsyncSession = Depends(get_session)):
+    """Eigene Fassung speichern: Texte frei, Quellen-IDs nur aus dem Material. Die Belegprüfung gilt danach als veraltet."""
+    x = await _output(s, cid)
+    r = dict(x.result)
+    known = set((r.get("sources") or {}).keys())
+    new = body.model_dump()
+    for item in new["segments"] + new["cards"]:
+        item["refs"] = [ref for ref in item["refs"] if ref in known]
+    changed = any(new[k] != r.get(k) for k in TEXT_KEYS)
+    r.update(new)
+    r["edited_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+    if changed and r.get("check"):
+        r["check"] = {**r["check"], "status": "stale"}
+    x.result = G.refresh(r)
+    await s.commit()
+    return _out(x)
+
+
+class CheckIn(BaseModel):
+    neutrality: bool = True
+
+
+@router.post("/creator/{cid}/check")
+async def recheck(cid: int, body: CheckIn, s: AsyncSession = Depends(get_session)):
+    """Belegprüfung (und optional Neutralitätsprüfung) der aktuellen Fassung erneut ausführen (Haiku, < 1 Cent)."""
+    x = await _output(s, cid)
+    x.result = {**x.result, "check": {"status": "pending"}}
+    await s.commit()
+    from app.jobs.tasks import run_creator_check
+
+    await run_creator_check.defer_async(output_id=x.id, neutrality=body.neutrality)
+    return _out(x)
+
+
+@router.get("/creator/{cid}/subtitles.srt")
+async def subtitles(cid: int, s: AsyncSession = Depends(get_session)):
+    x = await _output(s, cid)
+    return Response(G.srt(x.result), media_type="application/x-subrip",
+                    headers={"Content-Disposition": f'attachment; filename="parallax-{cid}-untertitel.srt"'})
 
 
 class CreatorSettings(BaseModel):

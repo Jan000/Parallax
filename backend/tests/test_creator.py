@@ -97,3 +97,23 @@ def test_deck_and_slides():
             png = cards.render_slide(sl, fmt, cards.Profile(handle="parallax", accent=cards.hex_rgb("#3366CC")), r["title"], n, len(d), "07.12.2026")
             assert png[:4] == b"\x89PNG"
     assert cards.hex_rgb("zzz") == (224, 162, 58)
+
+
+def test_plan_srt_platforms():
+    from app.creator.generate import plan, platform_texts, refresh, srt
+
+    out = {"hook": "Was stimmt an der Zahl?", "outro": "Quellen unten.", "stand": "2026-12-07T10:00:00+00:00", "hashtags": ["Landtag"],
+           "segments": [{"text": "Der Landtag hat 83 Sitze. Für die Mehrheit braucht es 42 Stimmen im ersten Wahlgang, sonst folgt ein zweiter.", "refs": ["S1"], "card": 1},
+                        {"text": "Überleitung.", "refs": [], "card": 7}],
+           "cards": [{"text": "x", "status": "belegt", "refs": ["S1"]}],
+           "sources": {"S1": {"name": "MDR", "title": "Wahl", "url": "https://mdr.de/a?utm_source=x", "date": "2026-12-06"}}}
+    p = plan(out)
+    assert [r["part"] for r in p] == ["hook", "seg0", "seg1", "outro"] and p[1]["card"] == 1 and p[2]["card"] is None
+    assert p[0]["start"] == 0 and p[-1]["end"] > p[1]["end"]
+    s = srt(out)
+    assert s.startswith("1\n00:00:00,000 --> ") and all(len(line) <= 42 for line in s.splitlines())
+    pt = platform_texts(out, out["sources"])
+    assert "https" not in pt["tiktok"] and "MDR (06.12.2026): „Wahl“" in pt["instagram"] and "https://mdr.de/a" in pt["youtube"] and "utm_" not in pt["youtube"]
+    assert "Stand 07.12.2026" in pt["pinned"] and len(pt["pinned"]) < 200
+    r = refresh(dict(out))
+    assert r["words"] > 10 and r["plan"] and r["platforms"]["tiktok"]

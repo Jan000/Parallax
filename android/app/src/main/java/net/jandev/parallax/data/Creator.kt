@@ -20,7 +20,30 @@ data class CreatorPreview(
 )
 
 @Serializable
-data class CreatorSegment(val text: String = "", val refs: List<String> = emptyList())
+data class CreatorSegment(val text: String = "", val refs: List<String> = emptyList(), val card: Int? = null)
+
+/** Abschnitt des Ablaufplans (Sekunden ab Videostart, einzublendende Karte 1 …). */
+@Serializable
+data class CreatorPlanRow(val part: String = "", val text: String = "", val start: Double = 0.0, val end: Double = 0.0, val card: Int? = null)
+
+@Serializable
+data class CreatorPlatforms(val tiktok: String = "", val instagram: String = "", val youtube: String = "", val pinned: String = "")
+
+/** Eigene Fassung (PUT /creator/{id}); ohne Defaults, damit alles gesendet wird. */
+@Serializable
+data class CreatorSegmentIn(val text: String, val refs: List<String>, val card: Int?)
+
+@Serializable
+data class CreatorCardIn(val text: String, val status: String, val by: String, val refs: List<String>, val big: String, val bars: List<CreatorBar>)
+
+@Serializable
+data class CreatorEditIn(
+    val title: String, val hook: String, val segments: List<CreatorSegmentIn>, val outro: String,
+    val cards: List<CreatorCardIn>, val openPoints: List<String>, val hashtags: List<String>,
+)
+
+@Serializable
+data class CreatorCheckIn(val neutrality: Boolean)
 
 /** Ergebnis der Belegprüfung einer Aussage (null = nicht geprüft). */
 @Serializable
@@ -42,7 +65,13 @@ data class CreatorSource(val name: String = "", val title: String? = null, val u
 data class CreatorVerdict(val claim: String = "", val rating: String = "", val summary: String = "")
 
 @Serializable
-data class CreatorCard(val text: String, val status: String, val by: String = "", val refs: List<String> = emptyList())
+data class CreatorBar(val label: String = "", val value: Double = 0.0, val shown: String = "")
+
+@Serializable
+data class CreatorCard(
+    val text: String, val status: String, val by: String = "", val refs: List<String> = emptyList(),
+    val big: String = "", val bars: List<CreatorBar> = emptyList(),
+)
 
 @Serializable
 data class CreatorIssue(val quote: String, val problem: String, val suggestion: String)
@@ -67,6 +96,10 @@ data class CreatorResult(
     val shortened: Boolean = false,
     val check: CreatorCheck? = null,
     val verdict: CreatorVerdict? = null,
+    val openPoints: List<String> = emptyList(),
+    val plan: List<CreatorPlanRow> = emptyList(),
+    val platforms: CreatorPlatforms? = null,
+    val editedAt: String? = null,
 )
 
 @Serializable

@@ -13,9 +13,13 @@ entry = {verdict, note?, quote?}; None = nicht geprüft (Überleitung ohne Quell
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime
 
+from pydantic import BaseModel
 from sqlalchemy import select
+
+from app.creator.generate import Issue
 
 from app.db.models import ChatMessage, CreatorOutput, LlmSettings
 from app.db.session import SessionLocal
@@ -48,7 +52,29 @@ def split_routes(stmts: list[tuple[str, int, dict]], sources: dict) -> tuple[lis
     return art, chat
 
 
-async def check_output(output_id: int) -> dict | None:
+NEUTRALITY_SYSTEM = """Du prüfst das Skript eines kurzen Nachrichtenvideos auf Neutralität und Belegbarkeit anhand des Materials.
+Liste jede Stelle, die wertet, zuspitzt, Meinung als Tatsache darstellt, eine wichtige Gegenposition weglässt, relative Zeitangaben ohne Datum enthält oder nicht vom Material gedeckt ist – mit konkretem, neutralerem Formulierungsvorschlag, der nur Material verwendet.
+„quote“ ist die wörtliche Stelle aus dem Skript. Ist alles in Ordnung, bleibt die Liste leer. Schreibe auf Deutsch."""
+
+
+class NeutralityOut(BaseModel):
+    issues: list[Issue]
+
+
+async def neutrality_review(s, cfg, r: dict, ref_id: int) -> tuple[list[dict] | None, float]:
+    from app.creator.generate import SHORTEN_MODEL, script_text
+    from app.llm.client import structured_call
+
+    cards = "\n".join(f"- Karte ({c.get('status')}): {c.get('text')}" for c in r.get("cards") or [])
+    user = (r.get("material") or "") + "\n\nSkript:\n" + script_text(r) + ("\n\nFaktenkarten:\n" + cards if cards else "")
+    res = await structured_call(s, cfg, system=NEUTRALITY_SYSTEM, user=user, schema=NeutralityOut, purpose="creator", ref_id=ref_id,
+                                model=SHORTEN_MODEL, max_tokens=6000, effort="low", expected_output_tokens=600, budget_mode="ignore")
+    if res.status == "ok" and res.parsed:
+        return [i.model_dump() for i in res.parsed.issues], float(res.cost_eur or 0)
+    return None, float(res.cost_eur or 0)
+
+
+async def check_output(output_id: int, neutrality: bool = False) -> dict | None:
     from app.verify import claims as C
     from app.verify import evidence as E
 
@@ -112,6 +138,12 @@ async def check_output(output_id: int) -> dict | None:
                         for (area, i, _st), it in zip(chat, C.apply(texts, call.parsed.checks, qmap, mat), strict=False):
                             res[area][i] = _slim(it)
             res["status"] = "ok" if all(st == "ok" for st in statuses) else ("partial" if "ok" in statuses else (statuses[-1] if statuses else "ok"))
+        if neutrality and r.get("material"):
+            issues, cost = await neutrality_review(s, cfg, r, x.id)
+            res["cost_eur"] += cost
+            if issues is not None:
+                r["neutrality"] = issues
+                res["neutrality_checked"] = True
         res["summary"] = summary(res)
         r["check"] = res
         x.result = r
@@ -121,7 +153,11 @@ async def check_output(output_id: int) -> dict | None:
 
 
 def _slim(it: dict) -> dict:
-    return {k: it[k] for k in ("verdict", "note", "quote") if it.get(k)}
+    out = {k: it[k] for k in ("verdict", "note", "quote") if it.get(k)}
+    if out.get("note"):  # interne Aussage-Nummern (S2) des Prüfprompts sind für Nutzer bedeutungslos
+        note = re.sub(r"\b(?:[Ww]ie|[Ss]iehe|vgl\.)\s+S\d+\s*[:,;]?\s*", "", out["note"])
+        out["note"] = re.sub(r"\bS\d+\b", "eine andere Aussage", note).strip()
+    return out
 
 
 def summary(res: dict) -> dict:

@@ -77,6 +77,9 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
     var fmt by rememberSaveable { mutableStateOf<String?>(null) }
     var deck by remember { mutableStateOf<net.jandev.parallax.data.CreatorDeck?>(null) }
     var sharing by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var prompter by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         vm.creatorSettings().onSuccess { p ->
             if (profile == null && out == null) { seconds = p.creatorSeconds; tone = p.creatorTone }
@@ -166,9 +169,20 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                 (if (r.shortened) " · automatisch gekürzt" else ""), style = MaterialTheme.typography.bodySmall, color = muted)
             r.stand?.let { Text("Stand des Materials: ${absoluteTime(it)}", style = MaterialTheme.typography.bodySmall, color = muted) }
             CheckBanner(r.check)
+            if (r.check?.status == "stale" || (r.editedAt != null && r.check?.status != "pending")) {
+                OutlinedButton(onClick = {
+                    scope.launch { vm.creatorRecheck(o.id, true).onSuccess { out = it }.onFailure { error = it.message } }
+                }, modifier = Modifier.padding(top = 4.dp)) { Text("Meine Fassung prüfen (Belege + Neutralität, < 1 Cent)") }
+            }
+            if (prompter) Teleprompter(r) { prompter = false }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                androidx.compose.material3.Button(onClick = { prompter = true }) { Text("Teleprompter") }
+                OutlinedButton(onClick = { vm.listenText(r.title, r.script) }) { Text("Probe hören") }
+                if (!editing) OutlinedButton(onClick = { editing = true }) { Text("Bearbeiten") }
+            }
 
             if (r.neutrality.isNotEmpty()) {
-                SectionLabel("Dein Skript – Hinweise")
+                SectionLabel("Hinweise zur Neutralität")
                 r.neutrality.forEach { i ->
                     Column(Modifier.padding(vertical = 6.dp)) {
                         Text("„${i.quote}“", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE5675C))
@@ -178,6 +192,18 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                 }
             }
 
+            if (editing) {
+                SectionLabel("Eigene Fassung")
+                CreatorEditor(r, saving, onCancel = { editing = false }) { body ->
+                    saving = true
+                    scope.launch {
+                        vm.creatorEdit(o.id, body).onSuccess { out = it; editing = false }.onFailure { error = it.message }
+                        saving = false
+                    }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                return@Column
+            }
             SectionLabel("Sprechskript")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Quellen im Text", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
@@ -210,14 +236,15 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                 FORMATS.forEach { (k, l) -> FilterChip(f == k, { fmt = k }, label = { Text(l) }) }
             }
             Text(FORMAT_HINT[f] ?: "", style = MaterialTheme.typography.bodySmall, color = muted)
-            LaunchedEffect(o.id, f) { deck = null; vm.creatorDeck(o.id, f).onSuccess { deck = it } }
+            LaunchedEffect(o.id, f, r.editedAt) { deck = null; vm.creatorDeck(o.id, f).onSuccess { deck = it } }
+            val ver = r.editedAt?.let { "&v=" + it.filter(Char::isDigit) } ?: ""
             val dk = deck
             if (dk == null) CircularProgressIndicator(Modifier.padding(8.dp))
             else {
                 val ratio = if (f == "4x5") 1080f / 1350f else 1080f / 1920f
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
                     itemsIndexed(dk.slides) { _, sl ->
-                        val path = "/creator/${o.id}/slide/${sl.n}.png?fmt=$f"
+                        val path = "/creator/${o.id}/slide/${sl.n}.png?fmt=$f$ver"
                         Column(Modifier.width(140.dp)) {
                             AsyncImage(
                                 model = ServerAuth.url(path), contentDescription = sl.alt, contentScale = ContentScale.Fit,
@@ -255,11 +282,25 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                     style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.padding(top = 4.dp))
             }
 
-            SectionLabel("Videobeschreibung mit Quellen")
-            SelectionContainer { Text(r.description, style = MaterialTheme.typography.bodySmall) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+            if (r.plan.isNotEmpty()) {
+                SectionLabel("Ablaufplan")
+                CreatorPlan(r)
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        runCatching { vm.exportPdf("/creator/${o.id}/subtitles.srt") }
+                            .onSuccess { (n, b) -> shareFile(ctx, n, b, "application/x-subrip", r.title) }
+                            .onFailure { e -> android.widget.Toast.makeText(ctx, e.message, android.widget.Toast.LENGTH_LONG).show() }
+                    }
+                }, modifier = Modifier.padding(top = 6.dp)) { Text("Untertitel (SRT) teilen") }
+                Text("Für CapCut, Premiere & Co.; Zeiten geschätzt – nach dem Import an die Aufnahme anpassen.",
+                    style = MaterialTheme.typography.bodySmall, color = muted)
+            }
+
+            SectionLabel("Beschreibung & Kommentar")
+            if (r.platforms != null) CreatorPlatformTexts(r) { l, txt -> copy(l, txt) }
+            else {
+                SelectionContainer { Text(r.description, style = MaterialTheme.typography.bodySmall) }
                 OutlinedButton(onClick = { copy("Beschreibung", r.description) }) { Text("Kopieren") }
-                TextButton(onClick = { copy("Hashtags", r.hashtags.joinToString(" ") { "#" + it.trimStart('#') }) }) { Text("Nur Hashtags") }
             }
             Text("KI-gestützt aus geprüftem Material erstellt – vor dem Veröffentlichen gegenlesen.", style = MaterialTheme.typography.labelSmall, color = muted,
                 modifier = Modifier.padding(vertical = 16.dp))
@@ -347,6 +388,7 @@ private fun CheckBanner(c: net.jandev.parallax.data.CreatorCheck?) {
         "budget" -> "Belegprüfung übersprungen: Tagesbudget der Prüfung erreicht" to Amber2
         "off" -> "Belegprüfung ist ausgeschaltet" to muted
         "error" -> "Belegprüfung fehlgeschlagen" to Amber2
+        "stale" -> "Fassung geändert – die Belegprüfung bezieht sich auf die vorige Fassung" to Amber2
         else -> if (problems == 0) "✓ Belegprüfung: alle $checked Aussagen in den Quellen gefunden" to Color(0xFF5DAE6B)
         else "⚠ Belegprüfung: $problems von $checked Aussagen nicht voll belegt – unten markiert, vor dem Posten anpassen" to Amber2
     }

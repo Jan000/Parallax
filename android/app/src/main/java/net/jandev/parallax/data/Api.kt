@@ -114,6 +114,8 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun creatorPreview(b: CreatorIn): CreatorPreview = post("/creator/preview", b)
     suspend fun creatorCreate(b: CreatorIn): CreatorOut = post("/creator", b)
     suspend fun creatorGet(id: Long): CreatorOut = get("/creator/$id")
+    suspend fun creatorEdit(id: Long, b: CreatorEditIn): CreatorOut = put("/creator/$id", b)
+    suspend fun creatorRecheck(id: Long, neutrality: Boolean): CreatorOut = post("/creator/$id/check", CreatorCheckIn(neutrality))
     suspend fun creatorDeck(id: Long, fmt: String): CreatorDeck = get("/creator/$id/deck", mapOf("fmt" to fmt))
     suspend fun creatorSettings(): CreatorSettings = get("/settings/creator")
     suspend fun saveCreatorSettings(b: CreatorSettings): CreatorSettings = put("/settings/creator", b)

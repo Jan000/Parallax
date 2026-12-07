@@ -27,6 +27,7 @@ WORDS_PER_SECOND = 2.4
 class Segment(BaseModel):
     text: str = Field(description="Gesprochener Satz/Abschnitt")
     refs: list[str] = Field(default_factory=list, description="Quellen-IDs (S1 …) für die Aussage; leer bei Überleitungen")
+    card: int | None = Field(None, description="Nummer der Faktenkarte (1 = erste Karte in cards), die zu diesem Segment eingeblendet wird; sonst leer")
 
 
 class Bar(BaseModel):
@@ -40,7 +41,7 @@ class Card(BaseModel):
     status: Literal["belegt", "umstritten", "unklar", "meinung"]
     by: str = Field("", description="Bei umstritten/meinung: wer das sagt")
     refs: list[str] = Field(default_factory=list)
-    big: str = Field("", description="Optional: zentrale Zahl oder Kurzwert, groß über der Aussage, z. B. „42 von 83“ (nur Werte aus dem Material)")
+    big: str = Field("", description="Optional: nur eine Zahl mit Einheit oder Bezug, groß über der Aussage, z. B. „42 von 83“ oder „1,8 Tonnen“ (Werte aus dem Material); ohne Zahl leer lassen")
     bars: list[Bar] = Field(default_factory=list, description="Optional: 2–5 vergleichbare Werte derselben Einheit aus dem Material als Balken")
 
 
@@ -73,6 +74,7 @@ Regeln:
 - Länge: Das gesprochene Skript (hook + segments + outro) hat HÖCHSTENS {words} Wörter (≈ {seconds} Sekunden bei ruhigem Sprechtempo), etwa {segments} Segmente. Zähle nach; lieber etwas kürzer.
 - Jede Sachaussage in segments bekommt ihre Quellen-IDs (S1 …). Erfinde keine IDs und keine Links. hook und outro enthalten keine Sachaussagen, die nicht auch in einem Segment mit Quelle stehen.
 - Tonfall: {tone}.
+- Ordne jeder Faktenkarte das Segment zu, in dem ihre Aussage gesprochen wird (Feld „card“ im Segment), damit sie im Video dort eingeblendet werden kann.
 - Faktenkarten (werden als Carousel mit Titel- und Abschlusskarte geteilt): Bei Zahlen „big“ für den Kernwert nutzen; „bars“ nur für echte Vergleiche gleicher Einheit, alle Werte aus dem Material. Je eine prägnante Aussage; Status ehrlich (belegt / umstritten / unklar / meinung). Jede Karte wird auch allein als Bild geteilt und muss ohne Video verständlich sein: volle Namen mit Funktion oder Partei, Ort bzw. Land, Datum ausgeschrieben, kein „er“, „dort“, „die Wahl“ ohne Bezug.
 - Schreibe auf Deutsch."""
 
@@ -477,14 +479,115 @@ def word_count(out: dict) -> int:
     return len(script_text(out).split())
 
 
+# ---------------------------------------------------------------- Ablaufplan, Untertitel, Plattform-Texte
+def plan(out: dict) -> list[dict]:
+    """Zeitplan je Abschnitt (Sprechtempo WORDS_PER_SECOND) mit der einzublendenden Karte."""
+    parts = [("hook", out.get("hook", ""), None)]
+    parts += [(f"seg{i}", s.get("text", ""), s.get("card")) for i, s in enumerate(out.get("segments") or [])]
+    parts.append(("outro", out.get("outro", ""), None))
+    n_cards = len(out.get("cards") or [])
+    t, rows = 0.0, []
+    for key, text, card in parts:
+        if not text.strip():
+            continue
+        dur = len(text.split()) / WORDS_PER_SECOND
+        rows.append({"part": key, "text": text, "start": round(t, 1), "end": round(t + dur, 1),
+                     "card": card if isinstance(card, int) and 1 <= card <= n_cards else None})
+        t += dur
+    return rows
+
+
+def _ts(sec: float) -> str:
+    ms = int(round(sec * 1000))
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def srt(out: dict, max_chars: int = 42) -> str:
+    """Untertitel (SRT) mit geschätzten Zeiten: höchstens zwei Zeilen à max_chars, getrennt an Satz- und Wortgrenzen."""
+    cues: list[tuple[float, float, str]] = []
+    for row in plan(out):
+        words = row["text"].split()
+        if not words:
+            continue
+        per = (row["end"] - row["start"]) / len(words)
+        chunk: list[str] = []
+        start_i = 0
+        for i, w in enumerate(words):
+            cand = " ".join(chunk + [w])
+            if chunk and len(cand) > 2 * max_chars:
+                cues.append((row["start"] + start_i * per, row["start"] + i * per, " ".join(chunk)))
+                chunk, start_i = [], i
+            chunk.append(w)
+            if w.endswith((".", "?", "!", ":")) and len(" ".join(chunk)) > max_chars * 0.6:
+                cues.append((row["start"] + start_i * per, row["start"] + (i + 1) * per, " ".join(chunk)))
+                chunk, start_i = [], i + 1
+        if chunk:
+            cues.append((row["start"] + start_i * per, row["end"], " ".join(chunk)))
+    lines = []
+    for n, (a, b, txt) in enumerate(cues, 1):
+        if len(txt) > max_chars:  # auf zwei Zeilen verteilen, an der Wortgrenze nahe der Mitte
+            ws, best = txt.split(), None
+            for k in range(1, len(ws)):
+                l1, l2 = " ".join(ws[:k]), " ".join(ws[k:])
+                score = max(len(l1), len(l2))
+                if best is None or score < best[0]:
+                    best = (score, l1 + "\n" + l2)
+            txt = best[1]
+        lines.append(f"{n}\n{_ts(a)} --> {_ts(b)}\n{txt}\n")
+    return "\n".join(lines)
+
+
+def used_sources(out: dict, sources: dict) -> list[str]:
+    used = [r for seg in out.get("segments") or [] for r in seg.get("refs") or []]
+    used += [r for c in out.get("cards") or [] for r in c.get("refs") or []]
+    return [u for u in dict.fromkeys(used) if u in sources]
+
+
+LIMITS = {"tiktok": 4000, "instagram": 2200, "youtube": 5000}
+
+
+def platform_texts(out: dict, sources: dict) -> dict:
+    """Beschreibungen je Plattform: YouTube mit Links; TikTok/Instagram ohne Links (dort nicht anklickbar), kompakt.
+    Dazu ein kurzer Kommentar zum Anpinnen."""
+    used = used_sources(out, sources)
+    stand = _de_iso(out.get("stand"))
+    tags = " ".join("#" + h.lstrip("#").replace(" ", "") for h in out.get("hashtags") or [])
+    head = out.get("hook", "")
+    compact = [f"• {sources[u]['name']}" + (f" ({_de(sources[u]['date'])})" if sources[u].get("date") else "") +
+               (f": „{sources[u]['title']}“" if sources[u].get("title") else "") for u in used]
+    st = f" (Stand {stand})" if stand else ""
+
+    def fit(text: str, limit: int) -> str:
+        return text if len(text) <= limit else text[: limit - 1].rsplit("\n", 1)[0] + "\n…"
+
+    short = "\n".join([head, "", f"Quellen{st}:", *compact, "", tags]).strip()
+    yt = description(out, sources)
+    if stand:
+        yt = yt.replace("Quellen:", f"Quellen (Stand {stand}):", 1)
+    names = list(dict.fromkeys(sources[u]["name"] for u in used))
+    pin = f"📌 Quellen{st}: " + ", ".join(names[:6]) + (" u. a." if len(names) > 6 else "") + " – Liste in der Beschreibung. Hinweise auf Fehler gern hier."
+    return {"tiktok": fit(short, LIMITS["tiktok"]), "instagram": fit(short, LIMITS["instagram"]), "youtube": fit(yt, LIMITS["youtube"]), "pinned": pin}
+
+
+def refresh(out: dict) -> dict:
+    """Abgeleitete Felder neu berechnen (nach Erzeugen und nach jeder Bearbeitung)."""
+    sources = out.get("sources") or {}
+    for c in out.get("cards") or []:
+        if c.get("big") and not re.search(r"\d", c["big"]):
+            c["big"] = ""  # Kernwert ist für Zahlen gedacht; Text gehört in die Aussage
+    out["description"] = description(out, sources)
+    out["script"] = script_text(out)
+    out["script_with_sources"] = script_text(out, True, sources)
+    out["words"] = word_count(out)
+    out["seconds_est"] = round(out["words"] / WORDS_PER_SECOND)
+    out["plan"] = plan(out)
+    out["platforms"] = platform_texts(out, sources)
+    return out
+
+
 def finalize(parsed: CreatorOut | dict, m: Material) -> dict:
     out = parsed.model_dump() if isinstance(parsed, BaseModel) else dict(parsed)
     out["sources"] = m.sources
-    out["description"] = description(out, m.sources)
-    out["script"] = script_text(out)
-    out["script_with_sources"] = script_text(out, True, m.sources)
-    out["words"] = word_count(out)
-    out["seconds_est"] = round(out["words"] / WORDS_PER_SECOND)
     out["material_title"] = m.title
     out["created"] = datetime.now(UTC).isoformat(timespec="seconds")
     out["stand"] = m.stand.isoformat() if m.stand else None
@@ -492,4 +595,4 @@ def finalize(parsed: CreatorOut | dict, m: Material) -> dict:
     out["material"] = material_text(m)
     if m.verdict:
         out["verdict"] = m.verdict
-    return out
+    return refresh(out)

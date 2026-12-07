@@ -288,6 +288,14 @@ fun shareImage(ctx: Context, name: String, bytes: ByteArray, subject: String) {
     launch(ctx, send, whatsapp = false)
 }
 
+/** Beliebige Datei teilen (z. B. Untertitel als .srt). */
+fun shareFile(ctx: Context, name: String, bytes: ByteArray, mime: String, subject: String) {
+    val uri = pdfUri(ctx, name, bytes)
+    val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, subject)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    launch(ctx, send, whatsapp = false)
+}
+
 /** Mehrere Bilder auf einmal teilen (z. B. Instagram-Carousel). */
 fun shareImages(ctx: Context, files: List<Pair<String, ByteArray>>, subject: String) {
     val uris = ArrayList(files.map { (n, b) -> pdfUri(ctx, n, b) })
