@@ -124,6 +124,8 @@ class Api(private val baseUrl: String, private val token: String) {
         post("/creator/$id/check", CreatorCheckIn(neutrality, overrideBudget))
     suspend fun creatorDeck(id: Long, fmt: String): CreatorDeck = get("/creator/$id/deck", mapOf("fmt" to fmt))
     suspend fun creatorSettings(): CreatorSettings = get("/settings/creator")
+    suspend fun creatorVideo(id: Long): CreatorVideo = get("/creator/$id/video")
+    suspend fun creatorVideoRender(id: Long, voice: Boolean): CreatorVideo = post("/creator/$id/video", CreatorVideoIn(voice))
     suspend fun saveCreatorSettings(b: CreatorSettings): CreatorSettings = put("/settings/creator", b)
     suspend fun creatorHistory(kind: String, refId: Long): List<CreatorOut> = get("/creator", mapOf("kind" to kind, "ref_id" to refId.toString()))
     suspend fun projects(): List<ProjectSummary> = get("/projects")
@@ -152,6 +154,15 @@ class Api(private val baseUrl: String, private val token: String) {
             if (!r.isSuccessful) throw ApiException(r.code, errorMessage(r.code, body.decodeToString()))
             val name = Regex("filename=\"([^\"]+)\"").find(r.header("Content-Disposition") ?: "")?.groupValues?.get(1) ?: "Parallax.pdf"
             name to body
+        }
+    }
+    /** Große Datei (z. B. Video) direkt in eine Datei streamen, ohne sie ganz in den Speicher zu laden. */
+    suspend fun downloadToFile(path: String, dest: java.io.File) = withContext(Dispatchers.IO) {
+        client.newCall(Request.Builder().url(url(path)).header("Authorization", "Bearer $token").build()).execute().use { r ->
+            if (!r.isSuccessful) throw ApiException(r.code, errorMessage(r.code, r.body.string()))
+            val tmp = java.io.File(dest.path + ".part")
+            tmp.outputStream().use { out -> r.body.byteStream().copyTo(out) }
+            if (!tmp.renameTo(dest)) throw IOException("Datei konnte nicht gespeichert werden")
         }
     }
     suspend fun progress(purpose: String, refId: Long): LlmProgress? =

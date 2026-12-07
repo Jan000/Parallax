@@ -341,6 +341,9 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                     style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.padding(top = 4.dp))
             }
 
+            SectionLabel("Animiertes Video")
+            CreatorVideoSection(vm, o, r.title, when (profile?.creatorVoice) { "kerstin" -> "Kerstin"; else -> "Thorsten" }, r.editedAt)
+
             if (r.plan.isNotEmpty()) {
                 SectionLabel("Ablaufplan")
                 CreatorPlan(r)
@@ -386,6 +389,8 @@ private fun CreatorProfileDialog(p: net.jandev.parallax.data.CreatorSettings, on
     var format by remember { mutableStateOf(p.creatorFormat) }
     var tone by remember { mutableStateOf(p.creatorTone) }
     var secs by remember { mutableStateOf(p.creatorSeconds) }
+    var voice by remember { mutableStateOf(p.creatorVoice) }
+    var rate by remember { mutableStateOf(p.creatorSpeechRate) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Creator-Profil") },
@@ -409,9 +414,16 @@ private fun CreatorProfileDialog(p: net.jandev.parallax.data.CreatorSettings, on
                     listOf("sachlich" to "Sachlich", "locker" to "Locker", "jung" to "Jung").forEach { (k, l) -> FilterChip(tone == k, { tone = k }, label = { Text(l) }) }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf(30, 60, 90).forEach { s -> FilterChip(secs == s, { secs = s }, label = { Text("$s s") }) } }
+                Text("Stimme im animierten Video", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("thorsten" to "Thorsten", "kerstin" to "Kerstin").forEach { (k, l) -> FilterChip(voice == k, { voice = k }, label = { Text(l) }) }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0.9 to "Ruhig", 1.0 to "Normal", 1.1 to "Zügig").forEach { (k, l) -> FilterChip(rate == k, { rate = k }, label = { Text(l) }) }
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(net.jandev.parallax.data.CreatorSettings(handle.trim(), accent, format, tone, secs)) }) { Text("Speichern") } },
+        confirmButton = { TextButton(onClick = { onSave(net.jandev.parallax.data.CreatorSettings(handle.trim(), accent, format, tone, secs, voice, rate)) }) { Text("Speichern") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
     )
 }

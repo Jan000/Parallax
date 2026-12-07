@@ -296,6 +296,14 @@ fun shareFile(ctx: Context, name: String, bytes: ByteArray, mime: String, subjec
     launch(ctx, send, whatsapp = false)
 }
 
+/** Video (bereits im Export-Cache) teilen, z. B. an TikTok, Instagram oder YouTube. */
+fun shareVideo(ctx: Context, file: File, subject: String) {
+    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
+    val send = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, subject)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    launch(ctx, send, whatsapp = false)
+}
+
 /** Mehrere Bilder auf einmal teilen (z. B. Instagram-Carousel). */
 fun shareImages(ctx: Context, files: List<Pair<String, ByteArray>>, subject: String) {
     val uris = ArrayList(files.map { (n, b) -> pdfUri(ctx, n, b) })

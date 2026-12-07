@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -380,12 +380,57 @@ async def subtitles(cid: int, s: AsyncSession = Depends(get_session)):
                     headers={"Content-Disposition": f'attachment; filename="parallax-{cid}-untertitel.srt"'})
 
 
+class VideoIn(BaseModel):
+    voice: bool = True  # False: ohne Stimme (eigene Tonspur), Zeiten nach Sprechtempo
+
+
+@router.get("/creator/{cid}/video")
+async def video_state(cid: int, s: AsyncSession = Depends(get_session)):
+    """Status des animierten Videos: none | queued | running (progress 0..1) | done (stale = Inhalt seitdem geändert) | error."""
+    from app.creator import video as V
+
+    x = await _output(s, cid)
+    return V.state(x, await s.get(LlmSettings, 1))
+
+
+@router.post("/creator/{cid}/video")
+async def video_render(cid: int, body: VideoIn, s: AsyncSession = Depends(get_session)):
+    """Video lokal rendern lassen (Job in der Queue „media“, ohne LLM-Kosten)."""
+    from app.creator import video as V
+    from app.jobs.tasks import render_creator_video
+
+    x = await _output(s, cid)
+    v = x.video or {}
+    if v.get("status") in ("queued", "running") and v.get("requested") and \
+            (datetime.now(UTC) - datetime.fromisoformat(v["requested"])).total_seconds() < 1800:  # hängengebliebene Aufträge nach 30 min neu
+        return V.state(x, await s.get(LlmSettings, 1))
+    cfg = await s.get(LlmSettings, 1)
+    x.video = {"status": "queued", "progress": 0.0, "voice": (cfg.creator_voice or "thorsten") if body.voice else None,
+               "requested": datetime.now(UTC).isoformat(timespec="seconds")}
+    await s.commit()
+    await render_creator_video.defer_async(output_id=cid, voice=body.voice)
+    return x.video
+
+
+@router.get("/creator/{cid}/video.mp4")
+async def video_file(cid: int, s: AsyncSession = Depends(get_session)):
+    from app.creator import video as V
+
+    x = await _output(s, cid)
+    path = V.video_path(cid)
+    if (x.video or {}).get("status") not in ("done", "running", "queued") or not path.exists():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="video/mp4", filename=f"parallax-{cid}-video.mp4", content_disposition_type="inline")
+
+
 class CreatorSettings(BaseModel):
     creator_handle: str = Field("", max_length=60)
     creator_accent: str = Field("#E0A23A", pattern=r"^#[0-9A-Fa-f]{6}$")
     creator_format: Literal["9x16", "4x5", "overlay"] = "9x16"
     creator_tone: Literal["sachlich", "locker", "jung"] = "sachlich"
     creator_seconds: Literal[30, 60, 90] = 60
+    creator_voice: Literal["thorsten", "kerstin"] = "thorsten"
+    creator_speech_rate: float = Field(1.0, ge=0.8, le=1.25)
 
 
 @router.get("/settings/creator")

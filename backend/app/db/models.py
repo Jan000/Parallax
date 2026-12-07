@@ -285,6 +285,8 @@ class LlmSettings(Base):
     creator_format: Mapped[str] = mapped_column(String(8), default="9x16", server_default="9x16")  # 9x16 | 4x5 | overlay
     creator_tone: Mapped[str] = mapped_column(String(10), default="sachlich", server_default="sachlich")
     creator_seconds: Mapped[int] = mapped_column(SmallInteger, default=60, server_default="60")
+    creator_voice: Mapped[str] = mapped_column(String(20), default="thorsten", server_default="thorsten")  # Piper-Stimme (creator/voice.VOICES)
+    creator_speech_rate: Mapped[float] = mapped_column(Float, default=1.0, server_default="1.0")  # Sprechtempo der Videostimme
     # Automatische Story-Analysen (Zeitplan in Europe/Berlin, siehe app/llm/schedule.py)
     auto_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     auto_from_hour: Mapped[int] = mapped_column(SmallInteger, default=6, server_default="6")
@@ -588,6 +590,7 @@ class CreatorOutput(Base):
     status: Mapped[str] = mapped_column(String(12), default="draft", server_default="draft", index=True)  # draft | published
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     freshness: Mapped[dict | None] = mapped_column(JSONB)  # Abgleich mit neueren Analysen (app/creator/update.py)
+    video: Mapped[dict | None] = mapped_column(JSONB)  # animiertes Video: Status, Fortschritt, Fingerabdruck (app/creator/video.py)
     created_at: Mapped[datetime] = _now()
 
 

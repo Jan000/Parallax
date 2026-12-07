@@ -984,6 +984,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun creatorRecheck(id: Long, neutrality: Boolean, overrideBudget: Boolean = false) =
         runCatching { req().creatorRecheck(id, neutrality, overrideBudget) }.also { refreshCreditBanner() }
     suspend fun creatorSettings() = runCatching { req().creatorSettings() }
+    suspend fun creatorVideo(id: Long) = runCatching { req().creatorVideo(id) }
+    suspend fun creatorVideoRender(id: Long, voice: Boolean) = runCatching { req().creatorVideoRender(id, voice) }
+
+    /** Fertiges Video in den Export-Cache laden (je Fassung einmal) → Datei zum Abspielen und Teilen. */
+    suspend fun creatorVideoFile(ctx: android.content.Context, id: Long, hash: String) = runCatching {
+        val dir = java.io.File(ctx.cacheDir, "exports").apply { mkdirs() }
+        val f = java.io.File(dir, "parallax-video-$id-$hash.mp4")
+        if (!f.exists()) {
+            dir.listFiles()?.filter { it.name.startsWith("parallax-video-$id-") }?.forEach { it.delete() }
+            req().downloadToFile("/creator/$id/video.mp4", f)
+        }
+        f
+    }
     suspend fun saveCreatorSettings(b: net.jandev.parallax.data.CreatorSettings) = runCatching { req().saveCreatorSettings(b) }
 
     // ---------- Recherche-Projekte ----------

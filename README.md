@@ -92,6 +92,7 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 - **Varianten und Nachbesserung:** je zwei alternative Titel und Einstiege zum Übernehmen per Tipp; jeden Abschnitt (oder das ganze Skript) per Tipp **kürzer**, **einfacher**, mit **Gegenposition** bzw. neuem Einstieg überarbeiten (Haiku, Bruchteil eines Cents, nur aus dem gespeicherten Material).
 - **Meine Videos** (Bibliothek → Videos): alle Ergebnisse mit Status Entwurf/veröffentlicht, offenen Prüfhinweisen und Überholungs-Hinweis.
 - **Hinweis bei Überholung:** Als veröffentlicht markierte Videos gleicht Parallax 30 Tage lang stündlich mit neueren Story-/Themen-Analysen ab (ohne neuere Analyse kein KI-Aufruf; je Stand einmal, Haiku ≈ 0,2 Cent). Überholte Aussagen meldet das Handy („Dein Video ist teilweise überholt“), mit vorbereitetem Update-Kommentar zum Anpinnen (`app/creator/update.py`).
+- **Animiertes Video:** Auf Knopfdruck rendert der Server ein fertiges 9:16-Video (1080×1920, 30 fps, MP4) – Titelszene, Faktenkarten mit Status-Badge, hochzählenden Kernzahlen und wachsenden Balken, große Wort-für-Wort-Untertitel bei Abschnitten ohne Karte (mit Quellenzeile), Urteilsstempel bei Behauptungsprüfungen, Abschluss mit offenen Punkten und Quellen. Gesprochen von einer lokalen Neuronalstimme (Piper: Thorsten oder Kerstin, Sprechtempo im Creator-Profil) mit Untertiteln im Wortakt, oder ohne Stimme für die eigene Aufnahme. Alles lokal (Skia + ffmpeg, Queue `media`), ohne LLM-Kosten, etwa 1–2 Minuten für 60 Sekunden Video. In der App: Fortschritt, Vorschau, Teilen; Hinweis, wenn Skript, Karten oder Profil seitdem geändert wurden (`app/creator/video.py`, `/creator/{id}/video`).
 - Kostenangebot mit Modellwahl wie bei Analysen; mit Sonnet etwa 3–4 Cent inkl. Prüfung. Code: `app/creator/`, API `/creator`.
 
 ### Grafiken zum Teilen
@@ -542,6 +543,7 @@ Zielgruppen: Studierende, Privatnutzer, Creator, die über Politik aufklären. R
 - [x] B9 **Für Studierende:** Quellenverzeichnis (APA, Harvard, DIN), Export für Zotero (BibTeX/RIS), Gliederungshilfe und Medienkompetenz-Erklärung (in „Verstehen“).
 - [x] B10 **Creator-Modus:** Sprechskript 30/60/90 s aus belegten Fakten, teilbare Karten (belegt/umstritten) mit Quellen, Quellenblatt für die Videobeschreibung, Neutralitätscheck des eigenen Skripts.
 - [x] B10b **Creator-Modus einsatzfähig:** zweite Belegprüfung des Skripts, Längenkontrolle, Carousel in 9:16/4:5/Overlay mit Urteils- und Zahlenkarten, Creator-Profil, Bearbeiten mit erneuter Prüfung, Teleprompter, Ablaufplan/SRT, Texte je Plattform, Varianten und Nachbesserung, „Meine Videos“, Hinweis bei Überholung.
+- [x] B10c **Animiertes Video:** lokal gerendertes 9:16-MP4 aus Skript und Karten (Skia, Piper-Stimme mit Wortzeiten, ffmpeg).
 - [x] B11 **Erklärstufen** (einfach / Standard / Experte), Begriffsglossar, „Was bisher geschah“.
 - [x] B12 **Grafiken:** Bubble-Abdeckung, Zeitachsen, Statistik-Diagramme als Bild exportierbar.
 

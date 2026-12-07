@@ -251,6 +251,14 @@ async def transcribe(timestamp: int) -> None:
         log.info("transcripts: %s", res)
 
 
+@app.task(queue="media", pass_context=False)
+async def render_creator_video(output_id: int, voice: bool = True) -> None:
+    """Animiertes Video zu einem Creator-Ergebnis (app/creator/video.py) – im Container „media“ (CPU, Speicherlimit)."""
+    from app.creator.video import render_output
+
+    await render_output(output_id, with_voice=voice)
+
+
 @app.task(queue="llm", pass_context=False)
 async def run_briefing(briefing_id: int, model: str | None = None, override_budget: bool = False) -> None:
     """Manuelles Briefing (Zeitraum steht schon in der Zeile)."""

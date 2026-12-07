@@ -25,6 +25,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg unzip &&
  && unzip -q /tmp/deno.zip -d /usr/local/bin && rm /tmp/deno.zip \
  && pip install "yt-dlp[default]>=2025.1" "pillow>=10" "faster-whisper>=1.1"
 
+# Animierte Creator-Videos: Skia (Vektorgrafik; braucht EGL/GL), Piper (lokale Stimme), onnx (Wortzeiten der Stimme)
+RUN apt-get update && apt-get install -y --no-install-recommends libegl1 libgl1 libfontconfig1 && rm -rf /var/lib/apt/lists/* \
+ && pip install "skia-python>=138" "piper-tts>=1.9,<2" "onnx>=1.16"
+
 COPY . .
 RUN pip install --no-deps -e .
 

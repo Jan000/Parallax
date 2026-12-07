@@ -139,7 +139,20 @@ data class CreatorOut(
 
 /** Creator-Profil (Server: /settings/creator). Ohne Defaults, damit immer alle Felder gesendet werden. */
 @Serializable
-data class CreatorSettings(val creatorHandle: String, val creatorAccent: String, val creatorFormat: String, val creatorTone: String, val creatorSeconds: Int)
+data class CreatorSettings(
+    val creatorHandle: String, val creatorAccent: String, val creatorFormat: String, val creatorTone: String, val creatorSeconds: Int,
+    val creatorVoice: String, val creatorSpeechRate: Double,
+)
+
+/** Animiertes Video (Server: /creator/{id}/video): none | queued | running | done | error. */
+@Serializable
+data class CreatorVideo(
+    val status: String = "none", val progress: Double = 0.0, val voice: String? = null, val seconds: Double? = null, val size: Long? = null,
+    val stale: Boolean = false, val error: String? = null, val finished: String? = null, val hash: String? = null,
+)
+
+@Serializable
+data class CreatorVideoIn(val voice: Boolean)
 
 @Serializable
 data class CreatorSlide(val n: Int, val type: String, val alt: String = "", val status: String? = null, val card: Int? = null)
