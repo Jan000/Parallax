@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.creator import cards, generate as G
 from app.db.models import CreatorOutput, LlmSettings
 from app.db.session import get_session
+from app.llm.budget import budget_state
+from app.llm.credit import credit_state
 from app.llm.client import api_key_configured, structured_call
 from app.llm.pricing import DEFAULT_PRICES
 
@@ -44,7 +46,14 @@ async def preview(body: CreatorIn, s: AsyncSession = Depends(get_session)):
     m, system, user = await _material(s, body)
     quotes = await quote_models(s, cfg, list(DEFAULT_PRICES), system=system, user=user, schema=G.CreatorOut, purpose=G.PURPOSE,
                                 default_output=G.DEFAULT_OUTPUT, max_tokens=G.MAX_TOKENS)
-    return {"title": m.title, "sources": len(m.sources), "default_model": cfg.primary_model, "quotes": [q.dict() for q in quotes],
+    # wie bei der Story-Analyse: Guthaben- und Budget-Lage je Angebot, damit die App „Trotz Budget erstellen“ anbieten kann
+    credit = await credit_state(s, cfg)
+    budget = await budget_state(s, cfg)
+    rest = max(min(budget.daily_budget - budget.spent_day, budget.monthly_budget - budget.spent_month), Decimal(0))
+    return {"title": m.title, "sources": len(m.sources), "default_model": cfg.primary_model,
+            "quotes": [{**q.dict(), "credit_ok": credit.allows(Decimal(str(q.max_usd))),
+                        "within_budget": budget.level != "blocked" and Decimal(str(q.expected_eur)) <= rest} for q in quotes],
+            "budget_remaining_eur": float(rest),
             "api_key_configured": api_key_configured(), "basis": await freshness(s, m)}
 
 

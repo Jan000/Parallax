@@ -157,7 +157,20 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
             Spacer(Modifier.height(8.dp))
             val p = preview
             when {
-                error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
+                error != null -> {
+                    Text(error!!, color = MaterialTheme.colorScheme.error)
+                    // Budget-Sperre: bewusst trotzdem erstellen (Guthaben prüft der Server weiterhin)
+                    if (p != null && !busy && isBudgetBlock(error)) OverBudgetButton(
+                        "Trotz Budget erstellen",
+                        "Das Budget reicht für dieses Video nicht. Trotzdem erstellen? Die Kosten werden normal verbucht, das Guthaben wird weiterhin geprüft.",
+                    ) {
+                        busy = true; error = null
+                        scope.launch {
+                            vm.creatorCreate(req(selected ?: p.defaultModel, true)).onSuccess { out = it }.onFailure { error = it.message }
+                            busy = false
+                        }
+                    }
+                }
                 p == null -> CircularProgressIndicator(Modifier.padding(8.dp))
                 else -> {
                     val sel = selected ?: p.defaultModel
