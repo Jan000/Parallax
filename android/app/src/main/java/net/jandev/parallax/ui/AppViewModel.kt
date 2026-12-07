@@ -985,8 +985,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { req().creatorRecheck(id, neutrality, overrideBudget) }.also { refreshCreditBanner() }
     suspend fun creatorSettings() = runCatching { req().creatorSettings() }
     suspend fun creatorVideo(id: Long) = runCatching { req().creatorVideo(id) }
-    suspend fun creatorVideoRender(id: Long, voice: Boolean, fmt: String) = runCatching { req().creatorVideoRender(id, voice, fmt) }
-    suspend fun creatorScenes(id: Long, fmt: String) = runCatching { req().creatorScenes(id, fmt) }
+    suspend fun creatorVideoRender(id: Long, voice: Boolean, fmt: String, story: Boolean) = runCatching { req().creatorVideoRender(id, voice, fmt, story) }
+    suspend fun creatorScenes(id: Long, fmt: String, story: Boolean) = runCatching { req().creatorScenes(id, fmt, story) }
+    suspend fun creatorStoryboard(id: Long) = runCatching { req().creatorStoryboard(id) }
+    suspend fun creatorStoryboardMake(id: Long, model: String?, override: Boolean) =
+        runCatching { req().creatorStoryboardMake(id, model, override) }.also { refreshCreditBanner() }
+    suspend fun creatorStoryboardSave(id: Long, beats: List<net.jandev.parallax.data.CreatorBeat>) = runCatching { req().creatorStoryboardSave(id, beats) }
+    suspend fun creatorStoryboardDelete(id: Long) = runCatching { req().creatorStoryboardDelete(id) }
 
     /** Fertiges Video in den Export-Cache laden (je Fassung einmal) → Datei zum Abspielen und Teilen. */
     suspend fun creatorVideoFile(ctx: android.content.Context, id: Long, fmt: String, hash: String) = runCatching {

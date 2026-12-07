@@ -151,19 +151,47 @@ data class CreatorSettings(
 data class CreatorVideo(
     val status: String = "none", val format: String = "9x16", val progress: Double = 0.0, val voice: String? = null, val seconds: Double? = null,
     val size: Long? = null, val stale: Boolean = false, val error: String? = null, val finished: String? = null, val hash: String? = null,
+    val story: Boolean = false,
 )
 
 @Serializable
 data class CreatorVideos(val formats: List<CreatorVideo> = emptyList(), val labels: Map<String, String> = emptyMap())
 
 @Serializable
-data class CreatorVideoIn(val voice: Boolean, val fmt: String)
+data class CreatorVideoIn(val voice: Boolean, val fmt: String, val story: Boolean)
+
+/** Baustein des KI-Storyboards (creator/storyboard.py). Wird so auch zum Speichern gesendet; der Server prüft erneut. */
+@Serializable
+data class CreatorItem(val label: String = "", val value: Double? = null, val shown: String = "", val text: String = "")
+
+@Serializable
+data class CreatorBeat(
+    val part: String, val at: String, val block: String, val title: String = "", val text: String = "", val value: String = "",
+    val label: String = "", val by: String = "", val total: Double? = null, val needed: Double? = null, val active: Int? = null,
+    val region: String = "", val card: Int? = null, val items: List<CreatorItem> = emptyList(), val refs: List<String> = emptyList(),
+    val transition: String = "auto", val check: CreatorCheckItem? = null,
+)
+
+@Serializable
+data class CreatorDropped(val block: String? = null, val part: String? = null, val at: String? = null, val reason: String = "")
+
+@Serializable
+data class CreatorStoryboard(
+    val beats: List<CreatorBeat> = emptyList(), val dropped: List<CreatorDropped> = emptyList(), val model: String? = null,
+    val costEur: Double? = null, val created: String? = null, val labels: Map<String, String> = emptyMap(), val help: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+data class CreatorStoryboardIn(val model: String?, val overrideBudget: Boolean)
+
+@Serializable
+data class CreatorStoryboardEdit(val beats: List<CreatorBeat>)
 
 /** Szene des Videos (Reihenfolge wie im Video) für den Skript-Editor. */
 @Serializable
 data class CreatorScene(
     val n: Int, val kind: String, val label: String = "", val parts: List<String> = emptyList(), val card: Int? = null,
-    val start: Double = 0.0, val end: Double = 0.0,
+    val start: Double = 0.0, val end: Double = 0.0, val beat: Int? = null,
 )
 
 @Serializable

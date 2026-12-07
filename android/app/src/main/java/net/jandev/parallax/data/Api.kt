@@ -125,8 +125,16 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun creatorDeck(id: Long, fmt: String): CreatorDeck = get("/creator/$id/deck", mapOf("fmt" to fmt))
     suspend fun creatorSettings(): CreatorSettings = get("/settings/creator")
     suspend fun creatorVideo(id: Long): CreatorVideos = get("/creator/$id/video")
-    suspend fun creatorVideoRender(id: Long, voice: Boolean, fmt: String): CreatorVideo = post("/creator/$id/video", CreatorVideoIn(voice, fmt))
-    suspend fun creatorScenes(id: Long, fmt: String): CreatorScenes = get("/creator/$id/video/scenes", mapOf("fmt" to fmt))
+    suspend fun creatorVideoRender(id: Long, voice: Boolean, fmt: String, story: Boolean): CreatorVideo =
+        post("/creator/$id/video", CreatorVideoIn(voice, fmt, story))
+    suspend fun creatorScenes(id: Long, fmt: String, story: Boolean): CreatorScenes =
+        get("/creator/$id/video/scenes", mapOf("fmt" to fmt, "story" to story.toString()))
+    suspend fun creatorStoryboard(id: Long): CreatorStoryboard = get("/creator/$id/storyboard")
+    suspend fun creatorStoryboardMake(id: Long, model: String?, override: Boolean): CreatorStoryboard =
+        post("/creator/$id/storyboard", CreatorStoryboardIn(model, override))
+    suspend fun creatorStoryboardSave(id: Long, beats: List<CreatorBeat>): CreatorStoryboard =
+        put("/creator/$id/storyboard", CreatorStoryboardEdit(beats.map { it.copy(check = null) }))
+    suspend fun creatorStoryboardDelete(id: Long) = send("DELETE", "/creator/$id/storyboard")
     suspend fun saveCreatorSettings(b: CreatorSettings): CreatorSettings = put("/settings/creator", b)
     suspend fun creatorHistory(kind: String, refId: Long): List<CreatorOut> = get("/creator", mapOf("kind" to kind, "ref_id" to refId.toString()))
     suspend fun projects(): List<ProjectSummary> = get("/projects")

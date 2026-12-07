@@ -41,7 +41,32 @@ def statements(result: dict) -> list[tuple[str, int, dict]]:
         if c.get("bars"):
             txt += " – Werte: " + "; ".join(f"{b.get('label')}: {b.get('shown') or b.get('value')}" for b in c["bars"])
         out.append(("cards", i, {"text": txt, "refs": c["refs"], "by": c.get("by") if c.get("status") in ("umstritten", "meinung") else None}))
+    from app.creator.storyboard import statement
+
+    for i, b in enumerate((result.get("storyboard") or {}).get("beats") or []):
+        txt = statement(b)  # Textaussagen der Storyboard-Bausteine (Zahlen prüft schon storyboard.validate)
+        if txt and b.get("refs"):
+            out.append(("beats", i, {"text": txt, "refs": b["refs"]}))
     return out
+
+
+async def backfill_article_ids(s, r: dict) -> bool:
+    """Ältere Ergebnisse speichern zu Quellen nur die URL: Artikel-ID über die URL nachtragen (dann ist der Artikeltext
+    für die Prüfung verfügbar). → True, wenn etwas ergänzt wurde."""
+    from app.db.models import Article
+
+    sources = r.get("sources") or {}
+    missing = {v["url"]: k for k, v in sources.items() if v.get("url") and not v.get("article_id")}
+    if not missing:
+        return False
+    rows = (await s.execute(select(Article.id, Article.url_canonical).where(Article.url_canonical.in_(list(missing))))).all()
+    if not rows:
+        return False
+    new = {k: dict(v) for k, v in sources.items()}
+    for aid, url in rows:
+        new[missing[url]]["article_id"] = aid
+    r["sources"] = new
+    return True
 
 
 def split_routes(stmts: list[tuple[str, int, dict]], sources: dict) -> tuple[list, list]:
@@ -111,7 +136,8 @@ async def neutrality_review(s, cfg, r: dict, ref_id: int) -> tuple[list[dict] | 
     return None, float(res.cost_eur or 0)
 
 
-async def check_output(output_id: int, neutrality: bool = False, override_budget: bool = False) -> dict | None:
+async def check_output(output_id: int, neutrality: bool = False, override_budget: bool = False, areas: list[str] | None = None) -> dict | None:
+    """areas: nur diese Bereiche prüfen (z. B. ["beats"] nach einem neuen Storyboard) und ins vorhandene Ergebnis übernehmen."""
     from app.verify import claims as C
     from app.verify import evidence as E
 
@@ -121,10 +147,12 @@ async def check_output(output_id: int, neutrality: bool = False, override_budget
             return None
         cfg = await s.get(LlmSettings, 1)
         r = dict(x.result)
+        await backfill_article_ids(s, r)
         sources = r.get("sources") or {}
-        stmts = statements(r)
+        stmts = [st for st in statements(r) if not areas or st[0] in areas]
         res: dict = {"checked_at": datetime.now(UTC).isoformat(timespec="seconds"), "model": None, "cost_eur": 0.0,
-                     "segments": [None] * len(r.get("segments") or []), "cards": [None] * len(r.get("cards") or [])}
+                     "segments": [None] * len(r.get("segments") or []), "cards": [None] * len(r.get("cards") or []),
+                     "beats": [None] * len((r.get("storyboard") or {}).get("beats") or [])}
         statuses: list[str] = []
         if not cfg.verify_enabled:
             res["status"] = "off"
@@ -158,7 +186,8 @@ async def check_output(output_id: int, neutrality: bool = False, override_budget
                 mat = await material_for(s, r, refs, texts)
                 if not mat:
                     for area, i, _st in chat:
-                        res[area][i] = {"verdict": "nicht_belegt", "note": "Kein gelesenes Material zu dieser Quelle"}
+                        # Bausteine ohne prüfbares Material: „ungeprüft“ (bleiben im Video), Skript-Aussagen wie bisher „nicht belegt“
+                        res[area][i] = {"verdict": "ungeprueft" if area == "beats" else "nicht_belegt", "note": "Kein gelesenes Material zu dieser Quelle"}
                     statuses.append("ok")
                 else:
                     from app.llm.client import structured_call
@@ -189,6 +218,11 @@ async def check_output(output_id: int, neutrality: bool = False, override_budget
             if issues is not None:
                 r["neutrality"] = issues
                 res["neutrality_checked"] = True
+        old = r.get("check") or {}
+        if areas and old.get("status") not in (None, "pending"):
+            # nur Teilbereiche geprüft: übrige Ergebnisse und Gesamtstatus der letzten vollständigen Prüfung behalten
+            res = {**old, **{a: res[a] for a in areas}, "cost_eur": float(old.get("cost_eur") or 0) + res["cost_eur"],
+                   f"{areas[0]}_checked_at": res["checked_at"]}
         res["summary"] = summary(res)
         r["check"] = res
         from app.creator.generate import refresh
@@ -215,7 +249,7 @@ def _slim(it: dict) -> dict:
 
 def summary(res: dict) -> dict:
     out: dict[str, int] = {}
-    for area in ("segments", "cards"):
+    for area in ("segments", "cards", "beats"):
         for it in res.get(area) or []:
             if it:
                 out[it["verdict"]] = out.get(it["verdict"], 0) + 1

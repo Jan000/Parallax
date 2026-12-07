@@ -39,6 +39,8 @@ VIDEO_DIR = Path("/data/media/creator")
 WORK_DIR = Path("/data/media/work")
 END_HOLD = 2.2  # Abschlussszene steht nach dem letzten Wort noch so lange
 END_HOLD_VERDICT = 2.5  # zusätzlich, wenn das Urteil den Schluss belegt und die Abschlussszene erst danach kommt
+STORY_MIN_SHOT = 1.6  # Storyboard: kürzeste Einstellung in Sekunden
+STORY_TRANSITION = 0.45  # Dauer eines Übergangs
 RENDER_VERSION = 2  # bei Änderungen am Aussehen erhöhen → vorhandene Videos gelten als veraltet
 NBSP = " "
 
@@ -126,11 +128,13 @@ def ease_back(x: float, s: float = 1.7) -> float:
     return 1 + (s + 1) * x ** 3 + s * x ** 2
 
 
-def content_hash(result: dict, profile: cards.Profile, voice: str | None, speed: float, fmt: str = "9x16") -> str:
+def content_hash(result: dict, profile: cards.Profile, voice: str | None, speed: float, fmt: str = "9x16", story: bool = False) -> str:
     """Fingerabdruck aller Inhalte, die im Video erscheinen (veraltet, sobald sich einer ändert)."""
     keys = ("title", "hook", "segments", "outro", "cards", "open_points", "verdict", "stand", "sources", "video_cards_manual")
     data = {k: result.get(k) for k in keys}
-    data["_p"] = [profile.handle, list(profile.accent), voice or "", round(speed, 2), fmt, RENDER_VERSION]
+    if story:
+        data["_story"] = [(result.get("storyboard") or {}).get("beats"), ((result.get("check") or {}).get("beats"))]
+    data["_p"] = [profile.handle, list(profile.accent), voice or "", round(speed, 2), fmt, RENDER_VERSION, story]
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()[:16]
 
 
@@ -443,7 +447,8 @@ class Scene:
 
 
 class Video:
-    def __init__(self, result: dict, profile: cards.Profile, parts: list[Part], total: float, fmt: str = "9x16") -> None:
+    def __init__(self, result: dict, profile: cards.Profile, parts: list[Part], total: float, fmt: str = "9x16",
+                 storyboard: list[dict] | None = None) -> None:
         self.g = FORMATS.get(fmt) or FORMATS["9x16"]
         self.W, self.H = self.g.w, self.g.h
         self.r = result
@@ -451,11 +456,15 @@ class Video:
         self.accent = profile.accent
         self.parts = parts
         self.speech_end = total
-        self.duration = total + END_HOLD + (END_HOLD_VERDICT if self._verdict_at_end() else 0.0)
+        self.story = bool(storyboard)
         self.fonts = Fonts(self.g.s)
         self.stand = G._de_iso(result.get("stand"))
         self.slides = G.deck(result)
-        self.scenes = self._scenes()
+        if self.story:
+            self.scenes = self._story_scenes(storyboard)
+        else:
+            self.duration = total + END_HOLD + (END_HOLD_VERDICT if self._verdict_at_end() else 0.0)
+            self.scenes = self._scenes()
         self.sub_cues = build_cues(self.fonts, parts, "bold", 54, self.g.cw, 2)
         self.big_cues = build_cues(self.fonts, parts, "display", 84, self.g.cw, 4 if self.g.h > self.g.w else 3)
         self._layout_cache: dict = {}
@@ -507,6 +516,72 @@ class Video:
             sc.end = starts[k + 1] - PART_PAUSE / 2 if k + 1 < len(scenes) else self.duration
         return scenes
 
+    def _story_scenes(self, beats: list[dict]) -> list[Scene]:
+        """Storyboard-Modus: je Abschnitt eine Grundeinstellung (Titel, Karte, große Untertitel oder Abschluss), dazu die
+        Bausteine ab ihrem Ankerwort. Mindestens STORY_MIN_SHOT Sekunden je Einstellung; Bausteine mit nicht belegter
+        Aussage (Belegprüfung) entfallen."""
+        facts = {sl["card"]: sl for sl in self.slides if sl["type"] == "fact"}
+        verdict = next((sl for sl in self.slides if sl["type"] == "verdict"), None)
+        checks = ((self.r.get("check") or {}).get("beats")) or []
+        by_part: dict[str, list[tuple[int, dict]]] = {}
+        for i, b in enumerate(beats):
+            ck = checks[i] if i < len(checks) else None
+            if ck and ck.get("verdict") in ("nicht_belegt", "widerspricht"):
+                continue
+            by_part.setdefault(b["part"], []).append((i, b))
+        shots: list[Scene] = []
+
+        def add(sc: Scene) -> None:
+            if shots and sc.start - shots[-1].start < STORY_MIN_SHOT and shots[-1].kind != "cover" and shots[-1].start > 0:
+                return  # zu dicht am vorigen: auslassen
+            shots.append(sc)
+
+        verdict_used = any(b.get("block") == "verdict" for b in beats)
+        end_after = False
+        for p in self.parts:
+            own = sorted(by_part.get(p.key, []), key=lambda x: x[1].get("word", 0))
+            first_at_zero = own and own[0][1].get("word", 0) == 0 and p.key != "hook"
+            if p.key == "hook":
+                add(Scene("cover", p.start, p.end, [p.key], self.slides[0]))
+            elif not first_at_zero:
+                if p.key == "outro":
+                    if verdict is not None and not verdict_used:
+                        add(Scene("verdict", p.start, p.end, [p.key], verdict))
+                        verdict_used, end_after = True, True
+                    elif own:
+                        add(Scene("caption", p.start, p.end, [p.key], subtitles=False))
+                        end_after = True
+                    else:
+                        add(Scene("end", p.start, p.end, [p.key], {}))
+                elif p.card is not None and (p.card - 1) in facts:
+                    add(Scene("fact", p.start, p.end, [p.key], facts[p.card - 1]))
+                else:
+                    add(Scene("caption", p.start, p.end, [p.key], subtitles=False))
+            for i, b in own:
+                w = p.words[min(b.get("word", 0), len(p.words) - 1)] if p.words else None
+                start = max(p.start, (w.start if w else p.start) - 0.2)
+                blk = b.get("block")
+                if blk == "card" and (b.get("card", 0) - 1) in facts:
+                    if shots and shots[-1].kind == "fact" and shots[-1].data.get("card") == b["card"] - 1:
+                        continue  # dieselbe Karte steht schon
+                    sc = Scene("fact", start, p.end, [p.key], facts[b["card"] - 1])
+                elif blk == "verdict" and verdict is not None:
+                    sc = Scene("verdict", start, p.end, [p.key], verdict)
+                else:
+                    sc = Scene("beat", start, p.end, [p.key], {**b, "_i": i})
+                sc.data = dict(sc.data)
+                sc.data["_transition"] = b.get("transition", "auto")
+                add(sc)
+                if p.key == "outro":
+                    end_after = True
+        if end_after:
+            shots.append(Scene("end", self.speech_end + 0.1, self.speech_end + 0.1, [], {}))
+        self.duration = self.speech_end + END_HOLD + (END_HOLD_VERDICT if end_after else 0.0)
+        for k, sc in enumerate(shots):
+            sc.start = 0.0 if k == 0 else sc.start
+            sc.end = shots[k + 1].start if k + 1 < len(shots) else self.duration
+        return shots
+
     def scene_at(self, t: float) -> tuple[int, Scene]:
         for k, sc in enumerate(self.scenes):
             if t < sc.end:
@@ -518,22 +593,88 @@ class Video:
         P = Painter(canvas, self.fonts, self.accent)
         k, sc = self.scene_at(t)
         self._background(P, t, (k - 1 + ease_in_out(prog(t, sc.start - 0.1, 0.9))) if k else 0.0)
-        local = t - sc.start
-        exit_k = ease_in_out(prog(t, sc.end - 0.28, 0.28)) if k + 1 < len(self.scenes) else 0.0
-        canvas.save()
-        if exit_k > 0:
-            canvas.translate(0, -self.g.u(40) * exit_k)
-        alpha = 1 - exit_k
-        if alpha < 1:
-            canvas.saveLayerAlpha(None, int(alpha * 255))
-        getattr(self, f"_{sc.kind}")(P, sc, local, t)
-        if alpha < 1:
+        if self.story:
+            self._story_frame(P, canvas, k, sc, t)
+        else:
+            local = t - sc.start
+            exit_k = ease_in_out(prog(t, sc.end - 0.28, 0.28)) if k + 1 < len(self.scenes) else 0.0
+            canvas.save()
+            if exit_k > 0:
+                canvas.translate(0, -self.g.u(40) * exit_k)
+            alpha = 1 - exit_k
+            if alpha < 1:
+                canvas.saveLayerAlpha(None, int(alpha * 255))
+            self._draw_scene(P, sc, local, t)
+            if alpha < 1:
+                canvas.restore()
             canvas.restore()
-        canvas.restore()
         self._header(P, t)
         if sc.subtitles:
             self._subtitles(P, t, sc)
         self._progress(P, t)
+
+    def _draw_scene(self, P: Painter, sc: Scene, local: float, t: float) -> None:
+        if sc.kind == "beat":
+            from app.creator import blocks
+
+            fn = blocks.DRAW.get(sc.data.get("block"))
+            if fn:
+                fn(self, P, sc.data, local, t)
+        else:
+            getattr(self, f"_{sc.kind}")(P, sc, local, t)
+
+    def _story_frame(self, P: Painter, canvas, k: int, sc: Scene, t: float) -> None:
+        """Einstellung mit leichter Kamerafahrt; beim Wechsel ein Übergang (Schieben, Zoom, Wischen oder Überblenden)."""
+        g = self.g
+
+        def shot(s: Scene, extra=None) -> None:
+            n = canvas.save()  # extra() kann weitere Ebenen öffnen (saveLayerAlpha) → restoreToCount
+            if extra:
+                extra()
+            if s.kind not in ("cover", "end"):  # langsames Heranfahren
+                z = 1.0 + 0.025 * ease_in_out(prog(t, s.start, max(1.0, s.end - s.start)))
+                canvas.translate(g.w / 2, g.h / 2)
+                canvas.scale(z, z)
+                canvas.translate(-g.w / 2, -g.h / 2)
+            self._draw_scene(P, s, t - s.start, t)
+            canvas.restoreToCount(n)
+
+        dur = STORY_TRANSITION
+        if k == 0 or t >= sc.start + dur:
+            shot(sc)
+            return
+        prev = self.scenes[k - 1]
+        e = ease_in_out(clamp((t - sc.start) / dur))
+        kind = sc.data.get("_transition", "auto") if isinstance(sc.data, dict) else "auto"
+        if kind == "auto":
+            kind = ("push", "zoom", "wipe", "fade")[k % 4] if sc.kind == "beat" else "fade"
+        skia = P.skia
+        if kind == "push":
+            shot(prev, lambda: canvas.translate(-g.w * e, 0))
+            shot(sc, lambda: canvas.translate(g.w * (1 - e), 0))
+        elif kind == "zoom":
+            def out_():
+                canvas.translate(g.w / 2, g.h / 2)
+                canvas.scale(1 + 0.25 * e, 1 + 0.25 * e)
+                canvas.translate(-g.w / 2, -g.h / 2)
+                canvas.saveLayerAlpha(None, int(255 * (1 - e)))
+
+            def in_():
+                z = 0.85 + 0.15 * e
+                canvas.translate(g.w / 2, g.h / 2)
+                canvas.scale(z, z)
+                canvas.translate(-g.w / 2, -g.h / 2)
+                canvas.saveLayerAlpha(None, int(255 * e))
+            shot(prev, out_)
+            shot(sc, in_)
+        elif kind == "wipe":
+            shot(prev)
+            edge = g.w * e
+            shot(sc, lambda: canvas.clipRect(skia.Rect.MakeLTRB(0, 0, edge, g.h)))
+            P.rrect(edge - g.u(10), 0, g.u(10), g.h, 0, self.accent, 1 - abs(2 * e - 1) * 0.2 if 0 < e < 1 else 0)
+        else:
+            shot(prev, lambda: canvas.saveLayerAlpha(None, int(255 * (1 - e))))
+            shot(sc, lambda: canvas.saveLayerAlpha(None, int(255 * e)))
 
     def _background(self, P: Painter, t: float, k: float) -> None:
         """Verlauf mit zwei weichen Lichtflecken, die langsam wandern und beim Szenenwechsel sanft die Lage ändern.
@@ -577,6 +718,13 @@ class Video:
         cue = self._cue(self.sub_cues, sc, t)
         if cue is None:
             return
+        if sc.kind == "beat" and sc.data.get("block") == "kinetic":
+            # Kernsatz steht schon groß im Bild: denselben Text nicht doppelt als Untertitel
+            from app.creator.storyboard import _plain
+
+            big, sub = _plain(sc.data.get("text", "")), _plain(" ".join(w.text for w in cue.words))
+            if big and (sub in big or len(set(big.split()) & set(sub.split())) >= 0.6 * len(sub.split())):
+                return
         a = ease_out(prog(t, cue.start - 0.05, 0.15)) * (1 - prog(t, cue.end - 0.08, 0.08))
         lines = [[cue.words[i].text for i in ln] for ln in cue.lines]
         top = g.sub_top + (g.sub_h - g.u(30) - len(lines) * lh) / 2  # Block mittig im Untertitelband
@@ -909,8 +1057,12 @@ class Video:
 
 
 # ---------------------------------------------------------------- Rendern
+def story_beats(result: dict, story: bool) -> list[dict] | None:
+    return ((result.get("storyboard") or {}).get("beats") or None) if story else None
+
+
 def render(result: dict, profile: cards.Profile, out_path: Path, voice: str | None, speed: float = 1.0, on_progress=None,
-           fmt: str = "9x16") -> dict:
+           fmt: str = "9x16", story: bool = False) -> dict:
     """Video erzeugen → {seconds, frames, voice}. on_progress(0..1) wird regelmäßig aufgerufen."""
     import skia
 
@@ -919,7 +1071,7 @@ def render(result: dict, profile: cards.Profile, out_path: Path, voice: str | No
             on_progress(clamp(x))
 
     parts, pcm, total = synthesize(result, voice, speed, on_progress=lambda x: tick(0.25 * x))
-    vid = Video(result, profile, parts, total, fmt)
+    vid = Video(result, profile, parts, total, fmt, story_beats(result, story))
     W, H = vid.W, vid.H
     frames = int(math.ceil(vid.duration * FPS))
     WORK_DIR.mkdir(parents=True, exist_ok=True)
@@ -961,9 +1113,9 @@ def render(result: dict, profile: cards.Profile, out_path: Path, voice: str | No
     return {"seconds": round(vid.duration, 1), "frames": frames, "voice": voice or None}
 
 
-def preview_video(result: dict, profile: cards.Profile, fmt: str = "9x16") -> Video:
+def preview_video(result: dict, profile: cards.Profile, fmt: str = "9x16", story: bool = False) -> Video:
     parts, _, total = synthesize(result, None)
-    return Video(result, profile, parts, total, fmt)
+    return Video(result, profile, parts, total, fmt, story_beats(result, story))
 
 
 def scene_png(vid: Video, n: int, width: int = 540) -> bytes:
@@ -992,10 +1144,13 @@ def poster(result: dict, profile: cards.Profile, t: float | None = None, fmt: st
 def scene_list(vid: Video) -> list[dict]:
     """Szenen mit ihren Abschnitten für den Skript-Editor (Reihenfolge wie im Video)."""
     names = {"cover": "Titel", "fact": "Faktenkarte", "caption": "Großer Text", "verdict": "Urteil", "end": "Abschluss"}
+    from app.creator.storyboard import BLOCK_LABELS
+
     out = []
     for n, sc in enumerate(vid.scenes):
-        out.append({"n": n, "kind": sc.kind, "label": names.get(sc.kind, sc.kind), "parts": sc.part_keys,
-                    "card": sc.data.get("card") if sc.kind == "fact" else None,
+        beat = sc.data.get("_i") if sc.kind == "beat" else None
+        out.append({"n": n, "kind": sc.kind, "label": BLOCK_LABELS.get(sc.data.get("block"), "Baustein") if sc.kind == "beat" else names.get(sc.kind, sc.kind),
+                    "parts": sc.part_keys, "card": sc.data.get("card") if sc.kind == "fact" else None, "beat": beat,
                     "start": round(sc.start, 1), "end": round(sc.end, 1)})
     return out
 
@@ -1028,7 +1183,7 @@ def state(x, cfg, fmt: str) -> dict:
     v["format"] = fmt
     if v.get("status") == "done":
         profile, voice, speed = settings_of(cfg)
-        v["stale"] = v.get("hash") != content_hash(x.result or {}, profile, voice if v.get("voice") else None, speed, fmt)
+        v["stale"] = v.get("hash") != content_hash(x.result or {}, profile, voice if v.get("voice") else None, speed, fmt, bool(v.get("story")))
         if not video_path(x.id, fmt).exists():
             return {"status": "none", "format": fmt}
     return v
@@ -1050,7 +1205,7 @@ async def _set_state(output_id: int, fmt: str, value: dict, only_if_running: boo
         await s.commit()
 
 
-async def render_output(output_id: int, with_voice: bool = True, fmt: str = "9x16") -> None:
+async def render_output(output_id: int, with_voice: bool = True, fmt: str = "9x16", story: bool = False) -> None:
     """Job: Video zu einem Creator-Ergebnis rendern; Fortschritt alle ~2 s in creator_outputs.video[fmt]."""
     import asyncio
     from datetime import UTC, datetime
@@ -1067,8 +1222,9 @@ async def render_output(output_id: int, with_voice: bool = True, fmt: str = "9x1
         result = dict(x.result)
         profile, voice, speed = settings_of(cfg)
         voice_used = voice if with_voice else None
-        base = {"requested": (all_states(x).get(fmt) or {}).get("requested"), "voice": voice_used, "speed": speed,
-                "hash": content_hash(result, profile, voice_used, speed, fmt)}
+        story = story and bool(story_beats(result, True))
+        base = {"requested": (all_states(x).get(fmt) or {}).get("requested"), "voice": voice_used, "speed": speed, "story": story,
+                "hash": content_hash(result, profile, voice_used, speed, fmt, story)}
     await _set_state(output_id, fmt, {**base, "status": "running", "progress": 0.0})
 
     progress = {"v": 0.0}
@@ -1088,7 +1244,7 @@ async def render_output(output_id: int, with_voice: bool = True, fmt: str = "9x1
     reporter = asyncio.create_task(report())
     path = video_path(output_id, fmt)
     try:
-        info = await asyncio.to_thread(render, result, profile, path, voice_used, speed, lambda p: progress.__setitem__("v", p), fmt)
+        info = await asyncio.to_thread(render, result, profile, path, voice_used, speed, lambda p: progress.__setitem__("v", p), fmt, story)
         final = {**base, "status": "done", "progress": 1.0, **info, "size": path.stat().st_size,
                  "finished": datetime.now(UTC).isoformat(timespec="seconds")}
     except Exception as e:  # noqa: BLE001 – Status für die App, Details im Log

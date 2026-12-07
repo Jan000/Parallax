@@ -279,6 +279,16 @@ async def edit(cid: int, body: CreatorEdit, s: AsyncSession = Depends(get_sessio
         r["check"] = {**r["check"], "segments": [old.get(sg["text"]) for sg in new["segments"]]}
     r.update(new)
     r["edited_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+    if (r.get("storyboard") or {}).get("beats") and changed:
+        # Ankerwörter und Zahlen der Bausteine gegen den geänderten Text neu prüfen; was nicht mehr passt, entfällt
+        from app.creator import storyboard as SB
+
+        sb = r["storyboard"]
+        beats, dropped = SB.validate(r, [{k: v for k, v in b.items() if k != "word"} for b in sb["beats"]], x.kind,
+                                     next((b.get("items") for b in sb["beats"] if b.get("block") == "coverage"), None))
+        r["storyboard"] = {**sb, "beats": beats, "dropped": (sb.get("dropped") or []) + dropped}
+        if r.get("check"):
+            r["check"] = {**r["check"], "beats": [None] * len(beats)}
     for sg in new["segments"]:  # Kartennummern nur im gültigen Bereich (1 … Anzahl Karten)
         if not (isinstance(sg.get("card"), int) and 1 <= sg["card"] <= len(new["cards"])):
             sg["card"] = None
@@ -307,7 +317,7 @@ async def set_status(cid: int, body: StatusIn, s: AsyncSession = Depends(get_ses
 
 class ReviseIn(BaseModel):
     target: str = Field(pattern=r"^(hook|outro|all|seg:\d{1,2})$")
-    action: Literal["kuerzer", "einfacher", "einstieg", "gegenposition", "belegen"]
+    action: Literal["kuerzer", "einfacher", "lebendiger", "einstieg", "gegenposition", "belegen"]
 
 
 @router.post("/creator/{cid}/revise")
@@ -396,6 +406,99 @@ async def subtitles(cid: int, s: AsyncSession = Depends(get_session)):
 class VideoIn(BaseModel):
     voice: bool = True  # False: ohne Stimme (eigene Tonspur), Zeiten nach Sprechtempo
     fmt: Literal["9x16", "4x5", "1x1", "16x9"] = "9x16"
+    story: bool = False  # True: mit KI-Storyboard (Bausteine), sonst klassisch
+
+
+class StoryboardIn(BaseModel):
+    model: str | None = None
+    override_budget: bool = False
+
+
+class StoryboardEdit(BaseModel):
+    beats: list[dict] = Field(max_length=60)
+
+
+def _sb_out(r: dict) -> dict:
+    from app.creator.storyboard import BLOCK_LABELS, BLOCKS
+
+    sb = r.get("storyboard") or {}
+    checks = (r.get("check") or {}).get("beats") or []
+    beats = [{**b, "check": checks[i] if i < len(checks) else None} for i, b in enumerate(sb.get("beats") or [])]
+    return {"beats": beats, "dropped": sb.get("dropped") or [], "model": sb.get("model"), "cost_eur": sb.get("cost_eur"),
+            "created": sb.get("created"), "labels": BLOCK_LABELS, "help": BLOCKS}
+
+
+async def _store_storyboard(s, x: CreatorOutput, beats: list[dict], dropped: list[dict], model: str | None, cost: float) -> dict:
+    from app.creator import storyboard as SB
+    from app.jobs.tasks import run_creator_check
+
+    r = dict(x.result)
+    r["storyboard"] = SB.finalize(r, beats, dropped, model, cost)
+    chk = dict(r.get("check") or {})
+    if chk:
+        chk["beats"] = [None] * len(beats)
+        r["check"] = chk
+    x.result = r
+    await s.commit()
+    if any(SB.statement(b) and b.get("refs") for b in beats):
+        await run_creator_check.defer_async(output_id=x.id, areas=["beats"])
+    return _sb_out(r)
+
+
+@router.get("/creator/{cid}/storyboard")
+async def get_storyboard(cid: int, s: AsyncSession = Depends(get_session)):
+    """KI-Storyboard des Videos (Bausteine mit Anker, Daten, Prüfergebnis) samt Liste der Bausteinarten."""
+    return _sb_out((await _output(s, cid)).result)
+
+
+@router.post("/creator/{cid}/storyboard")
+async def make_storyboard(cid: int, body: StoryboardIn, s: AsyncSession = Depends(get_session)):
+    """Storyboard von der KI erstellen lassen: Bausteine aus der Bibliothek, danach deterministisch geprüft."""
+    from app.creator import storyboard as SB
+
+    x = await _output(s, cid)
+    cfg = await s.get(LlmSettings, 1)
+    if body.model and body.model not in DEFAULT_PRICES:
+        raise HTTPException(400, "Unbekanntes Modell")
+    system, user = SB.prompts(x.result, x.kind)
+    res = await structured_call(s, cfg, system=system, user=user, schema=SB.StoryboardOut, purpose=SB.PURPOSE, ref_id=x.id,
+                                model=body.model, max_tokens=SB.MAX_TOKENS, expected_output_tokens=SB.DEFAULT_OUTPUT,
+                                budget_mode="ignore" if body.override_budget else "auto")
+    if res.status != "ok" or not res.parsed:
+        raise HTTPException(409 if res.status == "blocked" else 502, res.detail or res.status)
+    cov = await SB.coverage_rows(s, x.kind, x.ref_id)
+    beats, dropped = SB.validate(x.result, [SB.from_llm(b.model_dump()) for b in res.parsed.beats], x.kind, cov)
+    return await _store_storyboard(s, x, beats, dropped, res.model, float(res.cost_eur or 0))
+
+
+@router.put("/creator/{cid}/storyboard")
+async def edit_storyboard(cid: int, body: StoryboardEdit, s: AsyncSession = Depends(get_session)):
+    """Eigene Fassung des Storyboards: wird wie das KI-Storyboard geprüft (verworfene Bausteine mit Grund zurück)."""
+    from app.creator import storyboard as SB
+
+    x = await _output(s, cid)
+    clean = []
+    for b in body.beats:
+        try:
+            clean.append(SB.Beat.model_validate({k: v for k, v in b.items() if k not in ("word", "check", "_i")}).model_dump())
+        except ValueError as e:
+            raise HTTPException(422, f"Baustein ungültig: {e}") from e
+    cov = await SB.coverage_rows(s, x.kind, x.ref_id)
+    beats, dropped = SB.validate(x.result, clean, x.kind, cov)
+    old = x.result.get("storyboard") or {}
+    return await _store_storyboard(s, x, beats, dropped, old.get("model"), float(old.get("cost_eur") or 0))
+
+
+@router.delete("/creator/{cid}/storyboard")
+async def delete_storyboard(cid: int, s: AsyncSession = Depends(get_session)):
+    x = await _output(s, cid)
+    r = dict(x.result)
+    r.pop("storyboard", None)
+    if r.get("check"):
+        r["check"] = {k: v for k, v in r["check"].items() if k != "beats"}
+    x.result = r
+    await s.commit()
+    return {"ok": True}
 
 
 VIDEO_FORMATS = ("9x16", "4x5", "1x1", "16x9")
@@ -429,11 +532,13 @@ async def video_render(cid: int, body: VideoIn, s: AsyncSession = Depends(get_se
     if v.get("status") in ("queued", "running") and v.get("requested") and \
             (datetime.now(UTC) - datetime.fromisoformat(v["requested"])).total_seconds() < 1800:  # hängengebliebene Aufträge nach 30 min neu
         return V.state(x, cfg, body.fmt)
+    if body.story and not (x.result.get("storyboard") or {}).get("beats"):
+        raise HTTPException(409, "Noch kein Storyboard – erst „Storyboard erstellen“")
     states[body.fmt] = {"status": "queued", "progress": 0.0, "voice": (cfg.creator_voice or "thorsten") if body.voice else None,
-                        "requested": datetime.now(UTC).isoformat(timespec="seconds")}
+                        "story": body.story, "requested": datetime.now(UTC).isoformat(timespec="seconds")}
     x.video = states
     await s.commit()
-    await render_creator_video.defer_async(output_id=cid, voice=body.voice, fmt=body.fmt)
+    await render_creator_video.defer_async(output_id=cid, voice=body.voice, fmt=body.fmt, story=body.story)
     return V.state(x, cfg, body.fmt)
 
 
@@ -450,20 +555,20 @@ async def video_file(cid: int, fmt: str | None = None, s: AsyncSession = Depends
 
 
 @router.get("/creator/{cid}/video/scenes")
-async def video_scenes(cid: int, fmt: str | None = None, s: AsyncSession = Depends(get_session)):
+async def video_scenes(cid: int, fmt: str | None = None, story: bool = False, s: AsyncSession = Depends(get_session)):
     """Szenen des Videos in Reihenfolge (Art, Abschnitte, Karte) für den Skript-Editor; Bilder: …/scene/{n}.png."""
     from app.creator import video as V
 
     x = await _output(s, cid)
     cfg = await s.get(LlmSettings, 1)
-    vid = V.preview_video(x.result, V.settings_of(cfg)[0], _vfmt(fmt))
+    vid = V.preview_video(x.result, V.settings_of(cfg)[0], _vfmt(fmt), story)
     from app.creator.voice import card_for_segments
 
     return {"format": _vfmt(fmt), "scenes": V.scene_list(vid), "segment_cards": card_for_segments(x.result)}
 
 
 @router.get("/creator/{cid}/video/scene/{n}.png")
-async def video_scene_png(cid: int, n: int, fmt: str | None = None, w: int = 540, s: AsyncSession = Depends(get_session)):
+async def video_scene_png(cid: int, n: int, fmt: str | None = None, w: int = 540, story: bool = False, s: AsyncSession = Depends(get_session)):
     """Vorschau einer Szene (fertig aufgebaut, wie im Video) – ohne Stimme gerendert."""
     import asyncio
 
@@ -471,7 +576,7 @@ async def video_scene_png(cid: int, n: int, fmt: str | None = None, w: int = 540
 
     x = await _output(s, cid)
     cfg = await s.get(LlmSettings, 1)
-    vid = await asyncio.to_thread(V.preview_video, x.result, V.settings_of(cfg)[0], _vfmt(fmt))
+    vid = await asyncio.to_thread(V.preview_video, x.result, V.settings_of(cfg)[0], _vfmt(fmt), story)
     if not 0 <= n < len(vid.scenes):
         raise HTTPException(404)
     png = await asyncio.to_thread(V.scene_png, vid, n, max(160, min(w, 1080)))

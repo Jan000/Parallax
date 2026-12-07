@@ -194,12 +194,13 @@ async def run_verification(kind: str, analysis_id: int, override_budget: bool = 
 
 
 @app.task(queue="llm", pass_context=False)
-async def run_creator_check(output_id: int, neutrality: bool = False, override_budget: bool = False) -> None:
-    """Belegprüfung eines Creator-Ergebnisses (app/creator/check.py), auf Wunsch mit Neutralitätsprüfung der eigenen Fassung."""
+async def run_creator_check(output_id: int, neutrality: bool = False, override_budget: bool = False, areas: list[str] | None = None) -> None:
+    """Belegprüfung eines Creator-Ergebnisses (app/creator/check.py), auf Wunsch mit Neutralitätsprüfung der eigenen Fassung;
+    areas = nur Teilbereiche (z. B. die Bausteine eines neuen Storyboards)."""
     from app.creator.check import check_output
 
     try:
-        await check_output(output_id, neutrality=neutrality, override_budget=override_budget)
+        await check_output(output_id, neutrality=neutrality, override_budget=override_budget, areas=areas)
     except Exception:
         log.exception("creator check %s failed", output_id)
         from app.db.models import CreatorOutput
@@ -252,11 +253,11 @@ async def transcribe(timestamp: int) -> None:
 
 
 @app.task(queue="media", pass_context=False)
-async def render_creator_video(output_id: int, voice: bool = True, fmt: str = "9x16") -> None:
+async def render_creator_video(output_id: int, voice: bool = True, fmt: str = "9x16", story: bool = False) -> None:
     """Animiertes Video zu einem Creator-Ergebnis (app/creator/video.py) – im Container „media“ (CPU, Speicherlimit)."""
     from app.creator.video import render_output
 
-    await render_output(output_id, with_voice=voice, fmt=fmt)
+    await render_output(output_id, with_voice=voice, fmt=fmt, story=story)
 
 
 @app.task(queue="llm", pass_context=False)

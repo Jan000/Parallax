@@ -469,7 +469,7 @@ private fun CheckBanner(c: net.jandev.parallax.data.CreatorCheck?) {
     }
 }
 
-private val SEG_ACTIONS = listOf("kuerzer" to "Kürzer", "einfacher" to "Einfacher", "gegenposition" to "Gegenposition")
+private val SEG_ACTIONS = listOf("kuerzer" to "Kürzer", "einfacher" to "Einfacher", "lebendiger" to "Lebendiger", "gegenposition" to "Gegenposition")
 private val HOOK_ACTIONS = listOf("einstieg" to "Anderer Einstieg", "kuerzer" to "Kürzer", "einfacher" to "Einfacher")
 
 /** Abschnitt mit Menü zur Nachbesserung. */

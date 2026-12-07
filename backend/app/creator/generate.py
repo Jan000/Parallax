@@ -76,6 +76,9 @@ Regeln:
 - Länge: Das gesprochene Skript (hook + segments + outro) hat HÖCHSTENS {words} Wörter (≈ {seconds} Sekunden bei ruhigem Sprechtempo), etwa {segments} Segmente. Zähle nach; lieber etwas kürzer.
 - Jede Sachaussage in segments bekommt ihre Quellen-IDs (S1 …). Erfinde keine IDs und keine Links. hook und outro enthalten keine Sachaussagen, die nicht auch in einem Segment mit Quelle stehen.
 - Tonfall: {tone}.
+- Dramaturgie: Der Einstieg macht mit einer konkreten Frage, Zahl, Szene oder einem Widerspruch aus dem Material neugierig – ohne Übertreibung. Danach ein Spannungsbogen: Worum geht es → was ist belegt → wo widersprechen sich Angaben oder Seiten → was bleibt offen. Jedes Segment bringt einen neuen Gedanken und knüpft an den vorigen an („Doch …“, „Dazu kommt …“, „Die andere Seite …“ – sparsam und abwechslungsreich).
+- Lebendig erzählen: kurze und längere Sätze abwechseln, aktive Verben, konkrete Beispiele und Vergleiche aus dem Material. Zahlen anschaulich machen („fast jeder Dritte“) nur, wenn es rechnerisch genau stimmt. Keine Floskeln („In diesem Video …“, „Lass uns …“, „Spannend ist …“). Quellen nennen, aber nicht in jedem Satz – einmal je Aussage reicht, Urheber von Behauptungen immer.
+- Fürs Bild schreiben: Zahlen, Verläufe, Abläufe, Orte und Gegenpositionen so formulieren, dass sie im Video als Grafik erscheinen können (die Zahl wird genannt, der Ort beim Namen).
 - Ordne jeder Faktenkarte das Segment zu, in dem ihre Aussage gesprochen wird (Feld „card“ im Segment), damit sie im Video dort eingeblendet werden kann.
 - Faktenkarten (werden als Carousel mit Titel- und Abschlusskarte geteilt): Bei Zahlen „big“ für den Kernwert nutzen; „bars“ nur für echte Vergleiche gleicher Einheit, alle Werte aus dem Material. Je eine prägnante Aussage; Status ehrlich (belegt / umstritten / unklar / meinung). Jede Karte wird auch allein als Bild geteilt und muss ohne Video verständlich sein: volle Namen mit Funktion oder Partei, Ort bzw. Land, Datum ausgeschrieben, kein „er“, „dort“, „die Wahl“ ohne Bezug.
 - Schreibe auf Deutsch."""
@@ -353,6 +356,7 @@ def material_text(m: Material) -> str:
 # ---------------------------------------------------------------- Gezielte Nachbesserung
 REVISE_ACTIONS = {
     "kuerzer": "Kürze den Teil deutlich (etwa ein Drittel weniger Wörter), ohne Einschränkungen, Urheber oder Daten zu verlieren. Keine zusätzlichen Aussagen.",
+    "lebendiger": "Formuliere den Teil lebendiger und anschaulicher: kurze und längere Sätze abwechseln, aktive Verben, ein konkreter Einstieg, verbindende Übergänge, Zahlen mit Bezug. Dieselben Aussagen und Urheber, keine neuen Fakten, keine Übertreibung, keine Wertung; höchstens so viele Wörter wie vorher.",
     "einfacher": "Formuliere den Teil einfacher: kürzere Sätze, Alltagswörter. Nur umformulieren – dieselben Aussagen, keine zusätzlichen, höchstens so viele Wörter wie vorher.",
     "einstieg": "Schreibe einen neuen Einstieg mit anderem Ansatz (Frage, Zahl oder Alltagsbezug), sachlich, ohne Übertreibung, ohne neue Fakten, etwa gleich lang.",
     "gegenposition": "Ergänze in einem Satz die wichtigste Gegenposition oder Sicht der anderen Seite zu genau dieser Aussage aus dem Material (mit Urheber und Quellen-ID). Keine anderen Themen, keine Wiederholungen; höchstens ein Satz länger als vorher – kürze dafür anderes. Steht die Gegenposition schon da, formuliere sie nur klarer.",
