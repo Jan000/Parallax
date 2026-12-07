@@ -108,6 +108,8 @@ def render(messages: list[ChatMessage], actions: list[ChatAction]) -> list[dict]
     from app.chat.tools import BY_NAME
 
     by_tool = {a.tool_use_id: a for a in actions}
+    # Websuche-Ergebnisse können erst in der Folgenachricht stehen (Suche zusammen mit eigenem Werkzeug aufgerufen)
+    web_ok = {b.get("tool_use_id"): isinstance(b.get("content"), list) for m in messages for b in m.content if b.get("type") == "web_search_tool_result"}
     items: list[dict] = []
     for m in messages:
         texts = [b.get("text", "") for b in m.content if b.get("type") == "text"]
@@ -116,14 +118,15 @@ def render(messages: list[ChatMessage], actions: list[ChatAction]) -> list[dict]
                 t = texts[-1]
                 if t.startswith("[Kontext:"):
                     t = t.split("]\n\n", 1)[-1]
+                elif t.startswith("[Auftrag: Behauptung prüfen]"):
+                    t = t.split("Zu prüfende Behauptung:\n", 1)[-1]  # internen Prüfauftrag nicht anzeigen
                 items.append({"id": m.id, "role": "user", "text": t, "created_at": m.created_at})
             continue
         tools, cards, atts = [], [], []
-        web_ok = {b.get("tool_use_id"): isinstance(b.get("content"), list) for b in m.content if b.get("type") == "web_search_tool_result"}
         for b in m.content:
             if b.get("type") == "server_tool_use" and b.get("name") == "web_search":
                 q = (b.get("input") or {}).get("query")
-                tools.append({"label": f"Websuche: {q}" if q else "Websuche", "status": "done" if web_ok.get(b.get("id")) else "failed"})
+                tools.append({"label": f"Websuche: {q}" if q else "Websuche", "status": {True: "done", False: "failed"}.get(web_ok.get(b.get("id")), "done")})
                 continue
             if b.get("type") != "tool_use":
                 continue

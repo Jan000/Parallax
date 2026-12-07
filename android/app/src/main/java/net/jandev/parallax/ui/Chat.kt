@@ -517,7 +517,7 @@ private fun ChatSettingsForm(vm: AppViewModel, cfg: ChatSettings) {
         Row(Modifier.fillMaxWidth().clickable { web = !web }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Im Web suchen", style = MaterialTheme.typography.bodyLarge)
-                Text("Für Ereignisse ohne Parallax-Quelle und um Originale geteilter Artikel zu finden. 1 Cent je Suche plus Lesekosten (≈ 1–2 Cent).",
+                Text("Für Ereignisse ohne Parallax-Quelle und um Originale geteilter Artikel zu finden. Je Suche ≈ 3–5 Cent (1 Cent Suche + Lesen der Treffer).",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(web, { web = it })

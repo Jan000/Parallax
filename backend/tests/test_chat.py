@@ -28,3 +28,13 @@ def test_assistant_text_with_citation_blocks():
         {"type": "text", "text": "."},
     ]
     assert assistant_text(blocks) == "Ich suche.\n\nLaut ISRO trat RISAT-1 am 5. Dezember ein."
+
+
+def test_render_hides_claim_instructions():
+    from types import SimpleNamespace
+
+    from app.api.chat import render
+    from app.chat.agent import CLAIM_PROMPT
+
+    m = SimpleNamespace(id=1, role="user", created_at=None, content=[{"type": "text", "text": CLAIM_PROMPT + "(Herkunft laut Nutzer: msn)\n„Satellit abgestürzt“"}])
+    assert render([m], [])[0]["text"] == "(Herkunft laut Nutzer: msn)\n„Satellit abgestürzt“"
