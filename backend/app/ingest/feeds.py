@@ -24,14 +24,16 @@ BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Ge
 async def _curl_get(url: str) -> httpx.Response:
     """Feed per curl abrufen (eigene TLS-Signatur) und als httpx.Response zurückgeben."""
     proc = await asyncio.create_subprocess_exec(
-        "curl", "-sSL", "--max-time", "30", "--max-filesize", "20000000", "-A", BROWSER_UA, "-w", "\n%{http_code}", url,
+        "curl", "-sSL", "--max-time", "30", "--max-filesize", "20000000", "-A", BROWSER_UA, "-w", "\n%{http_code} %{url_effective}", url,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     out, err = await proc.communicate()
     if proc.returncode != 0:
         raise httpx.ConnectError(f"curl: {err.decode(errors='replace').strip()[:200]}")
-    body, _, code = out.rpartition(b"\n")
-    return httpx.Response(int(code or 0), content=body, request=httpx.Request("GET", url))
+    body, _, tail = out.rpartition(b"\n")
+    code, _, final = tail.decode(errors="replace").partition(" ")
+    # Request-URL = Endadresse nach Weiterleitungen (für die Erkennung von Zustimmungsseiten)
+    return httpx.Response(int(code or 0), content=body, request=httpx.Request("GET", final.strip() or url))
 
 _TRACKING = re.compile(r"^(utm_|wt_|at_|ref$|ref_|xtor$|fbclid$|gclid$|mc_|cmp$|r$|source$|ns_)", re.I)
 _TAGS = re.compile(r"<[^>]+>")
@@ -50,6 +52,33 @@ def clean_text(raw: str | None, limit: int = 2000) -> str | None:
         return None
     txt = _WS.sub(" ", html.unescape(_TAGS.sub(" ", raw))).strip()
     return txt[:limit] or None
+
+
+_BLOCK_END = re.compile(r"</(p|div|h[1-6]|li|blockquote|tr)>|<br\s*/?>", re.I)
+
+
+def html_text(raw: str | None, limit: int = 20_000) -> str | None:
+    """HTML aus content:encoded in Text mit Absätzen umwandeln."""
+    if not raw:
+        return None
+    txt = html.unescape(_TAGS.sub(" ", _BLOCK_END.sub("\n", raw)))
+    lines = [_WS.sub(" ", ln).strip() for ln in txt.split("\n")]
+    return "\n".join(ln for ln in lines if ln)[:limit] or None
+
+
+def feed_body(e: dict) -> str | None:
+    """Vom Feed mitgelieferter Volltext (content:encoded), falls deutlich länger als der Vorspann."""
+    best = max((c.get("value") or "" for c in e.get("content") or []), key=len, default="")
+    return html_text(best)
+
+
+def rewrite_link(url: str, cfg: dict | None) -> str:
+    """Quellenspezifische Umschreibung der Feed-Links (media_config.link_rewrite = [alt, neu]),
+    z. B. UN News: /feed/view/en/story/… → /en/story/… (die Feed-Adresse liefert 404)."""
+    rw = (cfg or {}).get("link_rewrite")
+    if rw and len(rw) == 2 and rw[0] in url:
+        return url.replace(rw[0], rw[1], 1)
+    return url
 
 
 def _entry_time(e: dict) -> datetime | None:
@@ -138,7 +167,7 @@ def parse_entries(feed_bytes: bytes, now: datetime) -> list[dict]:
         # YouTube-Beschreibungen sind lang; als Vorspann reichen 2000 Zeichen (clean_text)
         lead = lead or clean_text((e.get("media_description") or ""))
         out.append({"url": canonical_url(link), "title": title, "lead": lead, "published_at": published, "feed_rank": min(rank, 32767),
-                    **media_of(e, feed_image)})
+                    "body": feed_body(e), **media_of(e, feed_image)})
     return out
 
 
@@ -146,12 +175,19 @@ def _row(src: Source, e: dict) -> dict:
     """Neuer Artikel aus Feed-Eintrag. Video/Audio: kein Volltext-Abruf (Webseite liefert nichts Brauchbares),
     Transkript folgt über den Medien-Job; bis dahin zählen Titel + Beschreibung."""
     media = e.get("media_type", "text") != "text"
-    return {
-        "url_canonical": e["url"], "title": e["title"], "lead": e["lead"], "published_at": e["published_at"], "feed_rank": e["feed_rank"],
+    row = {
+        "url_canonical": canonical_url(rewrite_link(e["url"], src.media_config)), "title": e["title"], "lead": e["lead"],
+        "published_at": e["published_at"], "feed_rank": e["feed_rank"],
         "source_id": src.id, "language": src.language, "state": "extracted" if media else "new",
         "media_type": e.get("media_type", "text"), "image_url": e.get("image_url"), "media_url": e.get("media_url"),
         "duration_s": e.get("duration_s"), "transcript_state": "pending" if media else None,
+        "body_text": None, "extract_status": None,  # gleiche Schlüssel in allen Zeilen (Mehrfach-INSERT)
     }
+    body = e.get("body")
+    if not media and body and len(body) > 1.5 * len(e.get("lead") or ""):
+        # Volltext aus dem Feed: Bereinigung und Längenprüfung folgen in der Extraktion, die Webseite wird nicht abgerufen
+        row.update(body_text=body, extract_status="feed")
+    return row
 
 
 async def fetch_source(client: httpx.AsyncClient, source_id: int) -> int:

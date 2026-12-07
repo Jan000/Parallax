@@ -67,6 +67,7 @@ class AnalysisBasis(BaseModel):
     new_articles: int  # seit der Analyse eingegangen
     new_sources: int  # davon Quellen, die in der Analyse noch nicht vertreten waren
     not_used: int  # ältere Artikel der Story, die nicht eingeflossen sind (Auswahl/zusammengeführt)
+    teasers: int = 0  # davon nur als Teaser verfügbar (kein Volltext)
 
 
 class AnalysisOut(BaseModel):
@@ -235,6 +236,7 @@ async def get_story(story_id: int, s: AsyncSession = Depends(get_session)):
         basis = AnalysisBasis(
             articles=len(used_rows), sources=len(used_sources), oldest=min(times) if times else None, newest=max(times) if times else None,
             new_articles=len(new), new_sources=len({a.source_id for a in new} - used_sources), not_used=len(rows) - len(used_rows) - len(new),
+            teasers=sum(1 for a, _ in used_rows if a.is_teaser_only),
         )
     return StoryDetail(**card.model_dump(), articles=articles, analysis=AnalysisOut.model_validate(an, from_attributes=True) if an else None,
                        analysis_basis=basis)

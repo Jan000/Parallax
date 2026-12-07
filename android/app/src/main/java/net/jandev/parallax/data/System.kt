@@ -14,6 +14,12 @@ data class FailedTask(val task: String, val at: String? = null, val n: Int = 0)
 data class SourceProblem(val name: String, val status: String? = null, val error: String? = null, val errors: Int? = null)
 
 @Serializable
+data class FulltextBubble(val bubble: String, val articles: Int = 0, val percent: Int = 0)
+
+@Serializable
+data class FulltextProblem(val name: String, val articles: Int = 0, val percent: Int = 0, val reason: String? = null)
+
+@Serializable
 data class BackupLast(val at: String? = null, val file: String? = null, val bytes: Long = 0, val status: String? = null, val seconds: Int = 0, val error: String? = null)
 
 @Serializable
@@ -52,6 +58,8 @@ data class SystemStatus(
     val queues: List<QueueState> = emptyList(),
     @SerialName("failed_24h") val failed24h: List<FailedTask> = emptyList(),
     val sourceProblems: List<SourceProblem> = emptyList(),
+    val fulltextByBubble: List<FulltextBubble> = emptyList(),
+    val fulltextProblems: List<FulltextProblem> = emptyList(),
     val mediaBytes: Map<String, Long> = emptyMap(),
     val disk: DiskInfo = DiskInfo(),
     val backup: BackupInfo = BackupInfo(),

@@ -73,6 +73,23 @@ async def system_status(s) -> dict:
         select name, health->>'status' as status, health->>'last_error' as error, (health->>'consecutive_errors')::int as errors from sources
         where active and health->>'status' = 'error' order by name limit 20
     """)).all()]
+    # Volltextquote (7 Tage, nur Text-Beiträge): je Bubble und Quellen mit niedriger Quote samt häufigstem Grund
+    fulltext_by_bubble = [dict(r._mapping) for r in (await q("""
+        select b.name as bubble, count(*) as articles,
+               round(100.0 * avg((a.body_text is not null or coalesce(a.transcript_state, '') = 'done')::int))::int as percent
+        from articles a join sources s on s.id = a.source_id join bubbles b on b.id = s.bubble_id
+        where a.fetched_at > now() - interval '7 days' and a.state <> 'duplicate'
+        group by b.name, b.sort order by b.sort
+    """)).all()]
+    fulltext_problems = [dict(r._mapping) for r in (await q("""
+        with x as (
+          select s.name, count(*) as articles, round(100.0 * avg((a.body_text is not null)::int))::int as percent,
+                 mode() within group (order by a.extract_status) filter (where a.body_text is null) as reason
+          from articles a join sources s on s.id = a.source_id
+          where s.active and a.media_type = 'text' and a.state <> 'duplicate' and a.fetched_at > now() - interval '7 days'
+          group by s.name having count(*) >= 10
+        ) select * from x where percent < 50 order by percent, articles desc limit 25
+    """)).all()]
     last_fetch = (await q("select max(fetched_at) from articles")).scalar()
     disk = shutil.disk_usage(MEDIA_DIR if MEDIA_DIR.exists() else "/")
     return {
@@ -83,6 +100,8 @@ async def system_status(s) -> dict:
         "queues": queues,
         "failed_24h": failed_recent,
         "source_problems": source_problems,
+        "fulltext_by_bubble": fulltext_by_bubble,
+        "fulltext_problems": fulltext_problems,
         "media_bytes": {"thumbs": _dir_size(MEDIA_DIR / "thumbs"), "work": _dir_size(MEDIA_DIR / "work"), "studies": _dir_size(MEDIA_DIR / "studies")},
         "disk": {"total": disk.total, "free": disk.free},
         "backup": backup_info(),

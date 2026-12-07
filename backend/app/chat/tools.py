@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
@@ -40,7 +40,7 @@ def _dump(obj: Any) -> str:
 
 # ---------------------------------------------------------------- Eingaben (validiert)
 class SearchStories(BaseModel):
-    query: str | None = Field(None, description="Suchbegriffe (Volltext in Titeln/Leads); leer = aktuelle Storys")
+    query: str | None = Field(None, description="Suchbegriffe (Titel/Vorspann, ergänzt um semantische Suche); leer = aktuelle Storys")
     days: int = Field(3, ge=1, le=60, description="Zeitraum in Tagen")
     filter: Literal["all", "top", "blindspot"] = "all"
     min_sources: int = Field(2, ge=1, le=50)
@@ -52,7 +52,7 @@ class StoryId(BaseModel):
 
 
 class SearchArticles(BaseModel):
-    query: str = Field(min_length=2)
+    query: str = Field(min_length=2, description="Suchbegriffe oder eine Frage; gesucht wird in Titeln, Vorspann, Volltexten und Transkripten sowie semantisch (auch sprachübergreifend)")
     days: int = Field(7, ge=1, le=90)
     bubble: str | None = Field(None, description="Bubble-Slug, z. B. alternativ_rechts")
     media: Literal["all", "text", "video", "audio"] = "all"
@@ -189,6 +189,60 @@ async def _bubbles(s: AsyncSession) -> dict[int, Bubble]:
     return {b.id: b for b in (await s.scalars(select(Bubble))).all()}
 
 
+# ---------------------------------------------------------------- Suche (Wortsuche + semantisch)
+SEM_FLOOR, SEM_BAND = 0.85, 0.05  # e5-small: Rauschen liegt bei ~0,82; nur Treffer nahe am besten Treffer zählen
+RRF_K = 60
+
+
+def search_tsquery(query: str) -> str | None:
+    """Präfix-Suche mit leichter Grundformbildung: 'Wahlen in Sachsen' → 'wahl:* & sachs:*'
+    (findet Wahl, Wahlen, Wahlkampf; Ukraine → ukrain:* findet auch Ukrainian)."""
+    import re
+
+    from app.llm.topics import _STOP
+
+    out = []
+    for w in re.findall(r"\w+", query.lower()):
+        if len(w) < 3 or w in _STOP:
+            continue
+        if len(w) >= 6:
+            w = re.sub(r"(en|er|es|e|n|s)$", "", w)
+        out.append(f"{w}:*")
+    return " & ".join(dict.fromkeys(out[:6])) or None
+
+
+async def _semantic_ids(s: AsyncSession, query: str, since: datetime, limit: int, table: str = "articles") -> list[tuple[int, float]]:
+    """Semantisch nächste Artikel (bzw. Storys) zum Suchbegriff, gefiltert mit dynamischer Schwelle."""
+    import asyncio
+
+    from app.nlp.enrich import embed_texts
+
+    emb = str((await asyncio.to_thread(embed_texts, [query]))[0])
+    await s.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+    await s.execute(text("SET LOCAL hnsw.ef_search = 200"))
+    if table == "stories":
+        sql = """SELECT id, 1 - (centroid <=> CAST(:e AS vector)) AS sim FROM stories
+                 WHERE status = 'active' AND last_updated >= :since AND centroid IS NOT NULL
+                 ORDER BY centroid <=> CAST(:e AS vector) LIMIT :lim"""
+    else:
+        sql = """SELECT id, 1 - (embedding <=> CAST(:e AS vector)) AS sim FROM articles
+                 WHERE embedding IS NOT NULL AND state <> 'duplicate' AND fetched_at >= :since
+                 ORDER BY embedding <=> CAST(:e AS vector) LIMIT :lim"""
+    rows = (await s.execute(text(sql), {"e": emb, "since": since, "lim": limit})).all()
+    if not rows:
+        return []
+    th = max(SEM_FLOOR, float(rows[0].sim) - SEM_BAND)
+    return [(r.id, float(r.sim)) for r in rows if r.sim >= th]
+
+
+def _rrf(*rankings: list[int]) -> dict[int, float]:
+    score: dict[int, float] = {}
+    for ranking in rankings:
+        for i, x in enumerate(ranking):
+            score[x] = score.get(x, 0.0) + 1.0 / (RRF_K + i + 1)
+    return score
+
+
 async def search_stories(s: AsyncSession, a: SearchStories, ctx: dict) -> dict:
     since = datetime.now(UTC) - timedelta(days=a.days)
     stmt = select(Story).where(Story.status == "active", Story.last_updated >= since, Story.source_count >= a.min_sources)
@@ -197,12 +251,25 @@ async def search_stories(s: AsyncSession, a: SearchStories, ctx: dict) -> dict:
     elif a.filter == "blindspot":
         stmt = stmt.where(Story.blindspot_score > 0)
     if a.query:
-        tsq = func.websearch_to_tsquery("simple", a.query)
-        stmt = stmt.where(Story.id.in_(select(Article.story_id).where(Article.tsv.op("@@")(tsq), Article.fetched_at >= since)))
-        stmt = stmt.order_by(Story.relevance_score.desc())
+        # Wortsuche in Titel/Vorspann (Präfix, Grundform) + semantisch über Story-Centroids, zusammengeführt per RRF
+        tsq = search_tsquery(a.query)
+        lex: list[int] = []
+        if tsq:
+            q = func.to_tsquery("simple", tsq)
+            lex = list((await s.execute(
+                stmt.with_only_columns(Story.id)
+                .where(Story.id.in_(select(Article.story_id).where(Article.tsv.op("@@")(q), Article.fetched_at >= since)))
+                .order_by(Story.relevance_score.desc()).limit(80)
+            )).scalars())
+        sem = [i for i, _ in await _semantic_ids(s, a.query, since, 40, "stories")]
+        score = _rrf(lex, sem)
+        if not score:
+            stories = []
+        else:
+            cand = {x.id: x for x in (await s.scalars(stmt.where(Story.id.in_(list(score))))).all()}
+            stories = sorted(cand.values(), key=lambda x: -score[x.id])[: a.limit]
     else:
-        stmt = stmt.order_by(Story.relevance_score.desc())
-    stories = (await s.scalars(stmt.limit(a.limit))).all()
+        stories = (await s.scalars(stmt.order_by(Story.relevance_score.desc()).limit(a.limit))).all()
     bub = await _bubbles(s)
     ids = [x.id for x in stories]
     cov: dict[int, list[str]] = {}
@@ -231,8 +298,10 @@ async def get_story(s: AsyncSession, a: StoryId, ctx: dict) -> dict:
         "sources": d.source_count, "articles_total": d.article_count,
         "coverage": [{"bubble": bub[c.bubble_id].name, "sources": c.source_count, "articles": c.article_count} for c in d.coverage],
         "bubbles_missing": [bub[i].name for i in d.blind_bubble_ids],
+        "text_basis": _text_basis(d.articles, bub),
         "articles": [{
             "id": x.id, "source": x.source_name, "bubble": bub[x.bubble_id].slug, "title": x.title, "published": x.published_at, "url": x.url,
+            "text_kind": "transcript" if x.transcript in ("subtitles", "whisper", "mediathek") else ("teaser" if x.is_teaser_only else "fulltext"),
             **({"media": x.media_type} if x.media_type != "text" else {}),
             **({"used_in_analysis": True} if x.in_analysis else {}), **({"newer_than_analysis": True} if x.after_analysis else {}),
         } for x in d.articles[:40]],
@@ -249,29 +318,72 @@ async def get_story(s: AsyncSession, a: StoryId, ctx: dict) -> dict:
     return out
 
 
+def _text_basis(articles, bub) -> dict:
+    """Je Bubble: wie viele Artikel als Volltext/Transkript vorliegen und wie viele nur als Teaser."""
+    out: dict[str, dict] = {}
+    for x in articles:
+        b = out.setdefault(bub[x.bubble_id].name, {"fulltext": 0, "teaser": 0})
+        b["teaser" if x.is_teaser_only else "fulltext"] += 1  # Transkripte zählen als Volltext
+    return out
+
+
 NO_COVERAGE = ("Keine Treffer in den Parallax-Quellen der letzten {days} Tage. Das ist eine Abdeckungslücke, kein Gegenbeleg: "
                "andere Suchbegriffe (auch englisch) versuchen, sonst die Websuche nutzen und dem Nutzer sagen, dass keine Parallax-Quelle berichtet hat.")
 
 
+def text_kind(a) -> str:
+    """Was vom Artikel vorliegt: Volltext, Transkript oder nur Titel/Vorspann."""
+    if getattr(a, "transcript_state", None) == "done":
+        return "transcript"
+    return "teaser" if a.is_teaser_only else "fulltext"
+
+
 async def search_articles(s: AsyncSession, a: SearchArticles, ctx: dict) -> dict:
+    """Hybrid: Wortsuche (Titel/Vorspann stark gewichtet, Volltext/Transkript schwächer) + semantische Suche, per RRF zusammengeführt."""
     since = datetime.now(UTC) - timedelta(days=a.days)
-    tsq = func.websearch_to_tsquery("simple", a.query)
-    stmt = (
-        select(Article, Source.name, Bubble.slug)
-        .join(Source, Source.id == Article.source_id).join(Bubble, Bubble.id == Source.bubble_id)
-        .where(Article.tsv.op("@@")(tsq), Article.fetched_at >= since)
-        .order_by(func.ts_rank(Article.tsv, tsq).desc(), Article.published_at.desc().nulls_last())
-        .limit(a.limit)
-    )
-    if a.bubble:
-        stmt = stmt.where(Bubble.slug == a.bubble)
-    if a.media != "all":
-        stmt = stmt.where(Article.media_type == a.media)
-    rows = (await s.execute(stmt)).all()
-    return {"articles": [{
-        "id": x.id, "source": name, "bubble": slug, "title": x.title, "lead": (x.lead or "")[:300], "published": x.published_at,
-        "url": x.url_canonical, "story_id": x.story_id, **({"media": x.media_type} if x.media_type != "text" else {}),
-    } for x, name, slug in rows], "hint": "Volltext/Transkript mit get_article." if rows else NO_COVERAGE.format(days=a.days)}
+
+    def filtered(stmt):
+        stmt = stmt.join(Source, Source.id == Article.source_id).join(Bubble, Bubble.id == Source.bubble_id).where(Article.fetched_at >= since)
+        if a.bubble:
+            stmt = stmt.where(Bubble.slug == a.bubble)
+        if a.media != "all":
+            stmt = stmt.where(Article.media_type == a.media)
+        return stmt.where(Article.state != "duplicate")
+
+    lex: list[int] = []
+    tsq_s = search_tsquery(a.query)
+    if tsq_s:
+        tsq = func.to_tsquery("simple", tsq_s)
+        rank = func.ts_rank(Article.tsv, tsq) + 0.4 * func.coalesce(func.ts_rank(Article.body_tsv, tsq), 0)
+        lex = list((await s.execute(
+            filtered(select(Article.id)).where(or_(Article.tsv.op("@@")(tsq), Article.body_tsv.op("@@")(tsq)))
+            .order_by(rank.desc(), Article.published_at.desc().nulls_last()).limit(100)
+        )).scalars())
+    sem_all = await _semantic_ids(s, a.query, since, 100)
+    sem_ids = [i for i, _ in sem_all]
+    if sem_ids and (a.bubble or a.media != "all"):
+        ok = set((await s.execute(filtered(select(Article.id)).where(Article.id.in_(sem_ids)))).scalars())
+        sem_ids = [i for i in sem_ids if i in ok]
+    score = _rrf(lex, sem_ids)
+    top = sorted(score, key=lambda i: -score[i])[: a.limit]
+    rows = {x.id: (x, name, slug) for x, name, slug in (await s.execute(
+        select(Article, Source.name, Bubble.slug).join(Source, Source.id == Article.source_id).join(Bubble, Bubble.id == Source.bubble_id)
+        .where(Article.id.in_(top))
+    )).all()} if top else {}
+    lex_set, sem_set = set(lex), set(sem_ids)
+    out = []
+    for i in top:
+        if i not in rows:
+            continue
+        x, name, slug = rows[i]
+        out.append({
+            "id": x.id, "source": name, "bubble": slug, "title": x.title, "lead": (x.lead or "")[:300], "published": x.published_at,
+            "url": x.url_canonical, "story_id": x.story_id, "text_kind": text_kind(x),
+            "match": "wort+semantisch" if i in lex_set and i in sem_set else ("wort" if i in lex_set else "semantisch"),
+            **({"media": x.media_type} if x.media_type != "text" else {}),
+        })
+    return {"articles": out, "hint": ("Volltext/Transkript mit get_article. text_kind=teaser: nur Titel/Vorspann bekannt."
+                                      if out else NO_COVERAGE.format(days=a.days))}
 
 
 async def get_article(s: AsyncSession, a: ArticleId, ctx: dict) -> dict:
@@ -283,7 +395,7 @@ async def get_article(s: AsyncSession, a: ArticleId, ctx: dict) -> dict:
     return {
         "id": art.id, "source": src.name if src else None, "title": art.title, "published": art.published_at, "url": art.url_canonical,
         "story_id": art.story_id, "media": art.media_type,
-        "text_kind": "transcript" if art.transcript_state == "done" else ("teaser" if art.is_teaser_only else "fulltext"),
+        "text_kind": text_kind(art),
         "text": body[: a.max_chars], "truncated": len(body) > a.max_chars,
     }
 
@@ -636,7 +748,7 @@ class Tool:
 TOOLS: list[Tool] = [
     Tool("search_stories", "read", SearchStories, "Storys (Ereignis-Cluster über viele Quellen) suchen oder die wichtigsten aktuellen auflisten. Liefert Bubble-Abdeckung, Blindspots, ob eine Analyse existiert.", "Suche Storys", search_stories),
     Tool("get_story", "read", StoryId, "Details einer Story: Abdeckung je Bubble, Originalartikel mit URLs, vorhandene Analyse samt Stand (Datum, Modell, Datenbasis, neuere Artikel).", "Lese Story", get_story),
-    Tool("search_articles", "read", SearchArticles, "Einzelne Artikel/Videos/Podcasts per Volltext suchen, optional je Bubble oder Medientyp.", "Suche Artikel", search_articles),
+    Tool("search_articles", "read", SearchArticles, "Einzelne Artikel/Videos/Podcasts suchen: Wortsuche in Titel, Vorspann, Volltext und Transkript plus semantische Suche (findet auch Umschreibungen und englische Berichte). Optional je Bubble oder Medientyp.", "Suche Artikel", search_articles),
     Tool("get_article", "read", ArticleId, "Volltext bzw. Transkript eines Artikels/Videos/Podcasts lesen.", "Lese Artikel", get_article),
     Tool("search_studies", "read", SearchStudies, "Wissenschaftliche Studien suchen (OpenAlex: Zeitschriftenartikel, Preprints, Reviews). Liefert Art, Studiendesign, Zitationen, Geldgeber, Rückzüge, Abstract-Auszug, DOI-Link.", "Suche Studien", search_studies),
     Tool("research_overview", "read", OverviewIn, "Forschungsstand zu einer Frage: Meta-Analysen/systematische Übersichten, Experimente, meistzitierte und neueste Arbeiten, sortiert nach Evidenzstufe. Erste Wahl bei „Was sagt die Forschung …?“.", "Ermittle Forschungsstand", research_overview),

@@ -28,9 +28,10 @@ fun dateRange(from: String?, to: String?): String? {
     return if (a == b) a else "$a–$b"
 }
 
-/** Datenbasis einer Analyse als Text: „10 Artikel aus 8 Quellen (03.12.–05.12.)“. */
-fun basisText(articles: Int, sources: Int, from: String?, to: String?): String =
-    "$articles Artikel aus $sources Quellen" + (dateRange(from, to)?.let { " ($it)" } ?: "")
+/** Datenbasis einer Analyse als Text: „10 Artikel aus 8 Quellen (03.12.–05.12.), 3 davon nur Teaser“. */
+fun basisText(articles: Int, sources: Int, from: String?, to: String?, teasers: Int = 0): String =
+    "$articles Artikel aus $sources Quellen" + (dateRange(from, to)?.let { " ($it)" } ?: "") +
+        (if (teasers > 0) ", $teasers davon nur Teaser" else "")
 
 /**
  * Einheitlicher Kopf jeder KI-Analyse: wann, womit, auf welcher Grundlage – und ob es seitdem Neues gibt.

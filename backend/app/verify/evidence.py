@@ -143,11 +143,9 @@ LABEL = {"facts": "Fakt", "claims": "Behauptung", "opinions": "Meinung", "timeli
 WEEKDAYS = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 
 
-def build_prompt(stmts: list[tuple[str, int, dict]], texts: dict[int, tuple[str, str]],
-                 dates: dict[int, datetime] | None = None) -> tuple[str, dict[str, int]]:
-    """texts: article_id → (Quellenname, Text); dates: Erscheinungsdatum (für „gestern“, „am Donnerstag“ …).
-    Liefert Prompt und Q-ID → article_id."""
-    used = sorted({a for _s, _i, it in stmts for a in it["article_ids"] if a in texts})
+def source_block(ids: list[int], texts: dict[int, tuple[str, str]], dates: dict[int, datetime] | None = None) -> tuple[str, dict[int, str]]:
+    """Nummerierte Quelltexte (Q1, Q2 …); liefert Text und article_id → Q-ID."""
+    used = sorted(a for a in set(ids) if a in texts)
     per = min(SOURCE_CHARS, max(800, TOTAL_CHARS // max(1, len(used))))
     qid = {a: f"Q{n}" for n, a in enumerate(used, 1)}
     parts = ["Quellen:"]
@@ -156,11 +154,23 @@ def build_prompt(stmts: list[tuple[str, int, dict]], texts: dict[int, tuple[str,
         d = (dates or {}).get(a)
         when = f" · veröffentlicht {WEEKDAYS[d.weekday()]}, {d:%d.%m.%Y}" if d else ""
         parts.append(f"\n[{qid[a]}] {name}{when}\n{txt[:per]}")
-    parts.append("\nAussagen:")
+    return "\n".join(parts), qid
+
+
+def statement_block(stmts: list[tuple[str, int, dict]], qid: dict[int, str]) -> str:
+    parts = ["\nAussagen:"]
     for n, (sec, _i, it) in enumerate(stmts, 1):
         refs = ", ".join(qid[a] for a in it["article_ids"] if a in qid)
         parts.append(f"S{n} [{LABEL[sec]}; Quellen: {refs or '–'}] {_stmt_text(sec, it)}")
-    return "\n".join(parts), {v: k for k, v in qid.items()}
+    return "\n".join(parts)
+
+
+def build_prompt(stmts: list[tuple[str, int, dict]], texts: dict[int, tuple[str, str]],
+                 dates: dict[int, datetime] | None = None) -> tuple[str, dict[str, int]]:
+    """texts: article_id → (Quellenname, Text); dates: Erscheinungsdatum (für „gestern“, „am Donnerstag“ …).
+    Liefert Prompt und Q-ID → article_id."""
+    src, qid = source_block([a for _s, _i, it in stmts for a in it["article_ids"]], texts, dates)
+    return src + "\n" + statement_block(stmts, qid), {v: k for k, v in qid.items()}
 
 
 async def _texts(s, ids: set[int]) -> tuple[dict[int, tuple[str, str]], dict[int, datetime]]:
@@ -214,20 +224,39 @@ async def verify_result(s, cfg: LlmSettings, result: dict, ref_id: int, kind: st
     from app.llm.client import structured_call
 
     statuses = []
-    for b in range(0, len(stmts), BATCH):
-        chunk = stmts[b:b + BATCH]
-        user, qmap = build_prompt(chunk, texts, dates)
+    chunks = [stmts[b:b + BATCH] for b in range(0, len(stmts), BATCH)]
+    # Mehrere Blöcke: Quelltexte einmal als gemeinsamer, zwischengespeicherter Anfang (Prompt-Caching),
+    # jeder Block schickt danach nur seine Aussagen
+    shared = None
+    if len(chunks) > 1:
+        prefix, qid = source_block([a for _s, _i, it in stmts for a in it["article_ids"]], texts, dates)
+        shared = (prefix, qid, {v: k for k, v in qid.items()})
+
+    async def run(chunk: list, depth: int = 0) -> None:
+        if shared:
+            user, qmap, cache_prefix = statement_block(chunk, shared[1]), shared[2], shared[0]
+        else:
+            (user, qmap), cache_prefix = build_prompt(chunk, texts, dates), None
         res = await structured_call(
             s, cfg, system=SYSTEM_PROMPT, user=user, schema=VerifyOut, purpose=PURPOSE, ref_id=ref_id, model=cfg.verify_model,
-            max_tokens=12000, effort="low", expected_output_tokens=90 * len(chunk) + 300, budget_mode="ignore",
+            max_tokens=12000, effort="low", expected_output_tokens=90 * len(chunk) + 300, budget_mode="ignore", cache_prefix=cache_prefix,
         )
-        out["model"] = res.model
+        out["model"] = res.model or out["model"]
         out["cost_eur"] += float(res.cost_eur or 0)
+        if res.status == "truncated" and len(chunk) >= 4 and depth < 2:
+            # Ausgabegrenze (meist durch Denken) erreicht: in zwei kleineren Blöcken erneut prüfen
+            half = len(chunk) // 2
+            await run(chunk[:half], depth + 1)
+            await run(chunk[half:], depth + 1)
+            return
         statuses.append(res.status)
         if res.status != "ok" or not res.parsed:
             out["detail"] = res.detail
-            continue
+            return
         _apply(chunk, res.parsed.checks, qmap, texts, items)
+
+    for chunk in chunks:
+        await run(chunk)
     out["status"] = "ok" if all(x == "ok" for x in statuses) else ("partial" if "ok" in statuses else statuses[-1])
     out["summary"] = summarize(items, wording)
     return out
@@ -349,4 +378,13 @@ async def stats(s, days: int = 90) -> dict:
     for kind, m in (("story", StoryAnalysis), ("topic", TopicAnalysis)):
         res = await s.execute(select(m.model, m.created_at, m.verification).where(m.created_at >= since, m.verification.is_not(None)))
         rows += [(kind, mo, c, v) for mo, c, v in res.all() if (v or {}).get("status") == "ok"]
+    # Behauptungsprüfungen im Recherche-Assistenten (app/verify/claims.py); Modell = Modell des Gesprächs
+    from app.db.models import ChatMessage, ChatSession
+
+    res = await s.execute(
+        select(ChatSession.model, ChatMessage.created_at, ChatMessage.verification)
+        .join(ChatSession, ChatSession.id == ChatMessage.session_id)
+        .where(ChatMessage.created_at >= since, ChatMessage.verification.is_not(None))
+    )
+    rows += [("claim", mo, c, v) for mo, c, v in res.all() if (v or {}).get("status") == "ok"]
     return {"days": days, **aggregate(rows)}

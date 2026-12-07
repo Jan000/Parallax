@@ -48,7 +48,21 @@ data class ChatItem(
     val attachments: List<ChatAttachment> = emptyList(),
     val costEur: Double = 0.0,
     val createdAt: String? = null,
+    val verification: ChatVerification? = null,
 )
+
+/** Belegprüfung einer Antwort im Modus „Behauptung prüfen“ (Server: app/verify/claims.py). */
+@Serializable
+data class ChatVerification(
+    val status: String? = null,
+    val checked: Int = 0,
+    val belegt: Int = 0,
+    val problems: List<ChatVerificationProblem> = emptyList(),
+    val costEur: Double = 0.0,
+)
+
+@Serializable
+data class ChatVerificationProblem(val statement: String = "", val verdict: String? = null, val note: String? = null)
 
 @Serializable
 data class ChatDetail(

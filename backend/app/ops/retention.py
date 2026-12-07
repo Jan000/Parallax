@@ -41,6 +41,9 @@ async def run_retention() -> dict:
                 {"t": now - timedelta(days=cfg.retention_jobs_days)},
             )
             out["jobs"] = r.rowcount or 0
+        from app.ingest.boilerplate import prune
+
+        out["boilerplate_lines"] = await prune(s)
         cfg.retention_last_run_at = now
         cfg.retention_last_status = (
             f"{out.get('fulltexts', 0)} Volltexte gekürzt, {out.get('briefings', 0)} Briefings und {out.get('jobs', 0)} erledigte Jobs gelöscht"

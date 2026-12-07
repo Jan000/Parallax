@@ -108,6 +108,13 @@ private fun SystemBody(vm: AppViewModel, st: SystemStatus) {
             if (st.sourceProblems.isEmpty()) Line("Alle aktiven Quellen werden abgerufen")
             st.sourceProblems.forEach { p -> Line("✗ ${p.name}${p.errors?.let { " ($it× in Folge)" } ?: ""}: ${p.error?.take(120) ?: ""}", error = true) }
         }
+        if (st.fulltextByBubble.isNotEmpty()) InfoCard("Volltexte (7 Tage)") {
+            Line(st.fulltextByBubble.joinToString(" · ") { "${it.bubble} ${it.percent} %" })
+            if (st.fulltextProblems.isEmpty()) Line("Alle Quellen liefern überwiegend Volltexte")
+            st.fulltextProblems.forEach { p ->
+                Line("${p.name}: ${p.percent} % von ${p.articles}${p.reason?.let { " · ${extractReason(it)}" } ?: ""}", error = p.percent < 20)
+            }
+        }
         InfoCard("Speicher") {
             Line("Vorschaubilder ${bytes(st.mediaBytes["thumbs"] ?: 0)} · Transkriptions-Arbeitsdateien ${bytes(st.mediaBytes["work"] ?: 0)}")
             Line("Platte: ${bytes(st.disk.free)} frei von ${bytes(st.disk.total)}")
@@ -256,4 +263,17 @@ fun SourceLoginScreen(vm: AppViewModel, sourceId: Int, onBack: () -> Unit) {
             )
         }
     }
+}
+
+
+/** Grund, warum kein Volltext vorliegt (articles.extract_status). */
+private fun extractReason(code: String): String = when {
+    code == "teaser" -> "nur Teaser/Paywall-Auszug"
+    code == "paywall" -> "Paywall"
+    code == "consent" -> "Zustimmungsseite statt Artikel"
+    code == "skipped" -> "Abruf ausgeschaltet"
+    code == "error" -> "Abruf fehlgeschlagen"
+    code == "http_403" -> "Abruf gesperrt (HTTP 403)"
+    code.startsWith("http_") -> "HTTP ${code.removePrefix("http_")}"
+    else -> code
 }

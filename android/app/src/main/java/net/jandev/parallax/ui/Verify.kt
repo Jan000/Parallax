@@ -155,7 +155,7 @@ fun CitedStudiesSection(c: net.jandev.parallax.data.CitedStudies?, onOpenStudy: 
     Text("Automatisch aus den Artikeltexten ermittelt; die Zuordnung zum Original prüft ein KI-Modell und lässt sie im Zweifel weg.", style = MaterialTheme.typography.labelSmall, color = muted)
 }
 
-private val SECTION_NAMES = linkedMapOf("facts" to "Fakten", "claims" to "Behauptungen", "opinions" to "Meinungen", "timeline" to "Zeitachse")
+private val SECTION_NAMES = linkedMapOf("facts" to "Fakten", "claims" to "Behauptungen", "opinions" to "Meinungen", "timeline" to "Zeitachse", "teilaussagen" to "Behauptungsprüfungen (Chat)")
 
 /** Qualität der Analysen laut Belegprüfung: Anteil belegter Aussagen gesamt, je Abschnitt, Modell und Woche. */
 @Composable

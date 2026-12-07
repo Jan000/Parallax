@@ -114,11 +114,16 @@ async def structured_call(
     effort: str | None = None,
     expected_output_tokens: int = EXPECTED_OUTPUT_TOKENS,
     budget_mode: Literal["auto", "enforce", "ignore"] = "auto",
+    cache_prefix: str | None = None,
 ) -> CallResult[T]:
     """budget_mode: auto = Modellwahl per Budget-Guard (Hintergrundjobs); enforce = gewähltes Modell, Budget-Cap gilt;
-    ignore = gewähltes Modell, nur das Guthaben wird geprüft (bewusst bestätigte manuelle Analysen)."""
-    exact = None if dry_run else await count_input_tokens(model or cfg.primary_model, system, user, schema)
-    in_tokens = exact or rough_input_tokens(system, user)
+    ignore = gewähltes Modell, nur das Guthaben wird geprüft (bewusst bestätigte manuelle Analysen).
+    cache_prefix: gemeinsamer Anfang der Nutzernachricht, der in mehreren Aufrufen gleich bleibt (z. B. Quelltexte der
+    Belegprüfung über mehrere Blöcke) – wird mit cache_control markiert; Folgeaufrufe lesen ihn für 0,1 × Eingabepreis.
+    Kostenschätzungen rechnen konservativ mit vollem Preis."""
+    full_user = (cache_prefix + "\n\n" + user) if cache_prefix else user
+    exact = None if dry_run else await count_input_tokens(model or cfg.primary_model, system, full_user, schema)
+    in_tokens = exact or rough_input_tokens(system, full_user)
     state = await budget_state(s, cfg)
 
     if model is None:
@@ -151,13 +156,16 @@ async def structured_call(
         model=model,
         max_tokens=max_tokens,
         system=system,
-        messages=[{"role": "user", "content": user}],
+        messages=[{"role": "user", "content": user if not cache_prefix else [
+            {"type": "text", "text": cache_prefix, "cache_control": {"type": "ephemeral"}},
+            {"type": "text", "text": user},
+        ]}],
         output_format=schema,
         output_config={"effort": effort or cfg.effort},
         # Zusammenfassung des Denkprozesses mitstreamen (Fortschrittsanzeige); kostet nichts extra –
         # Thinking-Tokens werden unabhängig von display abgerechnet
         thinking={"type": "adaptive", "display": "summarized"},
-        # kein cache_control: jeder Prompt ist einmalig (andere Artikel), ein Cache-Schreibvorgang
+        # cache_control nur mit cache_prefix: sonst ist jeder Prompt einmalig (andere Artikel), ein Cache-Schreibvorgang
         # kostet 1,25 × Input und würde nie wieder gelesen
     )
     if model in SERVER_FALLBACK_MODELS:

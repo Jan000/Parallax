@@ -328,7 +328,7 @@ private fun TopicBody(
                 label = "Themen-Analyse",
                 analyzedAt = f.analyzedAt,
                 model = t.model,
-                basis = basisText(f.articles, f.sources, f.oldest, f.newest),
+                basis = basisText(f.articles, f.sources, f.oldest, f.newest, f.teasers),
                 newCount = f.newArticles,
                 newSources = f.newSources,
                 newerHint = f.newerAnalysisId?.let { "Es gibt eine neuere Analyse zu diesem Thema." },

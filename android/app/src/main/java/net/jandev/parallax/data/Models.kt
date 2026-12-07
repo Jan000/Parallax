@@ -64,6 +64,7 @@ data class AnalysisBasis(
     val newArticles: Int = 0,
     val newSources: Int = 0,
     val notUsed: Int = 0,
+    val teasers: Int = 0,
 )
 
 @Serializable
@@ -76,6 +77,7 @@ data class TopicFreshness(
     val newArticles: Int = 0,
     val newSources: Int = 0,
     val newerAnalysisId: Long? = null,
+    val teasers: Int = 0,
 )
 
 @Serializable

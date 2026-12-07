@@ -175,11 +175,11 @@ def _day(v) -> str | None:
     return v.astimezone(TZ).strftime("%d.%m.")
 
 
-def _stamp(d: "_Doc", label: str, when, model: str | None, articles: int, sources: int, oldest, newest, new: int, new_sources: int, note: str | None = None) -> None:
+def _stamp(d: "_Doc", label: str, when, model: str | None, articles: int, sources: int, oldest, newest, new: int, new_sources: int, note: str | None = None, teasers: int = 0) -> None:
     """Analyse-Stand: wann, womit, auf welcher Grundlage, und ob es seitdem Neues gibt."""
     rng = " – ".join(x for x in dict.fromkeys([_day(oldest), _day(newest)]) if x)
     txt = f"<b>{_e(label)} vom {_when(when)}</b>" + (f" · {_e(MODEL_NAMES.get(model, model))}" if model else "")
-    txt += f"<br/>Grundlage: {articles} Artikel aus {sources} Quellen" + (f" ({rng})" if rng else "")
+    txt += f"<br/>Grundlage: {articles} Artikel aus {sources} Quellen" + (f" ({rng})" if rng else "") + (f", {teasers} davon nur Teaser" if teasers else "")
     if note:
         txt += f"<br/>{_e(note)}"
     if new > 0:
@@ -206,7 +206,7 @@ def story_pdf(s: dict, bubbles: list[dict]) -> bytes:
     b = s.get("analysis_basis")
     if a and b:
         _stamp(d, "KI-Analyse", a["created_at"], a["model"], b["articles"], b["sources"], b["oldest"], b["newest"], b["new_articles"], b["new_sources"],
-               "Quellen mit ✓ flossen in die Analyse ein, NEU = danach eingegangen.")
+               "Quellen mit ✓ flossen in die Analyse ein, NEU = danach eingegangen.", teasers=b.get("teasers") or 0)
         for x in s["articles"]:
             x["title"] = ("✓ " if x.get("in_analysis") else "NEU · " if x.get("after_analysis") else "") + x["title"]
 
@@ -273,7 +273,7 @@ def topic_pdf(t: dict, bubbles: list[dict]) -> bytes:
     f = t.get("freshness")
     if f:
         _stamp(d, "Themen-Analyse", f["analyzed_at"], None, f["articles"], f["sources"], f["oldest"], f["newest"], f["new_articles"], f["new_sources"],
-               "Es gibt eine neuere Analyse zu diesem Thema." if f.get("newer_analysis_id") else None)
+               "Es gibt eine neuere Analyse zu diesem Thema." if f.get("newer_analysis_id") else None, teasers=f.get("teasers") or 0)
     if r.get("incomplete"):
         d.p(f'<font color="#b3261e">{_e(t.get("error") or "Unvollständig: Ausgabegrenze erreicht.")}</font>', "small")
     if r.get("overview"):

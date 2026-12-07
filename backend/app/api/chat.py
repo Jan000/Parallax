@@ -102,6 +102,19 @@ def assistant_text(blocks: list[dict]) -> str:
     return out.strip()
 
 
+def verification_out(v: dict) -> dict:
+    """Belegprüfung einer Prüfantwort für die App: Zählung und auffällige Teilaussagen."""
+    stmts = v.get("statements") or []
+    items = (v.get("items") or {}).get("teilaussagen") or []
+    problems = [
+        {"statement": stmts[i] if i < len(stmts) else "", "verdict": it.get("verdict"), "note": it.get("note")}
+        for i, it in enumerate(items) if it.get("verdict") != "belegt"
+    ]
+    summ = v.get("summary") or {}
+    return {"status": v.get("status"), "checked": len(items), "belegt": summ.get("belegt", 0), "problems": problems,
+            "cost_eur": v.get("cost_eur") or 0.0}
+
+
 def render(messages: list[ChatMessage], actions: list[ChatAction]) -> list[dict]:
     """Gespeicherte API-Blöcke → Anzeige-Elemente (Nutzertext, Antworttext, Werkzeug-Chips, Bestätigungskarten, Anhänge)."""
     from app.chat.agent import action_out
@@ -146,7 +159,8 @@ def render(messages: list[ChatMessage], actions: list[ChatAction]) -> list[dict]
                     if path:
                         atts.append({"type": "pdf", "title": "Gesprächsprotokoll (PDF)" if "/chat/" in path else "PDF", "path": path})
         items.append({"id": m.id, "role": "assistant", "text": assistant_text(m.content), "tools": tools, "actions": cards,
-                      "attachments": atts, "cost_eur": float(m.cost_eur or 0), "created_at": m.created_at})
+                      "attachments": atts, "cost_eur": float(m.cost_eur or 0), "created_at": m.created_at,
+                      **({"verification": verification_out(m.verification)} if m.verification else {})})
     return items
 
 

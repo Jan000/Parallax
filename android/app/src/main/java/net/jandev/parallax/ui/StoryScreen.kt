@@ -143,7 +143,7 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, o
                     label = "KI-Analyse",
                     analyzedAt = a.createdAt,
                     model = a.model,
-                    basis = basis?.let { basisText(it.articles, it.sources, it.oldest, it.newest) } ?: "unbekannt",
+                    basis = basis?.let { basisText(it.articles, it.sources, it.oldest, it.newest, it.teasers) } ?: "unbekannt",
                     newCount = basis?.newArticles ?: 0,
                     newSources = basis?.newSources ?: 0,
                     extra = basis?.notUsed?.takeIf { it > 0 }?.let { "$it ältere Artikel der Story flossen nicht ein (Auswahl je Bubble bzw. später zusammengeführt)." },

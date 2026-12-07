@@ -164,11 +164,35 @@ async def merge_into(s, keep: int, drop: int) -> None:
     await s.execute(text("DELETE FROM saved_stories WHERE story_id = :d"), {"d": drop})
 
 
+REL_CENTROID, REL_JACCARD, REL_MIN_ARTICLES, REL_SLACK = 0.975, 0.25, 4, 0.02
+SAMPLE = 40  # Artikel je Story für Linkage/Kohärenz (die neuesten)
+
+
+def merge_decision(link: float | None, csim: float, intra_keep: float | None, intra_drop: float | None,
+                   n_keep: int, n_drop: int, jaccard: float, link_threshold: float = 0.912) -> bool:
+    """Zusammenführen? Absolut: mittlere Artikel-Ähnlichkeit ≥ link_threshold.
+    Relativ (große Storys): Die Paare zwischen den Storys sind so ähnlich wie die Artikel innerhalb jeder Story –
+    große Storys erreichen den absoluten Wert nie, weil schon ihre eigene Kohärenz darunter liegt (Sachsen-Anhalt 12/2026:
+    Binnen 0,883, zwischen den Teil-Storys 0,883). Absicherung: sehr nahe Centroids und gemeinsame Hauptakteure."""
+    if link is None:
+        return False
+    if link >= link_threshold:
+        return True
+    if intra_keep is None or intra_drop is None or min(n_keep, n_drop) < REL_MIN_ARTICLES:
+        return False
+    return csim >= REL_CENTROID and jaccard >= REL_JACCARD and link >= min(intra_keep, intra_drop) - REL_SLACK
+
+
+def _jaccard(a: list[str] | None, b: list[str] | None) -> float:
+    sa, sb = {x.lower() for x in a or []}, {x.lower() for x in b or []}
+    return len(sa & sb) / len(sa | sb) if sa and sb else 0.0
+
+
 async def merge_pass(hours: int = 72, candidate_sim: float = 0.90, link_threshold: float = 0.912) -> int:
     """Nachträgliches Zusammenführen fragmentierter Storys (z. B. DE/EN-Berichte zum selben Ereignis).
 
-    Kandidaten über Centroid-Nähe, Entscheidung über Average-Linkage (mittlere Ähnlichkeit aller Artikelpaare):
-    Centroids großer Storys werden generisch, Average-Linkage bleibt trennscharf (kalibriert an echten Daten 12/2026).
+    Kandidaten über Centroid-Nähe, Entscheidung über Average-Linkage (mittlere Ähnlichkeit aller Artikelpaare,
+    je Story höchstens SAMPLE Artikel) – absolut oder relativ zur Binnen-Kohärenz, siehe merge_decision.
     """
     since = datetime.now(UTC) - timedelta(hours=hours)
     merged = 0
@@ -178,28 +202,48 @@ async def merge_pass(hours: int = 72, candidate_sim: float = 0.90, link_threshol
                 text(
                     """
                     WITH cand AS (
-                      SELECT a.id AS keep, b.id AS drop
+                      SELECT a.id AS keep, b.id AS drop, 1 - (a.centroid <=> b.centroid) AS csim
                       FROM stories a
                       JOIN LATERAL (
                         SELECT id, centroid FROM stories b
                         WHERE b.status = 'active' AND b.id > a.id AND b.last_updated >= :since
-                        ORDER BY b.centroid <=> a.centroid LIMIT 5
+                        ORDER BY b.centroid <=> a.centroid LIMIT 10
                       ) b ON 1 - (a.centroid <=> b.centroid) >= :cand
                       WHERE a.status = 'active' AND a.last_updated >= :since
+                    ),
+                    ids AS (SELECT keep AS id FROM cand UNION SELECT drop FROM cand),
+                    samp AS (
+                      SELECT x.id, x.story_id, x.embedding FROM ids
+                      JOIN LATERAL (SELECT id, story_id, embedding FROM articles
+                                    WHERE story_id = ids.id AND state <> 'duplicate' AND embedding IS NOT NULL
+                                    ORDER BY id DESC LIMIT :n) x ON true
+                    ),
+                    intra AS (
+                      SELECT x.story_id, avg(1 - (x.embedding <=> y.embedding)) AS v
+                      FROM samp x JOIN samp y ON x.story_id = y.story_id AND x.id < y.id GROUP BY x.story_id
                     )
-                    SELECT c.keep, c.drop,
-                           (SELECT avg(1 - (x.embedding <=> y.embedding)) FROM articles x, articles y
-                             WHERE x.story_id = c.keep AND y.story_id = c.drop) AS link
+                    SELECT c.keep, c.drop, c.csim,
+                           (SELECT avg(1 - (x.embedding <=> y.embedding)) FROM samp x, samp y
+                             WHERE x.story_id = c.keep AND y.story_id = c.drop) AS link,
+                           ik.v AS intra_keep, id_.v AS intra_drop,
+                           sk.article_count AS n_keep, sd.article_count AS n_drop, sk.top_entities AS ent_keep, sd.top_entities AS ent_drop
                     FROM cand c
+                    JOIN stories sk ON sk.id = c.keep JOIN stories sd ON sd.id = c.drop
+                    LEFT JOIN intra ik ON ik.story_id = c.keep LEFT JOIN intra id_ ON id_.story_id = c.drop
                     """
                 ),
-                {"since": since, "cand": candidate_sim},
+                {"since": since, "cand": candidate_sim, "n": SAMPLE},
             )
         ).all()
+        pairs = [
+            p for p in pairs
+            if merge_decision(p.link, p.csim, p.intra_keep, p.intra_drop, p.n_keep, p.n_drop, _jaccard(p.ent_keep, p.ent_drop), link_threshold)
+        ]
         gone: set[int] = set()
         touched: set[int] = set()
-        for keep, drop, link in sorted(pairs, key=lambda p: -(p.link or 0)):
-            if link is None or link < link_threshold or keep in gone or drop in gone:
+        for p in sorted(pairs, key=lambda p: -(p.link or 0)):
+            keep, drop = p.keep, p.drop
+            if keep in gone or drop in gone:
                 continue
             await merge_into(s, keep, drop)
             gone.add(drop)

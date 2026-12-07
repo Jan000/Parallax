@@ -125,6 +125,7 @@ async def _freshness(s: AsyncSession, t: TopicAnalysis, used_rows) -> dict | Non
         "analyzed_at": done_at, "articles": len(used_rows), "sources": len(used_sources),
         "oldest": min(times) if times else None, "newest": max(times) if times else None,
         "new_articles": len(new), "new_sources": len({f[1] for f in new} - used_sources), "newer_analysis_id": newer,
+        "teasers": sum(1 for r in used_rows if r.is_teaser_only),  # davon nur Teaser (kein Volltext)
     }
 
 
@@ -135,7 +136,7 @@ async def get_topic(topic_id: int, s: AsyncSession = Depends(get_session)):
         raise HTTPException(404)
     rows = (
         await s.execute(
-            select(Article.id, Article.title, Article.url_canonical, Article.published_at, Source.name, Source.bubble_id)
+            select(Article.id, Article.title, Article.url_canonical, Article.published_at, Source.name, Source.bubble_id, Article.is_teaser_only)
             .join(Source, Source.id == Article.source_id)
             .where(Article.id.in_(t.article_ids or [0]))
             .order_by(Article.published_at)

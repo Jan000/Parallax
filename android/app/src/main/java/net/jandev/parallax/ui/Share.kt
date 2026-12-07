@@ -99,7 +99,7 @@ fun storyShareText(s: StoryDetail, bubbles: List<Bubble>, level: ShareLevel): St
     append('*').append(a?.neutralHeadline ?: s.headline).append("*\n")
     val basis = s.analysisBasis
     if (a != null && basis != null) {
-        append("_KI-Analyse vom ${absoluteTime(a.createdAt)} · Grundlage: ${basisText(basis.articles, basis.sources, basis.oldest, basis.newest)}")
+        append("_KI-Analyse vom ${absoluteTime(a.createdAt)} · Grundlage: ${basisText(basis.articles, basis.sources, basis.oldest, basis.newest, basis.teasers)}")
         if (basis.newArticles > 0) append(" · seitdem ${basis.newArticles} neue Artikel (nicht berücksichtigt)")
         append("_\n")
     }
@@ -168,7 +168,7 @@ fun topicShareText(t: TopicDetail, bubbles: List<Bubble>, level: ShareLevel): St
     val names = bubbles.associate { it.slug to it.name }
     append('*').append(r.str("title") ?: t.query).append("*\n")
     append("_Themen-Analyse „${t.query}“ vom ${absoluteTime(t.freshness?.analyzedAt ?: t.finishedAt ?: t.createdAt)} · ${t.days} Tage · ")
-    t.freshness?.let { f -> append("Grundlage: ").append(basisText(f.articles, f.sources, f.oldest, f.newest)) } ?: append("${t.articles.size} Artikel")
+    t.freshness?.let { f -> append("Grundlage: ").append(basisText(f.articles, f.sources, f.oldest, f.newest, f.teasers)) } ?: append("${t.articles.size} Artikel")
     if (full) append(" · ").append(modelName(t.model))
     t.freshness?.newArticles?.takeIf { it > 0 }?.let { append(" · seitdem $it neue Artikel (nicht berücksichtigt)") }
     append("_\n")

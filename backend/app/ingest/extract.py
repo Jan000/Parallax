@@ -1,9 +1,12 @@
 """Volltext-Extraktion mit Paywall-Fallback auf den Feed-Teaser."""
 
 import asyncio
+import json
 import logging
 import os
+import re
 from collections import defaultdict
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import httpx
@@ -13,7 +16,8 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.db.models import Article, Source
 from app.db.session import SessionLocal
-from app.ingest.feeds import make_client
+from app.ingest.boilerplate import clean_body, is_consent_page, learn, learned_hashes
+from app.ingest.feeds import _curl_get, make_client
 
 log = logging.getLogger(__name__)
 
@@ -48,10 +52,46 @@ def extract_text(html: str, url: str) -> str | None:
     return txt[:MAX_BODY] if txt else None
 
 
+_LDJSON = re.compile(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', re.I | re.S)
+_ARTICLE_TYPES = {"newsarticle", "article", "reportagenewsarticle", "analysisnewsarticle", "blogposting", "liveblogposting", "opinionnewsarticle"}
+
+
+def jsonld_body(html: str) -> str | None:
+    """articleBody aus strukturierten Daten (schema.org) – nur für frei zugängliche Artikel.
+    Artikel mit isAccessibleForFree = false werden nicht genutzt (das wäre Paywall-Umgehung)."""
+    best = None
+    for raw in _LDJSON.findall(html):
+        try:
+            data = json.loads(raw.strip())
+        except ValueError:
+            continue
+        stack = data if isinstance(data, list) else [data]
+        while stack:
+            o = stack.pop()
+            if isinstance(o, list):
+                stack.extend(o)
+                continue
+            if not isinstance(o, dict):
+                continue
+            stack.extend(o.get("@graph") or [])
+            typ = o.get("@type")
+            types = {t.lower() for t in (typ if isinstance(typ, list) else [typ]) if isinstance(t, str)}
+            if not types & _ARTICLE_TYPES:
+                continue
+            if str(o.get("isAccessibleForFree", "true")).lower() in ("false", "0"):
+                return None
+            body = o.get("articleBody")
+            if isinstance(body, str) and (best is None or len(body) > len(best)):
+                best = body
+    if not best:
+        return None
+    from app.ingest.feeds import html_text
+
+    return html_text(best, MAX_BODY) if "<" in best else best.strip()[:MAX_BODY]
+
+
 def page_image(html: str) -> str | None:
     """Aufmacherbild der Seite (og:image / twitter:image)."""
-    import re
-
     m = re.search(r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]*content=["\']([^"\']+)', html, re.I) or re.search(
         r'<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name)=["\'](?:og:image|twitter:image)["\']', html, re.I
     )
@@ -59,24 +99,58 @@ def page_image(html: str) -> str | None:
     return url if url and url.startswith("http") else None
 
 
-async def _extract_one(client: httpx.AsyncClient, art: Article, host_sem: asyncio.Semaphore) -> None:
+@dataclass
+class Fetched:
+    raw: str | None  # Rohtext (vor Bereinigung)
+    status: str  # vorläufiger Abrufstatus
+
+
+async def _fetch_one(client: httpx.AsyncClient, art: Article, host_sem: asyncio.Semaphore) -> Fetched:
+    """Webseite abrufen und Rohtext gewinnen (trafilatura, sonst JSON-LD). Bot-Sperren werden nicht umgangen."""
     src = art.source
+    if art.extract_status == "feed" and art.body_text:
+        return Fetched(art.body_text, "feed")
     if not should_fetch_fulltext(src):
-        art.state = "extracted"
-        return
+        return Fetched(None, "paywall" if src.paywall == "hard" else "skipped")
     try:
         async with host_sem:
-            r = await client.get(art.url_canonical, headers=_credentials_headers(src, art.url_canonical))
-        r.raise_for_status()
-        body = await asyncio.to_thread(extract_text, r.text, art.url_canonical)
-        if not art.image_url:
-            art.image_url = await asyncio.to_thread(page_image, r.text)
+            if (src.media_config or {}).get("via_curl"):
+                r = await _curl_get(art.url_canonical)  # gleicher Abrufweg wie beim Feed (z. B. UN News)
+            else:
+                r = await client.get(art.url_canonical, headers=_credentials_headers(src, art.url_canonical))
     except Exception as exc:  # noqa: BLE001
         log.debug("extract failed %s: %s", art.url_canonical, exc)
-        body = None
+        return Fetched(None, "error")
+    if r.status_code == 402:
+        return Fetched(None, "paywall")
+    if r.status_code >= 400:
+        return Fetched(None, f"http_{r.status_code}")
+    html = r.text
+    if not art.image_url:
+        art.image_url = await asyncio.to_thread(page_image, html)
+    body = await asyncio.to_thread(extract_text, html, art.url_canonical)
+    if is_consent_page(str(r.url), body):
+        return Fetched(None, "consent")
+    ld = await asyncio.to_thread(jsonld_body, html)
+    if ld and len(ld) > 1.2 * len(body or ""):
+        return Fetched(ld, "jsonld")
+    return Fetched(body, "ok")
+
+
+def finish(art: Article, f: Fetched, learned: set[str]) -> None:
+    """Bereinigen, Länge prüfen, Status setzen."""
+    body = clean_body(f.raw, learned) if f.raw else None
+    status = f.status
     if body and len(body) >= MIN_FULLTEXT and len(body) > 1.5 * len(art.lead or ""):
         art.body_text = body
         art.is_teaser_only = False
+    else:
+        if art.body_text is not None:
+            art.body_text = None  # z. B. zu kurzer Feed-Text
+        art.is_teaser_only = True
+        if status in ("ok", "feed", "jsonld"):
+            status = "teaser"  # abgerufen, aber nur Teaser/Paywall-Stub
+    art.extract_status = status
     art.state = "extracted"
 
 
@@ -92,10 +166,20 @@ async def extract_pending(batch: int = 80) -> int:
 
         async with make_client() as client:
 
-            async def run(a: Article) -> None:
+            async def run(a: Article) -> Fetched:
                 async with global_sem:
-                    await _extract_one(client, a, host_sems[urlsplit(a.url_canonical).netloc])
+                    return await _fetch_one(client, a, host_sems[urlsplit(a.url_canonical).netloc])
 
-            await asyncio.gather(*(run(a) for a in arts))
+            fetched = await asyncio.gather(*(run(a) for a in arts))
+        # Boilerplate: erst Zeilen der neuen Rohtexte zählen, dann mit dem gelernten Stand bereinigen
+        by_src: dict[int, list[tuple]] = defaultdict(list)
+        for a, f in zip(arts, fetched):
+            if f.raw:
+                by_src[a.source_id].append((f.raw, a.published_at or a.fetched_at))
+        for sid, items in by_src.items():
+            await learn(s, sid, items)
+        learned = await learned_hashes(s, by_src)
+        for a, f in zip(arts, fetched):
+            finish(a, f, learned.get(a.source_id, set()))
         await s.commit()
         return len(arts)

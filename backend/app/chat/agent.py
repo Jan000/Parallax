@@ -48,6 +48,9 @@ Arbeitsweise:
   [Titel](parallax://topic/<id>) bzw. [Titel](parallax://dossier/<id>), Akteure als [Name](parallax://actor/<Name>).
 - Bleib neutral: Stelle unterschiedliche Darstellungen der Bubbles nebeneinander, benenne Fakten, Behauptungen
   (wer behauptet was) und Meinungen getrennt. Werte keine Quelle ab.
+- Datenbasis: Artikel mit text_kind „teaser“ kennst du nur aus Titel und Vorspann (Paywall oder gesperrter Abruf).
+  Leite daraus keine Details oder Auslassungen ab. Liegen für eine Bubble nur Teaser vor (text_basis in get_story),
+  sag das, statt ihre Darstellung zu verallgemeinern; lies Volltexte bei Bedarf mit get_article.
 - Nenne bei vorhandenen Analysen deren Stand (Datum, Modell) und ob seitdem neuere Artikel eingegangen sind.
 - Werkzeuge mit Kosten oder Wirkung (Analysen starten, Dossier anlegen/fortschreiben, Story merken) werden erst
   ausgeführt, wenn der Nutzer sie bestätigt: Rufst du ein solches Werkzeug auf, zeigt die App automatisch eine Karte
@@ -150,13 +153,15 @@ async def _history(s, session_id: int) -> list[dict]:
     return [{"role": m.role, "content": m.content} for m in rows]
 
 
-async def _add_message(session_id: int, role: str, content: list[dict], cost: Decimal = Decimal(0)) -> None:
+async def _add_message(session_id: int, role: str, content: list[dict], cost: Decimal = Decimal(0)) -> int:
     async with SessionLocal() as s:
-        s.add(ChatMessage(session_id=session_id, role=role, content=content, cost_eur=cost))
+        m = ChatMessage(session_id=session_id, role=role, content=content, cost_eur=cost)
+        s.add(m)
         sess = await s.get(ChatSession, session_id)
         sess.updated_at = datetime.now(UTC)
         sess.cost_eur = (sess.cost_eur or 0) + cost
         await s.commit()
+        return m.id
 
 
 async def _set_status(session_id: int, status: str) -> None:
@@ -322,6 +327,16 @@ async def _tool_results(session_id: int, tool_use_ids: list[str]) -> list[dict] 
     return out
 
 
+async def _queue_claim_check(message_id: int) -> None:
+    """Belegprüfung der Prüfantwort im Hintergrund (app/verify/claims.py); Fehler beim Einreihen stören den Chat nicht."""
+    try:
+        from app.jobs.tasks import run_claim_verification
+
+        await run_claim_verification.defer_async(message_id=message_id)
+    except Exception:
+        log.exception("Belegprüfung für Chat-Nachricht %s nicht eingereiht", message_id)
+
+
 # ---------------------------------------------------------------- Schleife
 async def _loop(session_id: int, emit: Emit) -> None:
     async with SessionLocal() as s:
@@ -329,6 +344,8 @@ async def _loop(session_id: int, emit: Emit) -> None:
         sess = await s.get(ChatSession, session_id)
         model, effort, rounds_max = sess.model, cfg.chat_effort, cfg.chat_max_rounds
         budget = Decimal(str(cfg.chat_daily_budget_eur))
+        claim_session = (sess.context or {}).get("kind") == "claim"
+    final_id: int | None = None  # fertige Antwort (ohne weitere Werkzeugaufrufe)
     total = Decimal(0)
     ctx: dict = {"session_id": session_id}
     for _round in range(rounds_max):
@@ -348,7 +365,7 @@ async def _loop(session_id: int, emit: Emit) -> None:
         if resp is None:
             await emit("error", {"message": err or "Unbekannter Fehler"})
             break
-        await _add_message(session_id, "assistant", _blocks(resp.content), cost)
+        msg_id = await _add_message(session_id, "assistant", _blocks(resp.content), cost)
         if resp.stop_reason == "refusal":
             cat = getattr(resp.stop_details, "category", None) if resp.stop_details else None
             await emit("error", {"message": f"Anfrage abgelehnt (Kategorie: {cat})"})
@@ -360,6 +377,7 @@ async def _loop(session_id: int, emit: Emit) -> None:
         if resp.stop_reason == "pause_turn":
             continue
         if not tool_ids:
+            final_id = msg_id
             break
         if not await _handle_tools(session_id, resp, emit, ctx):
             await _set_status(session_id, "waiting")
@@ -369,6 +387,8 @@ async def _loop(session_id: int, emit: Emit) -> None:
     else:
         await emit("error", {"message": f"Maximale Anzahl Arbeitsschritte ({rounds_max}) erreicht – frag gern nach, dann geht es weiter."})
     await _set_status(session_id, "idle")
+    if claim_session and final_id:
+        await _queue_claim_check(final_id)
     async with SessionLocal() as s:
         sess = await s.get(ChatSession, session_id)
         await emit("done", {"cost_eur": float(total), "session_cost_eur": float(sess.cost_eur)})

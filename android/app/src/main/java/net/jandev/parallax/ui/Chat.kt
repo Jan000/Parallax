@@ -83,6 +83,7 @@ import net.jandev.parallax.data.ChatItem
 import net.jandev.parallax.data.ChatSettings
 import net.jandev.parallax.data.ChatSettingsUpdate
 import net.jandev.parallax.data.ChatToolChip
+import net.jandev.parallax.data.ChatVerification
 
 val ChatIcon = androidx.compose.ui.graphics.vector.ImageVector.Builder("Chat", 24.dp, 24.dp, 24f, 24f)
     .addPath(
@@ -220,7 +221,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit, onInternalLink: (kind: Stri
                 } else LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
                     items(all.size) { i ->
                         val t = all[i]
-                        TurnView(t.user, t.parts.map { p -> Part(p.text, p.tools.map { it.label to it.status }, p.actions, p.attachments) }, t.cost, false, st.busy, vm, onLink)
+                        TurnView(t.user, t.parts.map { p -> Part(p.text, p.tools.map { it.label to it.status }, p.actions, p.attachments, p.verification) }, t.cost, false, st.busy, vm, onLink)
                     }
                     st.live?.let { l ->
                         item {
@@ -269,12 +270,15 @@ private fun TurnView(user: String?, parts: List<Part>, cost: Double?, thinking: 
     }
 }
 
-private data class Part(val text: String, val tools: List<Pair<String, String>>, val actions: List<ChatAction>, val attachments: List<ChatAttachment>)
+private data class Part(
+    val text: String, val tools: List<Pair<String, String>>, val actions: List<ChatAction>, val attachments: List<ChatAttachment>,
+    val verification: ChatVerification? = null,
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PartView(p: Part, busy: Boolean, vm: AppViewModel, onLink: (String) -> Unit) {
-    val (text, tools, actions, attachments) = p
+    val (text, tools, actions, attachments, verification) = p
     Column(Modifier.fillMaxWidth()) {
         if (tools.isNotEmpty()) FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             tools.forEach { (label, status) ->
@@ -289,6 +293,36 @@ private fun PartView(p: Part, busy: Boolean, vm: AppViewModel, onLink: (String) 
         if (text.isNotBlank()) SelectionContainer { MarkdownText(text, onLink, Modifier.padding(top = 4.dp)) }
         actions.forEach { ActionCard(it, busy, vm) }
         attachments.forEach { AttachmentChip(it, vm) }
+        verification?.let { ClaimCheck(it) }
+    }
+}
+
+/** Ergebnis der Belegprüfung: Stützt das gelesene Material die Teilaussagen der Prüfung? */
+@Composable
+private fun ClaimCheck(v: ChatVerification) {
+    if (v.status != "ok" || v.checked == 0) return
+    var open by rememberSaveable { mutableStateOf(false) }
+    val all = v.problems.isEmpty()
+    Card(
+        Modifier.fillMaxWidth().padding(top = 8.dp).clickable(enabled = !all) { open = !open },
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(
+                (if (all) "✓ " else "") + "Belegprüfung: ${v.belegt} von ${v.checked} Teilaussagen durch das gelesene Material belegt" +
+                    (if (!all) (if (open) " ▴" else " ▾") else ""),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (all) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (open) v.problems.forEach { p ->
+                val label = when (p.verdict) {
+                    "teilweise" -> "teilweise belegt"; "nicht_belegt" -> "nicht im Material"; "widerspricht" -> "Material widerspricht"
+                    "zitat_fehlt" -> "Beleg nicht auffindbar"; else -> p.verdict ?: ""
+                }
+                Text("• " + (if (p.statement.length > 160) p.statement.take(157).trimEnd() + " …" else p.statement), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                Text("$label${p.note?.let { " – $it" } ?: ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
 

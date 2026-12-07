@@ -143,6 +143,9 @@ class Article(Base):
     duplicate_of: Mapped[int | None] = mapped_column(ForeignKey("articles.id"))
     story_id: Mapped[int | None] = mapped_column(ForeignKey("stories.id", ondelete="SET NULL"))
     tsv: Mapped[str | None] = mapped_column(TSVECTOR)
+    body_tsv: Mapped[str | None] = mapped_column(TSVECTOR, deferred=True)  # Suchindex über Volltext/Transkript (Trigger)
+    # Ergebnis des Volltextabrufs: ok | feed | jsonld | teaser | consent | paywall | http_<code> | error | skipped
+    extract_status: Mapped[str | None] = mapped_column(String(16))
     media_type: Mapped[str] = mapped_column(String(8), default="text", server_default="text")  # text | video | audio
     image_url: Mapped[str | None] = mapped_column(Text)
     thumb_path: Mapped[str | None] = mapped_column(Text)  # lokal zwischengespeichertes Vorschaubild
@@ -469,6 +472,7 @@ class ChatMessage(Base):
     content: Mapped[list] = mapped_column(JSONB)  # Anthropic-Content-Blöcke, unverändert (Thinking-Blöcke müssen zurückgegeben werden)
     cost_eur: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0), server_default="0")
     created_at: Mapped[datetime] = _now()
+    verification: Mapped[dict | None] = mapped_column(JSONB)  # Belegprüfung der Prüfantwort (app/verify/claims.py)
 
 
 class ChatAction(Base):

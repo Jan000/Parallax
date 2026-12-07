@@ -154,6 +154,17 @@ async def run_dossier_update(dossier_id: int, trigger: str = "auto", model: str 
 
 
 @app.task(queue="llm", pass_context=False)
+async def run_claim_verification(message_id: int) -> None:
+    """Belegprüfung einer Antwort im Modus „Behauptung prüfen“ (app/verify/claims.py)."""
+    from app.verify.claims import verify_claim_answer
+
+    try:
+        await verify_claim_answer(message_id)
+    except Exception:
+        log.exception("claim verification %s failed", message_id)
+
+
+@app.task(queue="llm", pass_context=False)
 async def run_verification(kind: str, analysis_id: int) -> None:
     """Belegprüfung einer Story- oder Themen-Analyse (app/verify/evidence.py)."""
     from app.verify.evidence import verify_analysis
