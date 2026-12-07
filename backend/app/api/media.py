@@ -39,6 +39,9 @@ class MediaSettings(BaseModel):
     whisper_enabled: bool
     whisper_daily_minutes: int = Field(ge=0, le=1440)
     youtube_transcripts: bool
+    transcribe_every_min: int = Field(ge=2, le=120)
+    youtube_per_run: int = Field(ge=0, le=60)
+    youtube_gap_s: int = Field(ge=0, le=600)
 
 
 async def _status(s: AsyncSession, cfg: LlmSettings) -> dict:

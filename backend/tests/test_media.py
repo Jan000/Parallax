@@ -81,8 +81,10 @@ def test_next_run_and_plan():
 
     from app.media.transcripts import _plan, next_run
 
-    assert next_run(datetime(2026, 12, 7, 1, 3, 20, tzinfo=UTC)) == datetime(2026, 12, 7, 1, 10, tzinfo=UTC)
-    assert next_run(datetime(2026, 12, 7, 1, 50, tzinfo=UTC)) == datetime(2026, 12, 7, 2, 0, tzinfo=UTC)
+    now = datetime(2026, 12, 7, 1, 3, 20, tzinfo=UTC)
+    assert next_run(now, 10, None) == datetime(2026, 12, 7, 1, 4, tzinfo=UTC)
+    assert next_run(now, 10, datetime(2026, 12, 7, 1, 0, 5, tzinfo=UTC)) == datetime(2026, 12, 7, 1, 10, tzinfo=UTC)
+    assert next_run(now, 30, datetime(2026, 12, 7, 0, 20, tzinfo=UTC)) == datetime(2026, 12, 7, 1, 4, tzinfo=UTC)
     kw = dict(yt_block=None, whisper_enabled=True, whisper_left=30.0)
     assert _plan("youtube", None, False, **kw) == ("YouTube-Untertitel", True)
     assert _plan("youtube", None, False, **{**kw, "yt_block": "Google-Anmeldung abgelaufen"}) == ("Google-Anmeldung abgelaufen", False)
@@ -90,3 +92,15 @@ def test_next_run_and_plan():
     assert _plan("rss", "https://x/a.m3u8", False, **kw)[1] is True  # wird übersprungen, bleibt nicht hängen
     assert _plan("podcast", "https://x/a.mp3", True, **{**kw, "whisper_left": 0})[1] is False
     assert _plan("podcast", "https://x/a.mp3", True, **kw) == ("Whisper (lokal)", True)
+
+
+def test_due_respects_interval():
+    from datetime import UTC, datetime
+
+    from app.db.models import LlmSettings
+    from app.media.transcripts import due
+
+    cfg = LlmSettings(transcribe_every_min=10, transcript_run={"started_at": "2026-12-07T01:00:04+00:00"})
+    assert not due(cfg, datetime(2026, 12, 7, 1, 5, tzinfo=UTC))
+    assert due(cfg, datetime(2026, 12, 7, 1, 10, tzinfo=UTC))  # Minutentakt: 30 s Spielraum
+    assert due(LlmSettings(transcribe_every_min=10, transcript_run={}), datetime(2026, 12, 7, 1, 5, tzinfo=UTC))

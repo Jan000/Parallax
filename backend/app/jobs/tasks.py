@@ -199,14 +199,14 @@ async def media_cleanup(timestamp: int) -> None:
     log.info("thumbs removed: %d", await cleanup())
 
 
-@app.periodic(cron="*/10 * * * *")
+@app.periodic(cron="* * * * *")  # prüft nur; der Takt steht in den Einstellungen (transcribe_every_min)
 @app.task(queue="media", queueing_lock="transcribe", pass_context=False)
 async def transcribe(timestamp: int) -> None:
     """Läuft im Container „media“ (eigene Queue, Speicherlimit)."""
     from app.media.transcripts import transcribe_pending
 
     res = await transcribe_pending()
-    if any(res.values()):
+    if res and any(res.values()):
         log.info("transcripts: %s", res)
 
 

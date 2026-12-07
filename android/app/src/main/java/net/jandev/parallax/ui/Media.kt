@@ -402,7 +402,7 @@ fun MediaSettingsScreen(vm: AppViewModel, onBack: () -> Unit, onYoutube: () -> U
                 is Load.Ok -> {
                     val v = m.value
                     fun save(u: MediaSettingsUpdate) = vm.saveMedia(u)
-                    val cur = MediaSettingsUpdate(v.mediaThumbs, v.whisperEnabled, v.whisperDailyMinutes, v.youtubeTranscripts)
+                    val cur = MediaSettingsUpdate(v.mediaThumbs, v.whisperEnabled, v.whisperDailyMinutes, v.youtubeTranscripts, v.transcribeEveryMin, v.youtubePerRun, v.youtubeGapS)
                     SectionLabel("Bilder")
                     SwitchRow("Bilder in der App anzeigen", "Aus = Daten sparen (nur auf diesem Handy)", showImages) { vm.setShowImages(it) }
                     SwitchRow("Vorschaubilder auf dem Server laden", "Bilder werden verkleinert zwischengespeichert (30 Tage)", v.mediaThumbs) { save(cur.copy(mediaThumbs = it)) }
@@ -421,11 +421,19 @@ fun MediaSettingsScreen(vm: AppViewModel, onBack: () -> Unit, onYoutube: () -> U
                         if (yt?.cookiesPresent == true) OutlinedButton(onClick = { vm.deleteYoutubeCookies() }) { Text("Abmelden") }
                     }
                     SwitchRow("YouTube-Transkripte", "Untertitel der Videos abrufen (gedrosselt)", v.youtubeTranscripts) { save(cur.copy(youtubeTranscripts = it)) }
+                    SectionLabel("Transkription")
+                    ChipLine("Takt: alle ${v.transcribeEveryMin} Min.", listOf(5, 10, 20, 30), v.transcribeEveryMin, { "$it Min." }) { save(cur.copy(transcribeEveryMin = it)) }
+                    ChipLine("YouTube-Videos je Lauf: ${v.youtubePerRun}", listOf(3, 6, 12, 20), v.youtubePerRun, { "$it" }) { save(cur.copy(youtubePerRun = it)) }
+                    ChipLine("Pause zwischen YouTube-Abfragen: ${v.youtubeGapS} s", listOf(0, 20, 60, 120), v.youtubeGapS, { "$it s" }) { save(cur.copy(youtubeGapS = it)) }
+                    Text(
+                        "YouTube bremst bei zu vielen Abfragen (Fehler 429); dann ruht YouTube bis zum nächsten Lauf. Längere Pausen helfen meist mehr als mehr Videos je Lauf.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     SectionLabel("Whisper (lokale Transkription)")
                     SwitchRow("Whisper verwenden", "Für Podcasts/Videos ohne Untertitel, läuft auf dem Server", v.whisperEnabled) { save(cur.copy(whisperEnabled = it)) }
-                    Text("Tageslimit: ${v.whisperDailyMinutes} Min. Audio · heute ${v.status?.whisperMinutesToday ?: 0.0} Min.", style = MaterialTheme.typography.bodyMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(60, 180, 360, 600).forEach { n -> FilterChip(v.whisperDailyMinutes == n, { save(cur.copy(whisperDailyMinutes = n)) }, label = { Text("${n / 60} h") }) }
+                    val limit = if (v.whisperDailyMinutes >= 1440) "unbegrenzt" else "${v.whisperDailyMinutes} Min. Audio"
+                    ChipLine("Tageslimit: $limit · heute ${v.status?.whisperMinutesToday ?: 0.0} Min.", listOf(180, 600, 1440), v.whisperDailyMinutes, { if (it >= 1440) "unbegrenzt" else "${it / 60} h" }) {
+                        save(cur.copy(whisperDailyMinutes = it))
                     }
                     SectionLabel("Status (letzte 3 Tage)")
                     val t = v.status?.transcripts.orEmpty()
@@ -445,6 +453,14 @@ fun MediaSettingsScreen(vm: AppViewModel, onBack: () -> Unit, onYoutube: () -> U
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ChipLine(title: String, options: List<Int>, value: Int, label: (Int) -> String, onPick: (Int) -> Unit) {
+    Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.forEach { n -> FilterChip(value == n, { onPick(n) }, label = { Text(label(n)) }) }
     }
 }
 

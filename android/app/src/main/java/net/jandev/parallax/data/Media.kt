@@ -61,11 +61,22 @@ data class MediaSettings(
     val whisperEnabled: Boolean,
     val whisperDailyMinutes: Int,
     val youtubeTranscripts: Boolean,
+    val transcribeEveryMin: Int = 10,
+    val youtubePerRun: Int = 6,
+    val youtubeGapS: Int = 20,
     val status: MediaStatus? = null,
 )
 
 @Serializable
-data class MediaSettingsUpdate(val mediaThumbs: Boolean, val whisperEnabled: Boolean, val whisperDailyMinutes: Int, val youtubeTranscripts: Boolean)
+data class MediaSettingsUpdate(
+    val mediaThumbs: Boolean,
+    val whisperEnabled: Boolean,
+    val whisperDailyMinutes: Int,
+    val youtubeTranscripts: Boolean,
+    val transcribeEveryMin: Int,
+    val youtubePerRun: Int,
+    val youtubeGapS: Int,
+)
 
 @Serializable
 data class ArticleText(
@@ -120,6 +131,16 @@ data class DoneTranscript(
 )
 
 @Serializable
+data class TranscriptTiming(
+    val source: String? = null,
+    val kind: String,
+    val count: Int,
+    val avgS: Double,
+    val sPerMediaMin: Double? = null,
+    val mediaMin: Double = 0.0,
+)
+
+@Serializable
 data class TranscriptQueue(
     val nextRunAt: String? = null,
     val runEveryMin: Int = 10,
@@ -127,6 +148,8 @@ data class TranscriptQueue(
     val youtubeBlocked: String? = null,
     val youtubePerRun: Double = 0.0,
     val whisperLeftMin: Double? = null,
+    val whisperUnlimited: Boolean = false,
     val pending: List<QueuedTranscript> = emptyList(),
     val recent: List<DoneTranscript> = emptyList(),
+    val timing: List<TranscriptTiming> = emptyList(),
 )

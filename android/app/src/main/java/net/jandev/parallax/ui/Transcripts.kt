@@ -40,6 +40,9 @@ private fun kindName(k: String) = when (k) {
     else -> "Web"
 }
 
+private fun secs(s: Double): String =
+    if (s < 90) "${"%.0f".format(Locale.GERMAN, s)} s" else "${"%.1f".format(Locale.GERMAN, s / 60)} Min."
+
 private fun runSummary(r: Map<String, Int>): String {
     val parts = listOfNotNull(
         r["subtitles"]?.takeIf { it > 0 }?.let { "$it Untertitel" },
@@ -106,7 +109,15 @@ private fun QueueSummary(q: TranscriptQueue) {
                     "Zurzeit ca. ${"%.1f".format(Locale.GERMAN, q.youtubePerRun)} YouTube-Videos je Lauf.",
                 style = small,
             )
-        q.whisperLeftMin?.let { Text("Whisper heute noch ${it.toInt()} Min. Audio frei", style = small) }
+        q.whisperLeftMin?.let { Text(if (q.whisperUnlimited) "Whisper ohne Tageslimit" else "Whisper heute noch ${it.toInt()} Min. Audio frei", style = small) }
+        if (q.timing.isNotEmpty()) {
+            Text("Bearbeitungszeit (7 Tage)", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
+            q.timing.forEach { t ->
+                val way = if (t.source == "whisper") "Whisper" else "Untertitel"
+                val perMin = t.sPerMediaMin?.let { " · ${"%.1f".format(Locale.GERMAN, it)} s je Minute" } ?: ""
+                Text("${kindName(t.kind)}, $way: ${t.count}× · Ø ${secs(t.avgS)} je Beitrag$perMin", style = small)
+            }
+        }
         Text(
             "Neueste Beiträge zuerst; was älter als 3 Tage ist, wird nicht mehr nachgeholt. Zeiten sind Schätzungen.",
             style = small, color = MaterialTheme.colorScheme.onSurfaceVariant,

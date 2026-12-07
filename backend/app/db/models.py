@@ -151,6 +151,7 @@ class Article(Base):
     transcript_source: Mapped[str | None] = mapped_column(String(12))  # subtitles | whisper | none
     transcript_state: Mapped[str | None] = mapped_column(String(12))  # pending | done | failed | skipped
     transcribed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    transcribe_s: Mapped[float | None] = mapped_column(Float)  # Bearbeitungszeit (Abruf bzw. Whisper)
 
     source: Mapped[Source] = relationship(lazy="joined")
 
@@ -304,6 +305,9 @@ class LlmSettings(Base):
     youtube_transcripts: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     youtube_status: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")  # state, checked_at, error
     transcript_run: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")  # letzter Transkriptions-Lauf
+    transcribe_every_min: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
+    youtube_per_run: Mapped[int] = mapped_column(Integer, default=6, server_default="6")
+    youtube_gap_s: Mapped[int] = mapped_column(Integer, default=20, server_default="20")  # Pause zwischen YouTube-Abfragen
     # Recherche-Assistent
     chat_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     chat_model: Mapped[str] = mapped_column(String(64), default="claude-sonnet-5-5", server_default="claude-sonnet-5-5")

@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -36,8 +37,7 @@ MODEL_DIR = Path("/models/whisper")
 MAX_TRANSCRIPT = 60000
 MAX_AGE = timedelta(days=3)
 MAX_WHISPER_MIN = 120  # längere Beiträge werden nicht per Whisper transkribiert
-RUN_SECONDS = 9 * 60  # ein Lauf arbeitet höchstens so lange (Takt 10 Min.)
-YT_PER_RUN = 6  # YouTube-Abfragen je Lauf drosseln (Konto unauffällig halten)
+MAX_RUN_SECONDS = 50 * 60  # ein Lauf beginnt danach keinen neuen Beitrag mehr (laufender Whisper-Job wird fertig)
 
 
 class CookiesExpired(Exception):
@@ -220,7 +220,7 @@ async def whisper_minutes_today(s) -> float:
     return float(v or 0) / 60
 
 
-async def _store(art_id: int, text: str, source: str, duration: int | None) -> None:
+async def _store(art_id: int, text: str, source: str, duration: int | None, elapsed: float | None = None) -> None:
     """Transkript speichern; Embedding/Entitäten erneuert der normale Worker (state „reenrich“) –
     der Medien-Container lädt so keine NLP-Modelle."""
     async with SessionLocal() as s:
@@ -228,6 +228,7 @@ async def _store(art_id: int, text: str, source: str, duration: int | None) -> N
         a.body_text = text[:MAX_TRANSCRIPT]
         a.is_teaser_only = False
         a.transcript_source, a.transcript_state, a.transcribed_at = source, "done", datetime.now(UTC)
+        a.transcribe_s = round(elapsed, 1) if elapsed is not None else None
         a.duration_s = a.duration_s or (int(duration) if duration else None)
         if a.state in ("enriched", "clustered"):
             a.state = "reenrich"
@@ -253,7 +254,6 @@ async def set_youtube_status(state: str, error: str | None = None) -> None:
 
 
 MEDIA_FILE = re.compile(r"\.(mp4|m4a|mp3|ogg|webm|aac|wav|m3u8)(\?|$)", re.I)
-RUN_EVERY = timedelta(minutes=10)  # Takt des Jobs „transcribe“ (jobs/tasks.py)
 
 
 def _pending_query(youtube: bool, limit: int):
@@ -277,12 +277,24 @@ async def _save_run(started: datetime, done: dict, throttled: bool) -> None:
         await s.commit()
 
 
-async def transcribe_pending() -> dict:
+def due(cfg: LlmSettings, now: datetime) -> bool:
+    """Der Job läuft jede Minute an; gearbeitet wird nur im eingestellten Takt."""
+    last = (cfg.transcript_run or {}).get("started_at")
+    if not last:
+        return True
+    return now - datetime.fromisoformat(last) >= timedelta(minutes=cfg.transcribe_every_min) - timedelta(seconds=30)
+
+
+async def transcribe_pending(force: bool = False) -> dict | None:
     started = datetime.now(UTC)
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     done = {"subtitles": 0, "whisper": 0, "skipped": 0, "failed": 0}
     async with SessionLocal() as s:
         cfg = await s.get(LlmSettings, 1)
+        if not force and not due(cfg, started):
+            return None
+        per_run, gap = cfg.youtube_per_run, cfg.youtube_gap_s
+        run_seconds = min(MAX_RUN_SECONDS, max(120, cfg.transcribe_every_min * 60 - 60))
         # zu alte Beiträge nicht mehr nachholen
         old = (await s.scalars(select(Article).where(Article.transcript_state == "pending", Article.fetched_at < started - MAX_AGE))).all()
         for a in old:
@@ -291,19 +303,23 @@ async def transcribe_pending() -> dict:
         yt_ok = cfg.youtube_transcripts and COOKIES.is_file() and (cfg.youtube_status or {}).get("state") != "expired"
         # YouTube und übrige Quellen getrennt abfragen: viele wartende YouTube-Videos dürfen
         # Mediathek/Podcasts nicht verdrängen. YouTube zuerst (kurze Abfragen), danach ggf. Whisper.
-        rows = (await s.execute(_pending_query(True, YT_PER_RUN))).all() if yt_ok else []
+        rows = (await s.execute(_pending_query(True, per_run))).all() if yt_ok and per_run > 0 else []
         rows += (await s.execute(_pending_query(False, 30))).all()
         whisper_left = (cfg.whisper_daily_minutes - await whisper_minutes_today(s)) if cfg.whisper_enabled else 0
     yt_calls, throttled = 0, False
     for r in rows:
-        if (datetime.now(UTC) - started).total_seconds() > RUN_SECONDS:
+        if (datetime.now(UTC) - started).total_seconds() > run_seconds:
             break
+        t0 = time.monotonic()
         lang = (r.language or "de")[:2]
         try:
             text, source, dur = None, None, r.duration_s
             if r.kind == "youtube":
-                if not yt_ok or yt_calls >= YT_PER_RUN:
+                if not yt_ok or yt_calls >= per_run:
                     continue  # wartet auf (gültige) Google-Anmeldung bzw. nächsten Lauf
+                if yt_calls and gap:
+                    await asyncio.sleep(gap)  # Abstand zwischen YouTube-Abfragen (gegen 429)
+                    t0 = time.monotonic()
                 yt_calls += 1
                 text, dur = await asyncio.to_thread(youtube_subtitles, r.media_url or r.url_canonical, lang)
                 await set_youtube_status("ok")
@@ -324,7 +340,7 @@ async def transcribe_pending() -> dict:
                     text, dur = await asyncio.to_thread(whisper, url, lang)
                     source = "whisper"
             if text and len(text) > 200:
-                await _store(r.id, text, source, dur)
+                await _store(r.id, text, source, dur, time.monotonic() - t0)
                 done[source] += 1
                 if source == "whisper":
                     whisper_left -= (dur or 0) / 60
@@ -347,10 +363,34 @@ async def transcribe_pending() -> dict:
 
 
 # ---------- Warteschlange (Anzeige in der App) ----------
-def next_run(now: datetime) -> datetime:
-    step = int(RUN_EVERY.total_seconds() // 60)
-    base = now.replace(second=0, microsecond=0)
-    return base + timedelta(minutes=step - base.minute % step)
+async def timing(s, days: int = 7) -> list[dict]:
+    """Bearbeitungszeit je Weg und Quellenart: Ø Sekunden je Beitrag und je Minute Video/Audio."""
+    since = datetime.now(UTC) - timedelta(days=days)
+    rows = (
+        await s.execute(
+            select(Article.transcript_source, Source.kind, func.count(), func.avg(Article.transcribe_s),
+                   func.sum(Article.transcribe_s).filter(Article.duration_s > 0), func.sum(Article.duration_s))
+            .join(Source, Source.id == Article.source_id)
+            .where(Article.transcribe_s.is_not(None), Article.transcribed_at >= since)
+            .group_by(Article.transcript_source, Source.kind)
+            .order_by(Article.transcript_source, Source.kind)
+        )
+    ).all()
+    out = []
+    for src, kind, n, avg, total, dur in rows:
+        # je Minute nur über Beiträge mit bekannter Länge
+        per_min = round(float(total) / (float(dur) / 60), 2) if dur and total is not None else None
+        out.append({"source": src, "kind": kind, "count": n, "avg_s": round(float(avg), 1),
+                    "s_per_media_min": per_min, "media_min": round(float(dur or 0) / 60, 1)})
+    return out
+
+
+def next_run(now: datetime, every_min: int, last_start: datetime | None) -> datetime:
+    """Nächster Lauf: Takt ab dem letzten Start, frühestens zur nächsten vollen Minute."""
+    nxt = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    if last_start:
+        nxt = max(nxt, (last_start + timedelta(minutes=every_min) - timedelta(seconds=30)).replace(second=0, microsecond=0) + timedelta(minutes=1))
+    return nxt
 
 
 def _plan(kind: str, url: str | None, transcribe: bool, *, yt_block: str | None, whisper_enabled: bool, whisper_left: float) -> tuple[str, bool]:
@@ -385,8 +425,10 @@ async def queue_info(s) -> dict:
         select(func.count()).select_from(Article).join(Source, Source.id == Article.source_id)
         .where(Source.kind == "youtube", Article.transcribed_at >= now - timedelta(hours=3))
     ) or 0
-    per_run = min(YT_PER_RUN, max(1.0, yt_done / (3 * 60 / (RUN_EVERY.total_seconds() / 60))))
-    nxt = next_run(now)
+    every = timedelta(minutes=cfg.transcribe_every_min)
+    per_run = min(float(cfg.youtube_per_run), max(1.0, yt_done / (180 / cfg.transcribe_every_min)))
+    last = run.get("started_at")
+    nxt = next_run(now, cfg.transcribe_every_min, datetime.fromisoformat(last) if last else None)
     rows = (
         await s.execute(
             select(Article.id, Article.title, Article.published_at, Article.fetched_at, Article.media_url, Article.media_type,
@@ -401,7 +443,7 @@ async def queue_info(s) -> dict:
         reason, active = _plan(r.kind, r.media_url, r.transcribe, yt_block=yt_block, whisper_enabled=cfg.whisper_enabled, whisper_left=whisper_left)
         eta = None
         if active and r.kind == "youtube":
-            eta = nxt + RUN_EVERY * int(yt_pos // per_run)
+            eta = nxt + every * int(yt_pos // per_run)
             yt_pos += 1
         elif active:
             eta = nxt
@@ -421,9 +463,10 @@ async def queue_info(s) -> dict:
         )
     ).all()
     return {
-        "now": now, "next_run_at": nxt, "run_every_min": int(RUN_EVERY.total_seconds() // 60),
+        "now": now, "next_run_at": nxt, "run_every_min": cfg.transcribe_every_min, "timing": await timing(s),
         "last_run": run or None, "youtube_blocked": yt_block, "youtube_per_run": round(per_run, 1),
         "whisper_left_min": round(max(0.0, whisper_left), 1) if cfg.whisper_enabled else None,
+        "whisper_unlimited": cfg.whisper_daily_minutes >= 1440,
         "pending": items,
         "recent": [
             {"id": r.id, "title": r.title, "source_name": r.name, "kind": r.kind, "source": r.transcript_source,
