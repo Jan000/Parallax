@@ -119,7 +119,7 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
     }
     LaunchedEffect(seconds, tone, checkOwn) {
         preview = null; error = null
-        vm.creatorPreview(req(null, false)).onSuccess { preview = it }.onFailure { error = it.message }
+        vm.creatorPreview(req(null, false)).onSuccess { preview = it; error = null }.onFailure { error = it.message }
     }
     fun copy(label: String, text: String) = scope.launch {
         clipboard.setClipEntry(androidx.compose.ui.platform.ClipEntry(ClipData.newPlainText(label, text)))

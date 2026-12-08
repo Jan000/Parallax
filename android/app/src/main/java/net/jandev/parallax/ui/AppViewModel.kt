@@ -55,6 +55,13 @@ sealed interface Load<out T> {
     data class Err(val message: String) : Load<Nothing>
 }
 
+/**
+ * Wie das Standard-`runCatching`, gibt Abbrüche aber weiter: Verlässt ein Bildschirm die Komposition oder startet ein
+ * Effekt mit neuem Schlüssel neu, darf der Abbruch nicht als Fehler („coroutine was canceled …“) angezeigt werden.
+ */
+private inline fun <R> runCatching(block: () -> R): Result<R> =
+    try { Result.success(block()) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { Result.failure(e) }
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
     private var api: Api? = null
