@@ -215,7 +215,7 @@ PLAN_TASK = """AUFGABE: Schnittplan.
 Lege fest, welcher Baustein wann erscheint. Nur die Auswahl – die Daten füllt ein zweiter Schritt aus, beschreibe sie in „intent“ konkret (welche Zahlen/Namen/Aussage, aus welcher Quelle).
 
 - Takt: etwa alle 3–4 Sekunden ein neuer Baustein (Sprechtempo ≈ 2,4 Wörter/Sekunde), insgesamt etwa {n_beats}. Jeder Abschnitt außer dem Einstieg bekommt mindestens einen Baustein, lange Abschnitte mehrere.
-- Der Einstieg (hook) zeigt zuerst die Titelszene; dort höchstens ein Baustein, frühestens ab dem 5. Wort.
+- Der Einstieg (hook) zeigt zuerst die Titelszene; der erste Baustein frühestens ab dem 5. Wort. Kurzer Einstieg (1–2 Sätze): höchstens ein Baustein; langer Einstieg (Szene, Leitfragen): wie jeder andere Abschnitt alle 3–4 Sekunden ein Baustein, gern mit Foto und Porträt.
 - Abwechslung: nicht zweimal hintereinander derselbe Baustein; möglichst viele verschiedene Bausteine. Grafiken dort, wo sie etwas erklären (Zahlen, Vergleiche, Verläufe, Anteile, Abläufe, Orte, Personen, Gegenpositionen), Schlagzeilen/Textstellen als Beleg, „kinetic“ für Kernaussagen dazwischen.
 - „card“ (Textkarte) nur, wenn kein Grafik-Baustein passt – Grafiken, Personen, Schlagzeilen und Textstellen sind anschaulicher.
 - Echte Bilder machen das Video lebendig: jede wichtige Person beim ersten Auftreten als „portrait“ (bei mehreren Beteiligten gleichzeitig „people“); dazu etwa alle 15–25 Sekunden ein „photo“ für Orte, Gebäude, Institutionen oder typische Szenen, über die gerade gesprochen wird (gut nach Themenwechseln und am Kapitelanfang). Personen nur, wenn sie im Material genannt sind; jede Person gleich behandeln.

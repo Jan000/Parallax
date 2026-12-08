@@ -576,7 +576,8 @@ def deck(r: dict) -> list[dict]:
                 out.append(v["name"] + (f", {_de(v['date'])}" if v.get("date") else ""))
         return list(dict.fromkeys(out))
 
-    slides: list[dict] = [{"type": "cover", "label": "FAKTENCHECK" if r.get("verdict") else "KURZ ERKLÄRT", "title": r.get("title", ""), "hook": r.get("hook", "")}]
+    label = "FAKTENCHECK" if r.get("verdict") else ("HINTERGRUND" if len(r.get("chapters") or []) > 1 else "KURZ ERKLÄRT")
+    slides: list[dict] = [{"type": "cover", "label": label, "title": r.get("title", ""), "hook": r.get("hook", "")}]
     if r.get("verdict"):
         v = r["verdict"]
         used = [ref for seg in r.get("segments") or [] for ref in seg.get("refs") or []]
