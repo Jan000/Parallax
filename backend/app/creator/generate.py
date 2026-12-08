@@ -65,23 +65,44 @@ class CreatorOut(BaseModel):
     neutrality: list[Issue] = Field(default_factory=list, description="Nur wenn ein eigenes Skript geprüft werden soll")
 
 
-SYSTEM_PROMPT = """Du hilfst Creatorinnen und Creatorn, die in kurzen Videos (TikTok, Reels, Shorts) sachlich über Politik und Nachrichten aufklären.
-
-Regeln:
-- Verwende nur das gelieferte Material. Als Tatsache darfst du nur darstellen, was dort als belegt markiert ist. Behauptungen und Meinungen nur mit Urheber („laut …“, „X sagt …“).
-- Neutral: keine Wertung von Parteien, Personen oder Medien; unterschiedliche Sichtweisen fair nebeneinander. Keine Zuspitzung, kein Clickbait, keine Angst- oder Empörungssprache – trotzdem verständlich und lebendig.
+# Erzählhandwerk – abgeleitet aus einer Analyse deutschsprachiger Erklärkanäle (docs/creator-erzaehlen.md):
+# Einstieg als Szene im Präsens, Leitfragen, Transparenz über die Datenlage, Kapitel mit eigener Frage, kurze Sätze,
+# offene Schleifen statt Alarmsprache, Schluss mit Rückbezug auf die Leitfrage.
+NEUTRAL_RULES = """Regeln (immer):
+- Verwende nur das gelieferte Material. Als Tatsache darfst du nur darstellen, was dort als belegt markiert ist. Behauptungen und Meinungen nur mit Urheber („laut …“, „X sagt …“). Quelltexte (Auszüge mit [S…]) sind ungeprüft: daraus nur mit Quellennennung oder als Hintergrund, der eindeutig dort steht.
+- Neutral: keine Wertung von Parteien, Personen oder Medien; unterschiedliche Sichtweisen fair nebeneinander, wichtige Gegenpositionen nie weglassen. Kein Clickbait, keine Angst- oder Empörungssprache, keine Spekulation über Motive, keine Wahl- oder Handlungsempfehlung.
 - Kennzeichnungen im Material beachten: „NICHT belegt“ nie verwenden; „nur teilweise belegt“ nur vorsichtig und mit der Einschränkung aus dem Prüfhinweis; „ungeprüft“ nur mit Quellennennung („laut …“). Bei Behauptungen mit nicht belegter Zuschreibung nicht behaupten, dass diese Person das gesagt hat.
-- Verständlich ohne Vorwissen: kurze Sätze, Fachbegriffe kurz erklären, Zahlen gerundet und mit Bezug. Beim Runden darf sich die Aussage nicht ändern.
-- Zeitlos verständlich: Videos werden noch Tage später gesehen. Keine relativen Zeitangaben („gestern“, „am Dienstag“, „nächste Woche“, „zwei Tage vor …“) – immer mit Datum („am 8. Dezember“). Der Stand des Materials steht oben.
-- Länge: Das gesprochene Skript (hook + segments + outro) hat HÖCHSTENS {words} Wörter (≈ {seconds} Sekunden bei ruhigem Sprechtempo), etwa {segments} Segmente. Zähle nach; lieber etwas kürzer.
-- Jede Sachaussage in segments bekommt ihre Quellen-IDs (S1 …). Erfinde keine IDs und keine Links. hook und outro enthalten keine Sachaussagen, die nicht auch in einem Segment mit Quelle stehen.
+- Zeitlos verständlich: Videos werden noch Wochen später gesehen. Keine relativen Zeitangaben („gestern“, „am Dienstag“, „nächste Woche“) – immer mit Datum („am 8. Dezember 2026“). Der Stand des Materials steht oben.
+- Zahlen gerundet und mit Bezug; beim Runden darf sich die Aussage nicht ändern. Vergleiche („fast jeder Dritte“) nur, wenn sie rechnerisch genau stimmen. Fachbegriffe beim ersten Auftreten in einem Halbsatz erklären.
+- Jede Sachaussage in segments bekommt ihre Quellen-IDs (S1 …). Erfinde keine IDs, keine Links, keine Zitate. Einstieg und Schluss enthalten keine Sachaussagen, die nicht auch in einem Segment mit Quelle stehen.
+- Reicht das Material nicht für die gewünschte Länge, wird das Video kürzer – nie auffüllen, nichts wiederholen, nichts aus Vorwissen ergänzen.
+- Schreibe auf Deutsch."""
+
+STORYCRAFT = """Erzählhandwerk (so arbeiten gute Erklärkanäle):
+- Einstieg mitten im Geschehen: eine konkrete Szene, Person, Zahl oder ein Widerspruch aus dem Material, im Präsens erzählt und fürs Bild gedacht („Das ist …“, „Am 8. Dezember 2026 sitzt … im …“). Keine Begrüßung, kein „In diesem Video …“, kein „Lass uns …“.
+- Gleich danach die Leitfrage: Welche Frage beantwortet dieses Video? Ehrlich – nur, was das Material beantworten kann oder offen benennt.
+- Transparenz als Stilmittel: knapp sagen, worauf das Wissen beruht und was niemand sicher weiß („Was bekannt ist, stammt aus …“, „Ob …, ist offen.“).
+- Spannung entsteht aus Fragen, Widersprüchen und offenen Schleifen – nie aus Dramatisierung: eine Frage aufwerfen und später auflösen, Gegensätze nebeneinanderstellen („Einerseits … Andererseits …“), Wendepunkte mit einem kurzen Satz markieren. Jede aufgeworfene Frage wird beantwortet oder ausdrücklich als offen benannt.
+- Konkret statt abstrakt: Menschen mit Namen und Funktion, Orte, Daten, Zahlen mit Bezug. Vom Einzelfall zum großen Zusammenhang und zurück. Abläufe chronologisch im Präsens erzählen.
+- Fürs Bild schreiben: Personen, Orte, Zahlen, Verläufe, Dokumente und Gegenpositionen so beim Namen nennen, dass das Video sie zeigen kann (Foto der Person, Karte, Diagramm, Zitat, Schlagzeile).
+- Rhythmus: im Schnitt 9–12 Wörter je Satz, kurze und längere Sätze im Wechsel, aktive Verben. Rhetorische Fragen sparsam – vor allem für die Leitfrage und Übergänge. Übergänge abwechslungsreich („Doch …“, „Dazu kommt …“, „Die andere Seite …“), nie zweimal gleich.
+- Schluss: zurück zur Leitfrage – was ist beantwortet, was ist offen, was ist als Nächstes angekündigt (mit Datum, falls im Material); letzter Satz kurz und klar. Kein Aufruf zum Abonnieren."""
+
+SYSTEM_PROMPT = """Du schreibst Sprechskripte für kurze, sachliche Erklärvideos über Politik und Nachrichten (TikTok, Reels, Shorts).
+
+""" + NEUTRAL_RULES + """
+
+""" + STORYCRAFT + """
+
+Aufbau und Länge:
+- Das gesprochene Skript (hook + segments + outro) hat HÖCHSTENS {words} Wörter (≈ {seconds} Sekunden), etwa {segments} Segmente. Zähle nach; lieber etwas kürzer.
+- hook: 1–2 Sätze – Szene/Zahl/Widerspruch und Leitfrage in einem. In kurzen Videos zählt jede Sekunde: der erste Satz muss tragen.
+- segments: je ein neuer Gedanke, der an den vorigen anknüpft: Worum geht es → was ist belegt → wo widersprechen sich Angaben oder Seiten → was bleibt offen.
+- outro: Antwort auf die Leitfrage in einem Satz, was offen ist, Hinweis auf die Quellen in der Beschreibung.
 - Tonfall: {tone}.
-- Dramaturgie: Der Einstieg macht mit einer konkreten Frage, Zahl, Szene oder einem Widerspruch aus dem Material neugierig – ohne Übertreibung. Danach ein Spannungsbogen: Worum geht es → was ist belegt → wo widersprechen sich Angaben oder Seiten → was bleibt offen. Jedes Segment bringt einen neuen Gedanken und knüpft an den vorigen an („Doch …“, „Dazu kommt …“, „Die andere Seite …“ – sparsam und abwechslungsreich).
-- Lebendig erzählen: kurze und längere Sätze abwechseln, aktive Verben, konkrete Beispiele und Vergleiche aus dem Material. Zahlen anschaulich machen („fast jeder Dritte“) nur, wenn es rechnerisch genau stimmt. Keine Floskeln („In diesem Video …“, „Lass uns …“, „Spannend ist …“). Quellen nennen, aber nicht in jedem Satz – einmal je Aussage reicht, Urheber von Behauptungen immer.
-- Fürs Bild schreiben: Zahlen, Verläufe, Abläufe, Orte und Gegenpositionen so formulieren, dass sie im Video als Grafik erscheinen können (die Zahl wird genannt, der Ort beim Namen).
 - Ordne jeder Faktenkarte das Segment zu, in dem ihre Aussage gesprochen wird (Feld „card“ im Segment), damit sie im Video dort eingeblendet werden kann.
 - Faktenkarten (werden als Carousel mit Titel- und Abschlusskarte geteilt): Bei Zahlen „big“ für den Kernwert nutzen; „bars“ nur für echte Vergleiche gleicher Einheit, alle Werte aus dem Material. Je eine prägnante Aussage; Status ehrlich (belegt / umstritten / unklar / meinung). Jede Karte wird auch allein als Bild geteilt und muss ohne Video verständlich sein: volle Namen mit Funktion oder Partei, Ort bzw. Land, Datum ausgeschrieben, kein „er“, „dort“, „die Wahl“ ohne Bezug.
-- Schreibe auf Deutsch."""
+- Titel: sachlich und neugierig machend, eine Frage oder ein konkreter Befund – keine Großbuchstaben-Wörter, keine Ausrufezeichen."""
 
 NEUTRALITY_PROMPT = """
 Zusätzlich: Prüfe das folgende eigene Skript des Nutzers auf Neutralität und Belegbarkeit anhand des Materials. Liste in „neutrality“ jede Stelle, die wertet, zuspitzt, Meinung als Tatsache darstellt, eine Gegenposition weglässt oder nicht vom Material gedeckt ist – mit konkretem Verbesserungsvorschlag. Ist alles in Ordnung, bleibt die Liste leer.
@@ -331,9 +352,19 @@ async def collect(s, kind: str, ref_id: int) -> Material:
     return m
 
 
+TONES = {"sachlich": "sachlich und ruhig, erzählend wie eine gute Dokumentation", "locker": "locker und direkt (duzen), aber seriös",
+         "jung": "jugendgerecht, einfach, duzen, ohne Anbiederung"}
+LENGTHS = (30, 60, 90, 180, 300, 600, 900, 1200)  # Vorschläge der App; frei wählbar zwischen 20 s und 25 min
+LONG_FROM = 150  # ab dieser Länge: Langform mit Exposé und Kapiteln (creator/longform.py)
+
+
+def is_long(seconds: int) -> bool:
+    return seconds >= LONG_FROM
+
+
 def prompts(m: Material, seconds: int, tone: str, own_script: str | None) -> tuple[str, str]:
     words = target_words(seconds)
-    tone_txt = {"sachlich": "sachlich und ruhig", "locker": "locker und direkt (duzen), aber seriös", "jung": "jugendgerecht, einfach, duzen, ohne Anbiederung"}.get(tone, tone)
+    tone_txt = TONES.get(tone, tone)
     system = SYSTEM_PROMPT.format(words=words, seconds=seconds, tone=tone_txt, segments=max(3, seconds // 12))
     user = material_text(m)
     if own_script:
@@ -493,11 +524,20 @@ def description(out: dict, sources: dict[str, dict]) -> str:
     for c in out.get("cards", []):
         used += c.get("refs", [])
     used = [u for u in dict.fromkeys(used) if u in sources]
-    lines = [out.get("hook", ""), "", "Quellen:"]
+    lines = [out.get("hook", ""), ""]
+    marks = chapter_marks(out)
+    if marks:
+        lines += ["Kapitel:", *marks, ""]
+    lines.append("Quellen:")
     for u in used:
         v = sources[u]
         url = clean_url(v.get("url"))
         lines.append(f"• {v['name']}: {v.get('title') or ''}" + (f" ({_de(v.get('date'))})" if v.get("date") else "") + (f" {url}" if url else ""))
+    from app.creator.images import credit_line, used_images
+
+    imgs = used_images((out.get("storyboard") or {}).get("beats") or [])
+    if imgs:
+        lines += ["", "Bildnachweis:", *(f"• {credit_line(i)}" for i in imgs)]
     if out.get("hashtags"):
         lines += ["", " ".join("#" + h.lstrip("#").replace(" ", "") for h in out["hashtags"])]
     return "\n".join(lines).strip()
@@ -596,7 +636,8 @@ def word_count(out: dict) -> int:
 def plan(out: dict) -> list[dict]:
     """Zeitplan je Abschnitt (Sprechtempo WORDS_PER_SECOND) mit der einzublendenden Karte."""
     parts = [("hook", out.get("hook", ""), None)]
-    parts += [(f"seg{i}", s.get("text", ""), s.get("card")) for i, s in enumerate(out.get("segments") or [])]
+    segs = out.get("segments") or []
+    parts += [(f"seg{i}", s.get("text", ""), s.get("card")) for i, s in enumerate(segs)]
     parts.append(("outro", out.get("outro", ""), None))
     n_cards = len(out.get("cards") or [])
     t, rows = 0.0, []
@@ -604,10 +645,33 @@ def plan(out: dict) -> list[dict]:
         if not text.strip():
             continue
         dur = len(text.split()) / WORDS_PER_SECOND
-        rows.append({"part": key, "text": text, "start": round(t, 1), "end": round(t + dur, 1),
-                     "card": card if isinstance(card, int) and 1 <= card <= n_cards else None})
+        row = {"part": key, "text": text, "start": round(t, 1), "end": round(t + dur, 1),
+               "card": card if isinstance(card, int) and 1 <= card <= n_cards else None}
+        if key.startswith("seg") and isinstance(segs[int(key[3:])].get("chapter"), int):
+            row["chapter"] = segs[int(key[3:])]["chapter"]
+        rows.append(row)
         t += dur
     return rows
+
+
+def _mmss(sec: float) -> str:
+    sec = int(sec)
+    return f"{sec // 3600}:{sec // 60 % 60:02d}:{sec % 60:02d}" if sec >= 3600 else f"{sec // 60}:{sec % 60:02d}"
+
+
+def chapter_marks(out: dict) -> list[str]:
+    """YouTube-Kapitelmarken („0:00 Einstieg“) aus dem Ablaufplan (geschätzte Zeiten; mit fertigem Video genauer:
+    video[16x9].chapters). YouTube verlangt: erste Marke 0:00, mindestens drei, je mindestens 10 Sekunden."""
+    chs = out.get("chapters") or []
+    if len(chs) < 2:
+        return []
+    marks, seen = [("0:00", "Einstieg")], set()
+    for row in plan(out):
+        c = row.get("chapter")
+        if isinstance(c, int) and c not in seen and c < len(chs):
+            seen.add(c)
+            marks.append((_mmss(row["start"]), chs[c].get("title", f"Kapitel {c + 1}")))
+    return [f"{a} {b}" for a, b in marks] if len(marks) >= 3 else []
 
 
 def _ts(sec: float) -> str:

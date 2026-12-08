@@ -13,6 +13,7 @@ import math
 
 from app.creator import cards
 from app.creator import geo
+from app.creator import parties
 from app.creator.video import (Painter, clamp, count_parts, ease_back, ease_in_out, ease_out, fit, fmt_num, name_list, nb,
                                place, prog, wrap)
 
@@ -33,6 +34,12 @@ def _shown(it: dict) -> str:
         return nb(str(it["shown"]))
     val = float(it.get("value") or 0)
     return fmt_num(val, 0 if val.is_integer() else 1, True)
+
+
+def party_items(items: list[dict]) -> tuple[list[dict], list | None]:
+    """Nur Parteien → reale Reihenfolge (Sitzordnung) und Parteifarben, sonst unverändert und None."""
+    items, ok = parties.ordered(items)
+    return items, ([parties.color(str(it.get("label", ""))) for it in items] if ok else None)
 
 
 def _mix(a, b, k: float) -> tuple:
@@ -323,6 +330,7 @@ def compare(v, P: Painter, b: dict, local: float, t: float) -> None:
     items = (b.get("items") or [])[:3]
     if len(items) < 2:
         return
+    items, pcol = party_items(items)
     n = len(items)
     vals = [abs(float(it.get("value") or 0)) for it in items]
     mx = max(vals) or 1
@@ -342,7 +350,7 @@ def compare(v, P: Painter, b: dict, local: float, t: float) -> None:
         cx = g.x0 + col_w * (i + 0.5)
         grow = spring(local - 0.25 - i * 0.18, 8, 5)
         h = max(g.u(16), full * vals[i] / mx) * max(0.0, grow)
-        rgb = v.accent if vals[i] == mx else PALETTE[(i + 1) % len(PALETTE)]
+        rgb = pcol[i] if pcol else (v.accent if vals[i] == mx else PALETTE[(i + 1) % len(PALETTE)])
         P.rrect(cx - bw / 2, base - full, bw, full, g.u(18), cards.LINE, 0.25 * ease_out(prog(local, 0.1, 0.4)))
         if h > 0:
             P.c.save()
@@ -351,6 +359,8 @@ def compare(v, P: Painter, b: dict, local: float, t: float) -> None:
             P.c.drawRRect(sk.RRect.MakeRectXY(sk.Rect.MakeXYWH(cx - bw / 2, base - h, bw, h + g.u(18)), g.u(18), g.u(18)),
                           sk.Paint(AntiAlias=True, Shader=sk.GradientShader.MakeLinear([sk.Point(0, base - h), sk.Point(0, base)],
                                                                                          [P.color(rgb), P.color(_mix(rgb, cards.BG, 0.45))])))
+            if pcol and parties.is_dark(rgb):
+                P.rrect(cx - bw / 2, base - h, bw, h + g.u(18), g.u(18), (205, 205, 212), 0.7, stroke=g.u(3))
             P.c.restore()
         tops.append(base - full * vals[i] / mx)
         s = _shown(it)
@@ -396,6 +406,7 @@ def bars(v, P: Painter, b: dict, local: float, t: float) -> None:
     items = b.get("items") or []
     if not items:
         return
+    items, pcol = party_items(items)
     vals = [abs(float(it.get("value") or 0)) for it in items]
     mx = max(vals) or 1
     n = len(items)
@@ -415,10 +426,12 @@ def bars(v, P: Painter, b: dict, local: float, t: float) -> None:
             cx = g.x0 + col * (i + 0.5)
             grow = max(0.0, spring(local - 0.25 - i * 0.12, 7, 5))
             h = max(g.u(10), full * vals[i] / mx) * grow
-            rgb = v.accent if vals[i] == mx else _mix(v.accent, cards.MUTED, 0.55)
-            if vals[i] == mx:
+            rgb = pcol[i] if pcol else (v.accent if vals[i] == mx else _mix(v.accent, cards.MUTED, 0.55))
+            if vals[i] == mx and not pcol:
                 glow_circle(P, cx, base - h, bw * 0.5, v.accent, 0.3 * ease_out(prog(local, 0.6, 0.5)), g.u(40))
             P.rrect(cx - bw / 2, base - h, bw, h, g.u(12), rgb, ease_out(prog(local, 0.2 + i * 0.12, 0.2)))
+            if pcol and parties.is_dark(rgb):
+                P.rrect(cx - bw / 2, base - h, bw, h, g.u(12), (205, 205, 212), 0.7, stroke=g.u(3))
             _sheen(P, cx - bw / 2, base - h, bw, h, local - 1.4 - i * 0.08, vertical=True)
             s = _shown(it)
             sw = vf.measureText(s)
@@ -453,16 +466,20 @@ def bars(v, P: Painter, b: dict, local: float, t: float) -> None:
         P.rrect(g.x0 + label_w, by, track, bh, g.u(14), cards.LINE, 0.45 * a)
         bw = max(g.u(14), track * vals[i] / mx) * grow
         top_bar = vals[i] == mx
-        if top_bar:
+        if top_bar and not pcol:
             glow_circle(P, g.x0 + label_w + bw, by + bh / 2, bh, v.accent, 0.35 * ease_out(prog(local, 0.8, 0.5)), g.u(30))
-        P.rrect(g.x0 + label_w, by, bw, bh, g.u(14), v.accent if top_bar else _mix(v.accent, cards.MUTED, 0.5), a)
+        fill = pcol[i] if pcol else (v.accent if top_bar else _mix(v.accent, cards.MUTED, 0.5))
+        P.rrect(g.x0 + label_w, by, bw, bh, g.u(14), fill, a)
+        if pcol and parties.is_dark(fill):
+            P.rrect(g.x0 + label_w, by, bw, bh, g.u(14), (205, 205, 212), 0.7 * a, stroke=g.u(3))
         _sheen(P, g.x0 + label_w, by, bw, bh, local - 1.5 - i * 0.1)
         shown = _shown(it)
         sw = vf.measureText(shown)
         inside = track * vals[i] / mx - sw - g.u(28) > 0
+        ink = cards.BG if not (pcol and parties.is_dark(fill)) else cards.FG
         x = g.x0 + label_w + (bw - sw - g.u(18) if inside else bw + g.u(16))
         e = ease_out(prog(local, 0.3 + i * 0.12, 1.0))
-        (odometer if count_parts(shown) else _plain_text)(P, shown, x, by + bh / 2 + vf.getSize() * 0.36, vf, cards.BG if inside else cards.FG, e,
+        (odometer if count_parts(shown) else _plain_text)(P, shown, x, by + bh / 2 + vf.getSize() * 0.36, vf, ink if inside else cards.FG, e,
                                                           prog(local, 0.45 + i * 0.12, 0.3))
 
 
@@ -702,7 +719,7 @@ def parliament(v, P: Painter, b: dict, local: float, t: float) -> None:
     sk = P.skia
     g = v.g
     top, bottom = frame_area(v, P, b, local)
-    items = b.get("items") or []
+    items, pcol = party_items(b.get("items") or [])
     total = int(b.get("total") or sum(it["value"] for it in items))
     needed = int(b.get("needed") or 0)
     wide = _wide(g)
@@ -732,8 +749,9 @@ def parliament(v, P: Painter, b: dict, local: float, t: float) -> None:
     seat_r = min((R - r_in) / rows * 0.36, math.pi * R / max(1, counts[-1]) * 0.42)
     colors = []
     for n, it in enumerate(items):
-        colors += [_palette(v, n)] * int(it["value"])
-    first = int(items[0]["value"]) if items else 0
+        colors += [pcol[n] if pcol else _palette(v, n)] * int(it["value"])
+    # fehlende Sitze der ersten Gruppe nur hervorheben, wenn die Reihenfolge nicht die Sitzordnung ist
+    first = int(items[0]["value"]) if items and not pcol else 10 ** 6
     t_line = 0.35 + 1.3 + 0.2
     halo_e = ease_out(prog(local, t_line + 0.4, 0.8))
     for i, (ang, x, y) in enumerate(seats):
@@ -749,6 +767,8 @@ def parliament(v, P: Painter, b: dict, local: float, t: float) -> None:
         if needed and first <= i < needed and local > t_line + 0.6:
             ring(P, px, py, seat_r * (1.1 + 0.15 * math.sin(local * 6)), v.accent, 0.9, g.u(4))
         P.c.drawCircle(px, py, seat_r * (0.6 + 0.4 * e), sk.Paint(AntiAlias=True, Color=P.color(rgb, clamp(p * 3))))
+        if pcol and parties.is_dark(rgb):
+            ring(P, px, py, seat_r * (0.6 + 0.4 * e), (205, 205, 212), 0.6 * clamp(p * 3), max(1.0, g.u(2)))
     if needed:
         a = ease_out(prog(local, t_line, 0.5))
         ang = math.pi * (1 - needed / total)  # Linie dort, wo die Mehrheit erreicht ist
@@ -769,7 +789,10 @@ def parliament(v, P: Painter, b: dict, local: float, t: float) -> None:
         a = ease_out(prog(local, 0.5 + n * 0.12, 0.35))
         x, y = positions[n]
         x -= g.u(40) * (1 - a)
-        P.c.drawCircle(x + g.u(14), y + g.u(22), g.u(14), sk.Paint(AntiAlias=True, Color=P.color(_palette(v, n), a)))
+        dot = pcol[n] if pcol else _palette(v, n)
+        P.c.drawCircle(x + g.u(14), y + g.u(22), g.u(14), sk.Paint(AntiAlias=True, Color=P.color(dot, a)))
+        if parties.is_dark(dot):
+            ring(P, x + g.u(14), y + g.u(22), g.u(14), (205, 205, 212), 0.7 * a, max(1.0, g.u(2)))
         lab = str(it["label"])
         num = fmt_num(float(it["value"]), 0, True)
         while lf.measureText(f"{lab}: {num}") > w_cell - g.u(50) and len(lab) > 3:
@@ -1291,7 +1314,7 @@ def versus(v, P: Painter, b: dict, local: float, t: float) -> None:
         side = -1 if i == 0 else 1
         dx = side * g.w * 0.5 * (1 - s) if wide else 0
         dy = side * g.u(200) * (1 - s) if not wide else 0
-        rgb = _palette(v, i)
+        rgb = parties.readable(parties.color(it.get("label", ""))) if parties.color(it.get("label", "")) else _palette(v, i)
         P.c.save()
         P.c.translate(dx, dy)
         halo(P, x + w / 2, y + h / 2, max(w, h) * 0.7, rgb, 0.18 * clamp(s))
@@ -1437,6 +1460,9 @@ def people(v, P: Painter, b: dict, local: float, t: float) -> None:
     n = len(items)
     if not n:
         return
+    photos = [it["image"] for it in items if it.get("image")]
+    if photos:
+        bottom -= credits_line(v, P, photos, ease_out(prog(local, 1.0, 0.5)), bottom)
     cols = min(n, 3) if _wide(g) else (2 if n >= 4 else 1)
     rows = math.ceil(n / cols)
     gap = g.u(36)
@@ -1451,7 +1477,8 @@ def people(v, P: Painter, b: dict, local: float, t: float) -> None:
         x = g.x0 + (i % cols) * (cw + gap)
         y = y0 + (i // cols) * (ch + gap)
         dy = g.u(120) * (1 - s)
-        rgb = _palette(v, i)
+        pc = parties.in_text(it.get("text", ""))
+        rgb = parties.readable(pc) if pc else _palette(v, i)
         flash = bump(local - 1.4 - i * 0.3, 0.5)
         P.rrect(x, y + dy, cw, ch, g.u(22), PANEL, clamp(s * 2))
         if flash:
@@ -1465,14 +1492,17 @@ def people(v, P: Painter, b: dict, local: float, t: float) -> None:
             ax, ay = x + cw / 2, y + dy + g.u(30) + av / 2
             tx, ty, tw = x + g.u(20), y + dy + g.u(30) + av + g.u(30) + nf.getSize() * 0.9, cw - g.u(40)
             center = True
-        P.c.drawCircle(ax, ay, av / 2, sk.Paint(AntiAlias=True, Shader=sk.GradientShader.MakeLinear(
-            [sk.Point(ax, ay - av / 2), sk.Point(ax, ay + av / 2)], [P.color(_mix(rgb, cards.FG, 0.2)), P.color(_mix(rgb, cards.BG, 0.35))])))
+        has_photo = person_avatar(v, P, it.get("image"), ax, ay, av, clamp(s * 2), rgb)
+        if not has_photo:
+            P.c.drawCircle(ax, ay, av / 2, sk.Paint(AntiAlias=True, Shader=sk.GradientShader.MakeLinear(
+                [sk.Point(ax, ay - av / 2), sk.Point(ax, ay + av / 2)], [P.color(_mix(rgb, cards.FG, 0.2)), P.color(_mix(rgb, cards.BG, 0.35))])))
         arc = ease_in_out(prog(local, 0.35 + i * 0.22, 0.8))
         if arc > 0:
             P.c.drawArc(sk.Rect.MakeLTRB(ax - av / 2 - g.u(8), ay - av / 2 - g.u(8), ax + av / 2 + g.u(8), ay + av / 2 + g.u(8)), -90, 360 * arc, False,
                         sk.Paint(AntiAlias=True, Color=P.color(rgb), Style=sk.Paint.kStroke_Style, StrokeWidth=g.u(4)))
-        ini = initials(it.get("label", ""))
-        P.text(ini, ax - inf.measureText(ini) / 2, ay + inf.getSize() * 0.36, inf, cards.FG, clamp(s * 2))
+        if not has_photo:
+            ini = initials(it.get("label", ""))
+            P.text(ini, ax - inf.measureText(ini) / 2, ay + inf.getSize() * 0.36, inf, cards.FG, clamp(s * 2))
         name = it.get("label", "")
         while nf.measureText(name) > tw and len(name) > 4:
             name = name[:-2] + "…"
@@ -1485,7 +1515,294 @@ def people(v, P: Painter, b: dict, local: float, t: float) -> None:
             rx = tx + ((tw - rf.measureText(txt)) / 2 if center else 0)
             P.text(txt, rx, ty + nf.getSize() * 0.5 + rf.getSize() * (1.2 + 1.2 * k), rf, rgb if k == 0 else cards.MUTED, a)
 
+# ---------------------------------------------------------------- Fotos (creator/images.py)
+_IMG_CACHE: dict = {}
+
+
+def load_image(file: str | None, max_side: float):
+    """Gespeichertes Foto als Skia-Bild, einmal auf die benötigte Größe verkleinert (spart Rechenzeit je Bild)."""
+    import skia
+
+    from app.creator.images import path_of
+
+    if not file:
+        return None
+    key = (file, int(max_side))
+    if key not in _IMG_CACHE:
+        img = None
+        p = path_of(file)
+        if p.exists():
+            img = skia.Image.open(str(p))
+            k = max_side / max(img.width(), img.height())
+            if k < 1:
+                img = img.resize(max(1, int(img.width() * k)), max(1, int(img.height() * k)))
+            img = img.makeRasterImage()
+        if len(_IMG_CACHE) > 48:
+            _IMG_CACHE.pop(next(iter(_IMG_CACHE)))
+        _IMG_CACHE[key] = img
+    return _IMG_CACHE[key]
+
+
+def tone_filter(P: Painter, sat: float = 1.0, dark=None, light=None):
+    """Farbfilter: Sättigung (0 = Graustufen) oder Duoton (Schatten → dark, Lichter → light)."""
+    sk = P.skia
+    lr, lg, lb = 0.2126, 0.7152, 0.0722
+    if dark is not None and light is not None:
+        rows = []
+        for d, li in zip(dark, light, strict=True):
+            k = (li - d) / 255
+            rows += [k * lr, k * lg, k * lb, 0, d / 255]
+        rows += [0, 0, 0, 1, 0]
+        return sk.ColorFilters.Matrix(rows)
+    s = sat
+    m = [lr * (1 - s) + s, lg * (1 - s), lb * (1 - s), 0, 0,
+         lr * (1 - s), lg * (1 - s) + s, lb * (1 - s), 0, 0,
+         lr * (1 - s), lg * (1 - s), lb * (1 - s) + s, 0, 0,
+         0, 0, 0, 1, 0]
+    return sk.ColorFilters.Matrix(m)
+
+
+def draw_cover(P: Painter, img, x: float, y: float, w: float, h: float, zoom: float = 1.0, fx: float = 0.5, fy: float = 0.4,
+               dx: float = 0.0, dy: float = 0.0, cf=None, a: float = 1.0) -> None:
+    """Bild füllt das Rechteck (Ausschnitt um den Fokuspunkt fx/fy), zoom > 1 = näher, dx/dy = Verschiebung in Bildanteilen."""
+    sk = P.skia
+    iw, ih = img.width(), img.height()
+    k = max(w / iw, h / ih) * zoom
+    sw, sh = w / k, h / k
+    sx = clamp(iw * fx - sw / 2 + dx * iw, 0, max(0.0, iw - sw))
+    sy = clamp(ih * fy - sh / 2 + dy * ih, 0, max(0.0, ih - sh))
+    paint = sk.Paint(AntiAlias=True)
+    if cf is not None:
+        paint.setColorFilter(cf)
+    if a < 1:
+        paint.setAlphaf(clamp(a))
+    P.c.drawImageRect(img, sk.Rect.MakeXYWH(sx, sy, sw, sh), sk.Rect.MakeXYWH(x, y, w, h), sk.SamplingOptions(sk.FilterMode.kLinear), paint)
+
+
+def torn_rect(P: Painter, x: float, y: float, w: float, h: float, seed: int, amp: float):
+    """Rechteck mit gerissenen Kanten (Papierschnipsel) – deterministisch je Bild."""
+    import random
+
+    rnd = random.Random(seed)
+    path = P.skia.Path()
+    pts = []
+    step = max(6.0, amp * 1.6)
+
+    def edge(x0, y0, x1, y1, nx, ny):
+        n = max(2, int(math.hypot(x1 - x0, y1 - y0) / step))
+        for k in range(n):
+            f = k / n
+            j = (rnd.random() - 0.5) * 2 * amp
+            pts.append((x0 + (x1 - x0) * f + nx * j, y0 + (y1 - y0) * f + ny * j))
+
+    edge(x, y, x + w, y, 0, 1)
+    edge(x + w, y, x + w, y + h, 1, 0)
+    edge(x + w, y + h, x, y + h, 0, 1)
+    edge(x, y + h, x, y, 1, 0)
+    path.moveTo(*pts[0])
+    for q in pts[1:]:
+        path.lineTo(*q)
+    path.close()
+    return path
+
+
+def credit_text(v, P: Painter, img: dict, x: float, y: float, a: float, align: str = "right") -> None:
+    """Bildnachweis klein am Bild (Pflicht bei CC BY/BY-SA): „Foto: … · Lizenz · Quelle“. x = rechter Rand, Mitte oder
+    linker Rand (align); bleibt immer innerhalb der Inhaltsbreite, lange Urheber werden in der Mitte gekürzt."""
+    from app.creator.images import credit
+
+    f = v.fonts.get("regular", 22)
+    s = credit(img)
+    g = v.g
+    while f.measureText(s) > g.cw and len(s) > 30:
+        head, _, tail = s.partition(" · ")
+        s = head[: max(14, len(head) - 6)].rstrip(" .…") + "… · " + tail
+    w = f.measureText(s)
+    xx = {"right": x - w, "center": x - w / 2}.get(align, x)
+    xx = clamp(xx, g.x0, g.x1 - w)
+    P.rrect(xx - v.g.u(10), y - f.getSize() * 1.05, w + v.g.u(20), f.getSize() * 1.45, v.g.u(6), (0, 0, 0), 0.45 * a)
+    P.text(s, xx, y, f, (225, 225, 230), 0.92 * a)
+
+
+def credits_line(v, P: Painter, imgs: list[dict], a: float, bottom: float) -> float:
+    """Gemeinsamer Bildnachweis für mehrere Fotos (z. B. Personen), unten in der Inhaltsfläche (Unterkante bottom).
+    Gleiche Urheber/Lizenzen werden zusammengefasst. → belegte Höhe."""
+    if not imgs:
+        return 0.0
+    g = v.g
+    f = v.fonts.get("regular", 22)
+    parts = list(dict.fromkeys(f"{i.get('author') or 'unbekannt'} ({i.get('license') or i.get('provider', '')})" for i in imgs))
+    lines = name_list(f, parts, g.cw, 2, prefix="Fotos: ", sep="; ")
+    lh = f.getSize() * 1.35
+    y0 = bottom - lh * (len(lines) - 1)
+    for k, ln in enumerate(lines):
+        P.text(ln, g.x0, y0 + k * lh, f, cards.MUTED, 0.9 * a)
+    return lh * len(lines) + g.u(24)
+
+
+def _seed(file: str) -> int:
+    return sum(ord(c) * (i + 1) for i, c in enumerate(file or "x")) % 100_003
+
+
+def photo(v, P: Painter, b: dict, local: float, t: float) -> None:
+    """Foto bildfüllend mit langsamer Kamerafahrt (Ken Burns), leicht entsättigt, dunkler Verlauf für die Lesbarkeit;
+    Bildunterschrift als Etikett (steigt aus der Maske), Bildnachweis klein am Rand."""
+    sk = P.skia
+    g = v.g
+    info = b.get("image") or {}
+    img = load_image(info.get("file"), max(g.w, g.h) * 1.25)
+    if img is None:
+        return
+    seed = _seed(info.get("file", ""))
+    dur = max(2.5, float(b.get("_dur") or 6.0))
+    e = ease_in_out(clamp(local / dur))
+    zin = seed % 2 == 0
+    zoom = (1.04 + 0.12 * e) if zin else (1.16 - 0.12 * e)
+    dirx = 0.05 if seed % 3 else -0.05
+    a = ease_out(prog(local, 0.0, 0.35))
+    draw_cover(P, img, 0, 0, g.w, g.h, zoom, 0.5, 0.42, dirx * (e - 0.5), 0.0, tone_filter(P, 0.78), a)
+    # Verläufe oben (Kopfzeile) und unten (Bildunterschrift, Untertitel)
+    for y0, y1, a0, a1 in ((0, g.h * 0.22, 0.55, 0.0), (g.h * 0.45, g.h, 0.0, 0.78)):
+        P.c.drawRect(sk.Rect.MakeLTRB(0, y0, g.w, y1), sk.Paint(Shader=sk.GradientShader.MakeLinear(
+            [sk.Point(0, y0), sk.Point(0, y1)], [P.color((8, 9, 12), a0 * a), P.color((8, 9, 12), a1 * a)]), Dither=True))
+    label = b.get("label") or ""
+    if label:
+        f = v.fonts.get("bold", 46)
+        lines = wrap(f, label, g.cw * 0.9)[:2]
+        lh = f.getSize() * 1.22
+        y = g.cb - lh * (len(lines) - 1) - g.u(40)
+        bar = ease_out(prog(local, 0.35, 0.4))
+        P.rrect(g.x0, y - f.getSize() * 0.9, g.u(8), (lh * len(lines)) * bar, g.u(4), v.accent, 1)
+        for pw in place(f, lines, g.x0 + g.u(26), y, lh):
+            rise(P, pw, f, (250, 250, 250), prog(local, 0.45 + pw.i * 0.05, 0.45))
+    credit_text(v, P, info, g.x1, g.cb + g.u(30), ease_out(prog(local, 0.6, 0.4)))
+
+
+def _portrait_card(v, P: Painter, info: dict, cx: float, cy: float, w: float, h: float, local: float, t0: float, rot: float,
+                   bw: bool = True) -> float:
+    """Ausgeschnittenes Porträt auf Papier mit Reißkante, Schatten und Klebestreifen; fällt federnd ein. → Federwert."""
+    sk = P.skia
+    g = v.g
+    img = load_image(info.get("file"), max(w, h) * 1.6)
+    s = spring(local - t0, 8, 6.5)
+    if s <= 0 or img is None:
+        return s
+    seed = _seed(info.get("file", ""))
+    P.c.save()
+    P.c.translate(cx, cy + g.u(90) * (1 - s))
+    P.c.rotate(rot * (0.4 + 0.6 * s) + 6 * (1 - s))
+    sc = 0.85 + 0.15 * s
+    P.c.scale(sc, sc)
+    pad = g.u(16)
+    paper = torn_rect(P, -w / 2 - pad, -h / 2 - pad, w + 2 * pad, h + 2 * pad, seed, g.u(5))
+    shadow = sk.Paint(AntiAlias=True, Color=P.color((0, 0, 0), 0.55 * clamp(s)), MaskFilter=blur(P, g.u(18)))
+    P.c.save()
+    P.c.translate(g.u(12), g.u(22))
+    P.c.drawPath(paper, shadow)
+    P.c.restore()
+    P.c.drawPath(paper, sk.Paint(AntiAlias=True, Color=P.color(PAPER, clamp(s * 2))))
+    inner = torn_rect(P, -w / 2, -h / 2, w, h, seed + 7, g.u(2.5))
+    P.c.save()
+    P.c.clipPath(inner, doAntiAlias=True)
+    # Gesicht meist im oberen Drittel: Fokus etwas über der Mitte, langsames Heranfahren
+    z = 1.02 + 0.06 * ease_in_out(clamp((local - t0) / 6))
+    cf = tone_filter(P, dark=(22, 22, 26), light=(246, 244, 238)) if bw else tone_filter(P, 0.85)
+    draw_cover(P, img, -w / 2, -h / 2, w, h, z, 0.5, 0.33, 0, 0, cf, clamp(s * 2))
+    P.c.restore()
+    # Klebestreifen oben, halbtransparent in Akzentfarbe
+    tw, th = w * 0.38, g.u(44)
+    P.c.save()
+    P.c.translate(0, -h / 2 - pad + g.u(4))
+    P.c.rotate(-4 + (seed % 7))
+    P.rrect(-tw / 2, -th / 2, tw, th, g.u(3), _mix(v.accent, (255, 255, 255), 0.25), 0.72 * clamp(s * 2))
+    P.c.restore()
+    P.c.restore()
+    return s
+
+
+def _grid(v, P: Painter, a: float) -> None:
+    """Feines Raster im Hintergrund (Collage-Tisch)."""
+    g = v.g
+    step = g.u(90)
+    paint = P.skia.Paint(AntiAlias=True, Color=P.color((255, 255, 255), 0.045 * a), StrokeWidth=max(1.0, g.u(1.5)))
+    x = (g.w / 2) % step
+    while x < g.w:
+        P.c.drawLine(x, 0, x, g.h, paint)
+        x += step
+    y = (g.h / 2) % step
+    while y < g.h:
+        P.c.drawLine(0, y, g.w, y, paint)
+        y += step
+
+
+def portrait(v, P: Painter, b: dict, local: float, t: float) -> None:
+    """Person: Porträt im Collage-Stil (Schwarz-Weiß, Reißkante, Klebestreifen), daneben bzw. darunter Name in großer
+    Schrift mit Akzent-Unterstrich und Funktion; ohne Foto ein großes Monogramm. Bildnachweis am Bild."""
+    g = v.g
+    _grid(v, P, ease_out(prog(local, 0, 0.6)))
+    top, bottom = frame_area(v, P, b, local)
+    info = b.get("image") or {}
+    name, role = b.get("label", ""), b.get("text", "")
+    wide = _wide(g)
+    nf = v.fonts.get("display", 86 if wide else 78)
+    rf = v.fonts.get("semi", 44)
+    if wide:
+        ph = min(bottom - top - g.u(40), g.u(760))
+        pw_ = ph * 0.78
+        cx, cy = g.x0 + pw_ / 2 + g.u(40), top + (bottom - top) / 2
+        tx, tw = g.x0 + pw_ + g.u(140), g.cw - pw_ - g.u(140)
+        ty = cy - g.u(40)
+    else:
+        ph = min((bottom - top) * 0.62, g.u(900))
+        pw_ = min(ph * 0.8, g.cw * 0.78)
+        ph = pw_ / 0.8
+        cx, cy = g.x0 + g.cw / 2, top + g.u(30) + ph / 2
+        tx, tw = g.x0, g.cw
+        ty = cy + ph / 2 + g.u(70) + nf.getSize() * 0.8
+    if info.get("file"):
+        s = _portrait_card(v, P, info, cx, cy, pw_, ph, local, 0.1, -2.5 if _seed(info["file"]) % 2 else 2.5)
+        if s > 0:
+            credit_text(v, P, info, cx, cy + ph / 2 + g.u(62), ease_out(prog(local, 0.8, 0.4)), align="center")
+    else:
+        s = spring(local - 0.1, 8, 6.5)
+        r = min(pw_, ph) * 0.38
+        P.c.drawCircle(cx, cy, r * clamp(s), P.skia.Paint(AntiAlias=True, Color=P.color(PANEL)))
+        ring(P, cx, cy, r * clamp(s), v.accent, clamp(s), g.u(5))
+        f = v.fonts.get("display", 140)
+        ini = initials(name)
+        P.text(ini, cx - f.measureText(ini) / 2, cy + f.getSize() * 0.36, f, cards.FG, clamp(s * 2))
+    # Name (passt sich der Breite an, nie abgeschnitten), Unterstrich wächst, Funktion steigt auf
+    f2, lines, lh = fit(v.fonts, "display", name, tw, nf.getSize() * 2.6, (86, 78, 70, 62, 54, 48) if wide else (78, 70, 62, 54, 48))
+    placed = place(f2, lines, tx, ty if wide else ty, lh, tw, center=not wide)
+    for pw in placed:
+        rise(P, pw, f2, cards.FG, prog(local, 0.45 + pw.i * 0.06, 0.45))
+    y_end = placed[-1].y if placed else ty
+    u = ease_in_out(prog(local, 0.75, 0.5))
+    ul_w = min(tw, g.u(260))
+    ul_x = tx if wide else g.x0 + (g.cw - ul_w) / 2
+    P.rrect(ul_x, y_end + g.u(26), ul_w * u, g.u(8), g.u(4), v.accent, 1)
+    if role:
+        _label_block(v, P, role, tx, y_end + g.u(60), tw, local, 0.85, 44, center=not wide, rgb=parties.readable(parties.in_text(role)) if parties.in_text(role) else _mix(cards.FG, v.accent, 0.35), max_lines=2)
+
+
+def person_avatar(v, P: Painter, info: dict | None, ax: float, ay: float, d: float, a: float, rgb) -> bool:
+    """Rundes Personenfoto (Graustufen) im Kreis; → False, wenn kein Foto da ist (dann zeichnet der Aufrufer Initialen)."""
+    if not info or not info.get("file"):
+        return False
+    img = load_image(info["file"], d * 2)
+    if img is None:
+        return False
+    sk = P.skia
+    P.c.save()
+    clip = sk.Path()
+    clip.addCircle(ax, ay, d / 2)
+    P.c.clipPath(clip, doAntiAlias=True)
+    draw_cover(P, img, ax - d / 2, ay - d / 2, d, d, 1.15, 0.5, 0.3, 0, 0, tone_filter(P, 0.15), a)
+    P.c.restore()
+    return True
+
+
 
 DRAW = {"kinetic": kinetic, "number": number, "compare": compare, "bars": bars, "line": line, "donut": donut, "icons": icons,
         "parliament": parliament, "steps": steps, "timeline": timeline, "quote": quote, "highlight": highlight, "headlines": headlines,
-        "map": map_, "versus": versus, "bubbles": bubbles, "coverage": coverage, "people": people}
+        "map": map_, "versus": versus, "bubbles": bubbles, "coverage": coverage, "people": people, "photo": photo, "portrait": portrait}

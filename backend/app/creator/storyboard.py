@@ -33,7 +33,7 @@ BLOCKS: dict[str, str] = {
     "line": "Verlauf über die Zeit, Linie zeichnet sich, Höchstwert in Sprechblase. items = 3–10 × {label (Jahr/Datum), value, shown}, chronologisch; title = was gemessen wird.",
     "donut": "Anteil als Ring, der sich füllt. value = Prozentzahl wie im Material (0–100), label = Anteil woran.",
     "icons": "„X von Y“ als Figurenraster. value = X, total = Y (ganze Zahlen aus dem Material), label = was gezählt wird.",
-    "parliament": "Sitze/Stimmen im Halbkreis mit Mehrheitslinie. items = ALLE Gruppen aus dem Material {label, value (Sitze/Stimmen)}, total = Gesamtzahl, needed = nötige Mehrheit (optional).",
+    "parliament": "Sitze/Stimmen im Halbkreis mit Mehrheitslinie. items = ALLE Gruppen aus dem Material {label, value (Sitze/Stimmen)} mit ihrem offiziellen Kurznamen (z. B. „CDU“, „SPD“, „Grüne“, „AfD“, „Linke“, „BSW“), total = Gesamtzahl, needed = nötige Mehrheit (optional). Reihenfolge und Farben setzt das Video selbst (reale Sitzordnung und Parteifarben).",
     "steps": "Ablauf in Stationen (Verfahren, Wahlgänge, Fristen). items = 2–5 × {label (max. 45 Zeichen)}, active = aktuelle Station (1-basiert, 0 = keine).",
     "timeline": "Zeitachse. items = 2–6 × {label (Datum wie im Material), text (max. 70 Zeichen)}, chronologisch.",
     "people": "Beteiligte Personen (Kandidat:innen, Gesprächspartner, Autor:innen). items = 2–6 × {label (Name), text (Funktion/Partei/Rolle, max. 50 Zeichen)}.",
@@ -45,21 +45,27 @@ BLOCKS: dict[str, str] = {
     "bubbles": "Wie Medienlager das Thema darstellen. items = 2–4 × {label (Name der Bubble wie im Material), text (max. 90 Zeichen, aus „Darstellung …“/„Sicht …“)}.",
     "coverage": "Wer berichtet? Kreise je Medien-Bubble nach Zahl der Quellen (Daten aus Parallax; nur bei Storys).",
     "card": "Eine vorhandene Faktenkarte zeigen. card = Nummer der Karte.",
+    "photo": "Echtes Foto (frei lizenziert, Wikimedia Commons/Pexels) bildfüllend mit langsamer Kamerafahrt – für Orte, Gebäude, Institutionen, Gegenstände und typische Szenen zum Thema. query = 2–5 konkrete Suchbegriffe für eine Bilddatenbank, am besten Englisch (z. B. „Reichstag building Berlin“, „wind turbines North Sea“, „Bundesverfassungsgericht Karlsruhe“); label = sachliche Bildunterschrift, nur was sicher zu sehen ist (max. 60 Zeichen, z. B. „Reichstagsgebäude, Berlin“). Keine Personen (dafür „portrait“), keine Symbolbilder, die etwas unterstellen.",
+    "portrait": "Eine Person mit echtem Foto (aus Wikidata), ausgeschnitten im Collage-Stil, mit Name und Funktion. label = voller Name genau wie im Material, text = Funktion/Partei/Rolle (max. 50 Zeichen). Beim ersten Auftreten einer wichtigen Person.",
     "verdict": "Urteil der Behauptungsprüfung (nur bei Faktenchecks).",
 }
 BLOCK_LABELS = {"kinetic": "Kernsatz", "number": "Große Zahl", "compare": "Vergleich", "bars": "Balken", "line": "Verlauf", "donut": "Anteil",
                 "icons": "X von Y", "parliament": "Sitzverteilung", "steps": "Ablauf", "timeline": "Zeitachse", "people": "Personen",
                 "quote": "Zitat", "highlight": "Textstelle", "headlines": "Schlagzeilen", "map": "Karte", "versus": "Gegenüberstellung",
-                "bubbles": "Medienlager", "coverage": "Wer berichtet?", "card": "Faktenkarte", "verdict": "Urteil"}
+                "bubbles": "Medienlager", "coverage": "Wer berichtet?", "card": "Faktenkarte", "verdict": "Urteil",
+                "photo": "Foto", "portrait": "Porträt"}
 BlockName = Literal["kinetic", "number", "compare", "bars", "line", "donut", "icons", "parliament", "steps", "timeline", "people", "quote",
-                    "highlight", "headlines", "map", "versus", "bubbles", "coverage", "card", "verdict"]
+                    "highlight", "headlines", "map", "versus", "bubbles", "coverage", "card", "verdict", "photo", "portrait"]
 NUMERIC = {"number", "compare", "bars", "line", "donut", "icons", "parliament"}
-TEXTUAL = {"timeline", "steps", "versus", "bubbles", "people"}  # Textaussagen → Belegprüfung
+TEXTUAL = {"timeline", "steps", "versus", "bubbles", "people", "portrait"}  # Textaussagen → Belegprüfung
 TRANSITIONS = ("auto", "push", "zoom", "wipe", "fade", "iris", "slide", "split")
 Transition = Literal["auto", "push", "zoom", "wipe", "fade", "iris", "slide", "split"]
 # Zweite Stufe: je Familie ein eigener Aufruf mit eigenem Schema (die API begrenzt Schemas: 24 optionale Felder,
 # 16 Typ-Unionen – ein gemeinsames Schema für alle Bausteine wäre zu groß bzw. zu ungenau)
-FAMILIES = {"zahlen": NUMERIC, "texte": {"kinetic", "steps", "timeline", "people", "quote", "highlight", "versus", "bubbles"}, "orte": {"map"}}
+FAMILIES = {"zahlen": NUMERIC, "texte": {"kinetic", "steps", "timeline", "people", "quote", "highlight", "versus", "bubbles", "portrait"},
+            "orte": {"map"}, "bilder": {"photo"}}
+DETAIL_CHUNK = 24  # Einstellungen je Ausgestaltungs-Aufruf (lange Videos: mehrere Aufrufe je Familie)
+PLAN_CHUNK_WORDS = 420  # lange Videos: Schnittplan je Abschnitt von ~3 Minuten (parallel)
 NO_DETAIL = {"headlines", "coverage", "card", "verdict"}
 
 
@@ -68,6 +74,7 @@ class Item(BaseModel):
     value: float | None = None
     shown: str = ""
     text: str = ""
+    image: dict | None = None  # Personenfoto (creator/images.py), vom Server gesetzt
 
 
 class Beat(BaseModel):
@@ -88,6 +95,9 @@ class Beat(BaseModel):
     items: list[Item] = Field(default_factory=list)
     refs: list[str] = Field(default_factory=list, description="Quellen-IDs (S1 …) der dargestellten Angaben")
     transition: Transition = "auto"
+    query: str = ""  # photo: Suchbegriffe
+    intent: str = ""  # Absicht aus dem Schnittplan (für die Bildauswahl)
+    image: dict | None = None  # Foto (creator/images.py), vom Server gesetzt
 
 
 # ---- Stufe 1: Schnittplan (schlankes Schema)
@@ -131,6 +141,7 @@ class TItem(BaseModel):
 class TextDetail(BaseModel):
     i: int = Field(description="Nummer der Einstellung")
     title: str
+    label: str = Field(description="portrait: voller Name der Person wie im Material; sonst leer")
     text: str
     by: str
     mark: str
@@ -159,7 +170,17 @@ class MapOut(BaseModel):
     details: list[MapDetail]
 
 
-FAMILY_SCHEMA = {"zahlen": NumOut, "texte": TextOut, "orte": MapOut}
+class PhotoDetail(BaseModel):
+    i: int = Field(description="Nummer der Einstellung")
+    query: str = Field(description="2–5 Suchbegriffe, am besten Englisch")
+    label: str = Field(description="Sachliche Bildunterschrift, max. 60 Zeichen")
+
+
+class PhotoOut(BaseModel):
+    details: list[PhotoDetail]
+
+
+FAMILY_SCHEMA = {"zahlen": NumOut, "texte": TextOut, "orte": MapOut, "bilder": PhotoOut}
 
 
 def from_llm(b: dict) -> dict:
@@ -197,6 +218,8 @@ Lege fest, welcher Baustein wann erscheint. Nur die Auswahl – die Daten füllt
 - Der Einstieg (hook) zeigt zuerst die Titelszene; dort höchstens ein Baustein, frühestens ab dem 5. Wort.
 - Abwechslung: nicht zweimal hintereinander derselbe Baustein; möglichst viele verschiedene Bausteine. Grafiken dort, wo sie etwas erklären (Zahlen, Vergleiche, Verläufe, Anteile, Abläufe, Orte, Personen, Gegenpositionen), Schlagzeilen/Textstellen als Beleg, „kinetic“ für Kernaussagen dazwischen.
 - „card“ (Textkarte) nur, wenn kein Grafik-Baustein passt – Grafiken, Personen, Schlagzeilen und Textstellen sind anschaulicher.
+- Echte Bilder machen das Video lebendig: jede wichtige Person beim ersten Auftreten als „portrait“ (bei mehreren Beteiligten gleichzeitig „people“); dazu etwa alle 15–25 Sekunden ein „photo“ für Orte, Gebäude, Institutionen oder typische Szenen, über die gerade gesprochen wird (gut nach Themenwechseln und am Kapitelanfang). Personen nur, wenn sie im Material genannt sind; jede Person gleich behandeln.
+- Im Wechsel denken: Foto → Grafik → Kernsatz/Zitat → Foto … wie in einer guten Dokumentation; nie mehr als zwei reine Textbausteine hintereinander.{scope}
 - Wählt ein Baustein Zahlen, müssen sie im Material stehen; ohne passende Zahlen lieber „kinetic“, „people“, „steps“ oder „headlines“.
 - „at“ muss wörtlich im gesprochenen Text des Abschnitts stehen – dort, wo das Gezeigte gesagt wird. Zwei Bausteine nie am selben Wort.
 - transition: meist „auto“ (passend zum Baustein); „zoom“ für Hervorhebungen, „wipe“ oder „split“ für Themenwechsel."""
@@ -211,9 +234,27 @@ Einstellungen:
 {shots}"""
 
 
-def _n_beats(r: dict) -> int:
-    words = sum(len(p.text.split()) for p in parts_of(r))
-    return max(6, min(28, round(words / 2.4 / 3.5)))
+def _n_beats(r: dict, keys: list[str] | None = None) -> int:
+    words = sum(len(p.text.split()) for p in parts_of(r) if keys is None or p.key in keys)
+    return max(4 if keys else 6, min(40, round(words / 2.4 / 3.5)))
+
+
+def chunks(r: dict) -> list[list[str]]:
+    """Abschnitte (hook, seg0 …, outro) in Gruppen von ~PLAN_CHUNK_WORDS Wörtern – lange Videos werden abschnittsweise geplant.
+    Kapitelgrenzen sind bevorzugte Schnitte."""
+    parts = parts_of(r)
+    segs = r.get("segments") or []
+    out: list[list[str]] = [[]]
+    n = 0
+    for p in parts:
+        ch_start = p.key.startswith("seg") and int(p.key[3:]) > 0 and segs[int(p.key[3:])].get("chapter") != segs[int(p.key[3:]) - 1].get("chapter")
+        w = len(p.text.split())
+        if out[-1] and (n + w > PLAN_CHUNK_WORDS * 1.3 or (ch_start and n > PLAN_CHUNK_WORDS * 0.6)):
+            out.append([])
+            n = 0
+        out[-1].append(p.key)
+        n += w
+    return [c for c in out if c]
 
 
 def _blocks_for(r: dict, kind: str, only: set[str] | None = None) -> str:
@@ -241,8 +282,13 @@ def prompts(r: dict, kind: str) -> tuple[str, str]:
     return system, shared
 
 
-def plan_task(r: dict) -> str:
-    return PLAN_TASK.format(n_beats=_n_beats(r))
+def plan_task(r: dict, keys: list[str] | None = None) -> str:
+    scope = ""
+    if keys:
+        scope = (f"\n- NUR die Abschnitte {keys[0]} bis {keys[-1]} planen (andere Teile plant ein anderer Schritt); "
+                 + ("" if keys[0] == "hook" else "Titelszene und Einstieg gehören nicht dazu. ")
+                 + "Personen, die schon vorher als „portrait“ vorkamen, nicht erneut zeigen, außer nach langer Pause.")
+    return PLAN_TASK.format(n_beats=_n_beats(r, keys), scope=scope)
 
 
 def detail_task(r: dict, kind: str, family: str, shots: list[tuple[int, dict]]) -> str:
@@ -256,7 +302,8 @@ def merge(shots: list[dict], details: dict[int, dict]) -> tuple[list[dict], list
     """Schnittplan + Ausgestaltung → Bausteine (internes Format) und fehlende (mit Grund)."""
     out, missing = [], []
     for i, sh in enumerate(shots):
-        base = {"part": sh["part"], "at": sh["at"], "block": sh["block"], "refs": sh.get("refs") or [], "transition": sh.get("transition", "auto")}
+        base = {"part": sh["part"], "at": sh["at"], "block": sh["block"], "refs": sh.get("refs") or [], "transition": sh.get("transition", "auto"),
+                "intent": sh.get("intent", "")}
         if sh["block"] == "card":
             base["card"] = sh.get("card") or None
         if sh["block"] in NO_DETAIL:
@@ -274,38 +321,66 @@ def merge(shots: list[dict], details: dict[int, dict]) -> tuple[list[dict], list
 
 
 async def make(s, cfg, r: dict, kind: str, ref_id: int, model: str | None, budget_mode: str):
-    """Zweistufige KI-Regie: 1. Schnittplan, 2. Ausgestaltung je Familie (parallel, gemeinsamer Cache für Material).
-    → (Bausteine im internen Format, fehlende, Modell, Kosten in €) oder wirft RuntimeError(status, detail)."""
+    """Zweistufige KI-Regie: 1. Schnittplan (lange Videos abschnittsweise parallel), 2. Ausgestaltung je Familie in Häppchen
+    (parallel, gemeinsamer Cache für Material). → (Bausteine im internen Format, fehlende, Modell, Kosten in €) oder wirft
+    RuntimeError(status, detail)."""
     import asyncio
 
     from app.db.session import SessionLocal
     from app.llm.client import structured_call
 
     system, shared = prompts(r, kind)
-    res = await structured_call(s, cfg, system=system, user=plan_task(r), cache_prefix=shared, schema=PlanOut, purpose=PURPOSE, ref_id=ref_id,
-                                model=model, max_tokens=MAX_TOKENS, expected_output_tokens=2500, budget_mode=budget_mode)
+    groups = chunks(r)
+    long = len(groups) > 1
+
+    async def plan(keys: list[str] | None, first: bool):
+        if first:
+            return await structured_call(s, cfg, system=system, user=plan_task(r, keys), cache_prefix=shared, schema=PlanOut, purpose=PURPOSE,
+                                         ref_id=ref_id, model=model, max_tokens=MAX_TOKENS, expected_output_tokens=2500, budget_mode=budget_mode)
+        async with SessionLocal() as s2:
+            res2 = await structured_call(s2, cfg, system=system, user=plan_task(r, keys), cache_prefix=shared, schema=PlanOut, purpose=PURPOSE,
+                                         ref_id=ref_id, model=used, max_tokens=MAX_TOKENS, expected_output_tokens=2500, budget_mode="ignore")
+            await s2.commit()
+            return res2
+
+    # erster Abschnitt allein (legt das Modell fest und schreibt den Cache), die übrigen danach parallel
+    res = await plan(groups[0] if long else None, True)
     if res.status != "ok" or not res.parsed:
         raise RuntimeError(res.status, res.detail)
     used = res.model
     cost = float(res.cost_eur or 0)
-    shots = [sh.model_dump() for sh in res.parsed.shots]
-    jobs = {}
+    shots = [sh.model_dump() for sh in res.parsed.shots if not long or sh.part in groups[0]]
+    if long:
+        for keys, r2 in zip(groups[1:], await asyncio.gather(*(plan(g, False) for g in groups[1:]))):
+            cost += float(r2.cost_eur or 0)
+            if r2.status == "ok" and r2.parsed:
+                shots += [sh.model_dump() for sh in r2.parsed.shots if sh.part in keys]
+    jobs = []
     for fam, members in FAMILIES.items():
         sel = [(i, sh) for i, sh in enumerate(shots) if sh["block"] in members]
-        if sel:
-            jobs[fam] = sel
+        for k in range(0, len(sel), DETAIL_CHUNK):
+            jobs.append((fam, sel[k:k + DETAIL_CHUNK]))
 
     async def run(fam: str, sel):
         async with SessionLocal() as s2:
-            return fam, await structured_call(s2, cfg, system=system, user=detail_task(r, kind, fam, sel), cache_prefix=shared,
-                                              schema=FAMILY_SCHEMA[fam], purpose=PURPOSE, ref_id=ref_id, model=used, max_tokens=MAX_TOKENS,
-                                              expected_output_tokens=300 * len(sel) + 400, budget_mode=budget_mode)
+            out = await structured_call(s2, cfg, system=system, user=detail_task(r, kind, fam, sel), cache_prefix=shared,
+                                        schema=FAMILY_SCHEMA[fam], purpose=PURPOSE, ref_id=ref_id, model=used, max_tokens=MAX_TOKENS,
+                                        expected_output_tokens=300 * len(sel) + 400, budget_mode=budget_mode)
+            await s2.commit()
+            return fam, sel, out
 
     details: dict[int, dict] = {}
-    for fam, r2 in await asyncio.gather(*(run(f, sel) for f, sel in jobs.items())):
+    # je Familie zuerst ein Aufruf (schreibt den Cache für ihr Schema), weitere Häppchen derselben Familie danach (lesen ihn)
+    firsts, rest, seen = [], [], set()
+    for fam, sel in jobs:
+        (rest if fam in seen else firsts).append((fam, sel))
+        seen.add(fam)
+    outs = list(await asyncio.gather(*(run(f, sel) for f, sel in firsts)))
+    outs += await asyncio.gather(*(run(f, sel) for f, sel in rest))
+    for _fam, sel, r2 in outs:
         cost += float(r2.cost_eur or 0)
         if r2.status == "ok" and r2.parsed:
-            allowed = {i for i, _sh in jobs[fam]}
+            allowed = {i for i, _sh in sel}
             for d in r2.parsed.details:
                 if d.i in allowed:
                     details[d.i] = d.model_dump()
@@ -518,6 +593,21 @@ def validate(r: dict, beats: list[dict], kind: str, coverage: list[dict] | None 
             elif not all(in_text(it["label"], material + " " + script_all) for it in items):
                 why = "Name nicht im Material"
             b["items"] = items
+        elif blk == "portrait":
+            name = b.get("label", "").strip()
+            if not name or not in_text(name, material + " " + script_all):
+                why = "Name nicht im Material"
+            b["text"] = (b.get("text") or "")[:60]
+        elif blk == "photo":
+            label = (b.get("label") or "").strip()[:70]
+            b["label"] = label
+            b["query"] = (b.get("query") or label).strip()[:80]
+            words = [w for w in re.findall(r"\w{4,}", label.lower())]
+            hay = _norm(material + " " + script_all)
+            if not label or not b["query"]:
+                why = "Bildunterschrift fehlt"
+            elif words and not any(w in hay for w in words):
+                why = "Bildunterschrift ohne Bezug zum Material"  # sonst wäre das Foto eine eigene Aussage
         elif blk == "headlines":
             refs = [x for x in b["refs"] if sources[x].get("title")][:4]
             if len(refs) < 1:
@@ -562,7 +652,7 @@ def validate(r: dict, beats: list[dict], kind: str, coverage: list[dict] | None 
                 why = "kein Faktencheck"
         else:
             why = "unbekannter Baustein"
-        if blk in NUMERIC | TEXTUAL | {"quote", "headlines"} and not b["refs"] and blk != "headlines":
+        if blk in NUMERIC | TEXTUAL | {"quote", "headlines"} and not b["refs"] and blk not in ("headlines", "portrait"):
             why = why or "ohne Quelle"
         if why:
             drop(b, why)
@@ -576,6 +666,9 @@ def validate(r: dict, beats: list[dict], kind: str, coverage: list[dict] | None 
     for b in ok:
         if out and out[-1]["part"] == b["part"] and out[-1]["word"] == b["word"]:
             drop(b, "gleicher Zeitpunkt wie der vorige Baustein")
+            continue
+        if out and b["block"] == "kinetic" and out[-1]["block"] == "kinetic":
+            drop(b, "zwei Kernsätze hintereinander")  # Abwechslung: dazwischen Bild oder Grafik
             continue
         out.append(b)
     return out, dropped
@@ -595,6 +688,8 @@ def statement(b: dict) -> str | None:
         return "; ".join(f"Darstellung in {it.get('label')}: {it.get('text')}" for it in items)
     if blk == "people":
         return "; ".join(f"{it.get('label')}: {it.get('text')}" for it in items)
+    if blk == "portrait" and b.get("text"):
+        return f"{b.get('label')}: {b.get('text')}"
     return None
 
 

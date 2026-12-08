@@ -17,21 +17,30 @@ data class CreatorBasis(
 data class CreatorPreview(
     val title: String = "", val sources: Int = 0, val defaultModel: String = "", val quotes: List<Quote> = emptyList(),
     val apiKeyConfigured: Boolean = true, val basis: List<CreatorBasis> = emptyList(),
+    // Langform (ab 2:30): Zahl der Kapitel, Umfang des Materials, Hinweis, wenn es für die Länge eher dünn ist
+    val long: Boolean = false, val chapters: Int = 0, val materialChars: Int = 0, val materialThin: Boolean = false,
 )
 
+/** Kapitel eines langen Videos (Titel wird im Video eingeblendet). */
 @Serializable
-data class CreatorSegment(val text: String = "", val refs: List<String> = emptyList(), val card: Int? = null)
+data class CreatorChapter(val title: String = "", val question: String = "")
+
+@Serializable
+data class CreatorChapterIn(val title: String, val question: String)
+
+@Serializable
+data class CreatorSegment(val text: String = "", val refs: List<String> = emptyList(), val card: Int? = null, val chapter: Int? = null)
 
 /** Abschnitt des Ablaufplans (Sekunden ab Videostart, einzublendende Karte 1 …). */
 @Serializable
-data class CreatorPlanRow(val part: String = "", val text: String = "", val start: Double = 0.0, val end: Double = 0.0, val card: Int? = null)
+data class CreatorPlanRow(val part: String = "", val text: String = "", val start: Double = 0.0, val end: Double = 0.0, val card: Int? = null, val chapter: Int? = null)
 
 @Serializable
 data class CreatorPlatforms(val tiktok: String = "", val instagram: String = "", val youtube: String = "", val pinned: String = "")
 
 /** Eigene Fassung (PUT /creator/{id}); ohne Defaults, damit alles gesendet wird. */
 @Serializable
-data class CreatorSegmentIn(val text: String, val refs: List<String>, val card: Int?)
+data class CreatorSegmentIn(val text: String, val refs: List<String>, val card: Int?, val chapter: Int?)
 
 @Serializable
 data class CreatorCardIn(val text: String, val status: String, val by: String, val refs: List<String>, val big: String, val bars: List<CreatorBar>)
@@ -43,6 +52,7 @@ data class CreatorEditIn(
     val hookVariants: List<String>, val titleVariants: List<String>,
     // Videoskript: Folientexte der Urteilsszene, selbst festgelegte Kartenzuordnung (null = unverändert)
     val verdictClaim: String?, val verdictSummary: String?, val videoCardsManual: Boolean?,
+    val chapters: List<CreatorChapterIn>?,
 )
 
 @Serializable
@@ -131,6 +141,9 @@ data class CreatorResult(
     val platforms: CreatorPlatforms? = null,
     val editedAt: String? = null,
     val lastRevision: CreatorRevision? = null,
+    val chapters: List<CreatorChapter> = emptyList(),
+    val length: Int? = null,
+    val missingChapters: List<String> = emptyList(),
 )
 
 @Serializable
@@ -162,7 +175,8 @@ data class CreatorVideoIn(val voice: Boolean, val fmt: String, val story: Boolea
 
 /** Baustein des KI-Storyboards (creator/storyboard.py). Wird so auch zum Speichern gesendet; der Server prüft erneut. */
 @Serializable
-data class CreatorItem(val label: String = "", val value: Double? = null, val shown: String = "", val text: String = "")
+data class CreatorItem(val label: String = "", val value: Double? = null, val shown: String = "", val text: String = "",
+                       val image: kotlinx.serialization.json.JsonObject? = null)
 
 @Serializable
 data class CreatorBeat(
@@ -170,6 +184,8 @@ data class CreatorBeat(
     val label: String = "", val by: String = "", val mark: String = "", val total: Double? = null, val needed: Double? = null, val active: Int? = null,
     val region: String = "", val card: Int? = null, val items: List<CreatorItem> = emptyList(), val refs: List<String> = emptyList(),
     val transition: String = "auto", val check: CreatorCheckItem? = null,
+    // Fotos (Server: app/creator/images.py) – unverändert zurückschicken, damit gewählte Bilder erhalten bleiben
+    val query: String = "", val intent: String = "", val image: kotlinx.serialization.json.JsonObject? = null,
 )
 
 @Serializable

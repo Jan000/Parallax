@@ -23,7 +23,7 @@ router = APIRouter(tags=["creator"])
 class CreatorIn(BaseModel):
     kind: Literal["story", "topic", "chat", "project"]
     ref_id: int
-    seconds: Literal[30, 60, 90] = 60
+    seconds: int = Field(60, ge=20, le=1500)  # Vorschläge in generate.LENGTHS; ab generate.LONG_FROM Langform mit Kapiteln
     tone: Literal["sachlich", "locker", "jung"] = "sachlich"
     own_script: str | None = Field(None, max_length=6000)
     model: str | None = None
@@ -44,8 +44,19 @@ async def preview(body: CreatorIn, s: AsyncSession = Depends(get_session)):
 
     cfg = await s.get(LlmSettings, 1)
     m, system, user = await _material(s, body)
-    quotes = await quote_models(s, cfg, list(DEFAULT_PRICES), system=system, user=user, schema=G.CreatorOut, purpose=G.PURPOSE,
-                                default_output=G.DEFAULT_OUTPUT, max_tokens=G.MAX_TOKENS)
+    extra = {}
+    if G.is_long(body.seconds):
+        from app.creator import longform as L
+
+        m_text = await L.material(s, m, body.seconds)
+        quotes = [_Q(q) for q in await L.quote(s, cfg, m_text, body.seconds, body.tone, list(DEFAULT_PRICES))]
+        # grobe Einschätzung, ob das Material die Länge trägt (Analyse + Quelltexte, ~12 Zeichen je gesprochenes Wort)
+        words = G.target_words(body.seconds)
+        extra = {"long": True, "chapters": L.n_chapters(body.seconds), "material_chars": len(m_text),
+                 "material_thin": len(m_text) < words * 12}
+    else:
+        quotes = await quote_models(s, cfg, list(DEFAULT_PRICES), system=system, user=user, schema=G.CreatorOut, purpose=G.PURPOSE,
+                                    default_output=G.DEFAULT_OUTPUT, max_tokens=G.MAX_TOKENS)
     # wie bei der Story-Analyse: Guthaben- und Budget-Lage je Angebot, damit die App „Trotz Budget erstellen“ anbieten kann
     credit = await credit_state(s, cfg)
     budget = await budget_state(s, cfg)
@@ -54,7 +65,19 @@ async def preview(body: CreatorIn, s: AsyncSession = Depends(get_session)):
             "quotes": [{**q.dict(), "credit_ok": credit.allows(Decimal(str(q.max_usd))),
                         "within_budget": budget.level != "blocked" and Decimal(str(q.expected_eur)) <= rest} for q in quotes],
             "budget_remaining_eur": float(rest),
-            "api_key_configured": api_key_configured(), "basis": await freshness(s, m)}
+            "api_key_configured": api_key_configured(), "basis": await freshness(s, m), **extra}
+
+
+class _Q:
+    """Angebot der Langform (dict) mit derselben Schnittstelle wie llm.quote.Quote."""
+
+    def __init__(self, d: dict) -> None:
+        self.d = d
+        self.max_usd = d["max_usd"]
+        self.expected_eur = d["expected_eur"]
+
+    def dict(self) -> dict:
+        return dict(self.d)
 
 
 async def freshness(s, m) -> list[dict]:
@@ -93,7 +116,8 @@ def _summary(x: CreatorOutput) -> dict:
     return {"id": x.id, "kind": x.kind, "ref_id": x.ref_id, "title": r.get("title", ""), "words": r.get("words", 0), "seconds_est": r.get("seconds_est", 0),
             "status": x.status, "published_at": x.published_at, "created_at": x.created_at, "cards": len(r.get("cards") or []),
             "check": (r.get("check") or {}).get("status"), "problems": ((r.get("check") or {}).get("summary") or {}).get("problems", 0),
-            "outdated": len(fr.get("outdated") or []), "verdict": (r.get("verdict") or {}).get("rating")}
+            "outdated": len(fr.get("outdated") or []), "verdict": (r.get("verdict") or {}).get("rating"),
+            "chapters": len(r.get("chapters") or [])}
 
 
 def _out(x: CreatorOutput) -> dict:
@@ -111,6 +135,8 @@ async def create(body: CreatorIn, s: AsyncSession = Depends(get_session)):
     if body.model and body.model not in DEFAULT_PRICES:
         raise HTTPException(400, "Unbekanntes Modell")
     m, system, user = await _material(s, body)
+    if G.is_long(body.seconds):
+        return await _create_long(s, cfg, body, m)
     res = await structured_call(s, cfg, system=system, user=user, schema=G.CreatorOut, purpose=G.PURPOSE, ref_id=body.ref_id,
                                 model=body.model, max_tokens=G.MAX_TOKENS, expected_output_tokens=G.DEFAULT_OUTPUT,
                                 budget_mode="ignore" if body.override_budget else "auto")
@@ -130,6 +156,30 @@ async def create(body: CreatorIn, s: AsyncSession = Depends(get_session)):
     result["check"] = {"status": "pending"}
     x = CreatorOutput(kind=body.kind, ref_id=body.ref_id, params=body.model_dump(exclude={"override_budget"}), result=result,
                       model=res.model, cost_eur=cost)
+    s.add(x)
+    await s.commit()
+    from app.jobs.tasks import run_creator_check
+
+    await run_creator_check.defer_async(output_id=x.id)
+    return _out(x)
+
+
+async def _create_long(s: AsyncSession, cfg: LlmSettings, body: CreatorIn, m) -> dict:
+    """Langes Video (Exposé + Kapitel, creator/longform.py)."""
+    from app.creator import longform as L
+
+    try:
+        out, model, cost = await L.make(s, cfg, m, body.seconds, body.tone, body.model, "ignore" if body.override_budget else "auto", body.ref_id)
+    except RuntimeError as e:
+        status, detail = (e.args + (None, None))[:2]
+        raise HTTPException(409 if status == "blocked" else 502, detail or status) from e
+    extra = out.pop("material_extra", "")
+    result = G.finalize(out, m)
+    result["material"] += extra  # Quelltext-Auszüge: Grundlage für Storyboard (Zitate/Textstellen) und Nachbesserung
+    result["length"] = body.seconds
+    result["check"] = {"status": "pending"}
+    x = CreatorOutput(kind=body.kind, ref_id=body.ref_id, params=body.model_dump(exclude={"override_budget"}), result=result,
+                      model=model, cost_eur=cost)
     s.add(x)
     await s.commit()
     from app.jobs.tasks import run_creator_check
@@ -214,6 +264,7 @@ class EditSegment(BaseModel):
     refs: list[str] = Field(default_factory=list)
     card: int | None = None
     own: bool = False  # selbst geschrieben oder geändert (wird auch ohne Quelle geprüft)
+    chapter: int | None = None  # Langform: Index in result.chapters
 
 
 class EditCard(BaseModel):
@@ -223,6 +274,11 @@ class EditCard(BaseModel):
     refs: list[str] = Field(default_factory=list)
     big: str = ""
     bars: list[G.Bar] = Field(default_factory=list)
+
+
+class ChapterIn(BaseModel):
+    title: str = Field(max_length=80)
+    question: str = Field("", max_length=300)
 
 
 class CreatorEdit(BaseModel):
@@ -239,6 +295,7 @@ class CreatorEdit(BaseModel):
     verdict_claim: str | None = Field(None, max_length=1000)
     verdict_summary: str | None = Field(None, max_length=2000)
     video_cards_manual: bool | None = None
+    chapters: list[ChapterIn] | None = None  # Langform: Kapiteltitel (Reihenfolge bleibt)
 
 
 def _invalidate(r: dict) -> None:
@@ -261,6 +318,13 @@ async def edit(cid: int, body: CreatorEdit, s: AsyncSession = Depends(get_sessio
     known = set((r.get("sources") or {}).keys())
     new = body.model_dump()
     v_claim, v_summary, manual = new.pop("verdict_claim"), new.pop("verdict_summary"), new.pop("video_cards_manual")
+    chapters = new.pop("chapters")
+    if chapters is not None and r.get("chapters"):
+        r["chapters"] = chapters[: len(r["chapters"])] + r["chapters"][len(chapters):]
+    n_ch = len(r.get("chapters") or [])
+    for sg in new["segments"]:
+        if not (isinstance(sg.get("chapter"), int) and 0 <= sg["chapter"] < n_ch):
+            sg.pop("chapter", None)
     if r.get("verdict") and (v_claim is not None or v_summary is not None):
         r["verdict"] = {**r["verdict"], **({"claim": v_claim.strip()} if v_claim is not None else {}),
                         **({"summary": v_summary.strip()} if v_summary is not None else {})}
@@ -469,7 +533,34 @@ async def make_storyboard(cid: int, body: StoryboardIn, s: AsyncSession = Depend
     x = await _output(s, cid)
     cov = await SB.coverage_rows(s, kind, ref_id)
     beats, dropped = SB.validate(x.result, raw, kind, cov)
-    return await _store_storyboard(s, x, beats, missing + dropped, used, cost)
+    beats, dropped2, img_cost = await _images(s, cfg, beats, x.id)
+    return await _store_storyboard(s, x, beats, missing + dropped + dropped2, used, cost + img_cost)
+
+
+async def _images(s: AsyncSession, cfg: LlmSettings, beats: list[dict], ref_id: int) -> tuple[list[dict], list[dict], float]:
+    """Fotos und Personenbilder beschaffen (creator/images.py); schon gefundene Bilder bleiben (PUT ändert sie nicht)."""
+    from app.creator import images as IMG
+
+    todo = [i for i, b in enumerate(beats) if (b.get("block") in ("photo", "portrait") and not b.get("image"))
+            or (b.get("block") == "people" and not all(it.get("image") for it in b.get("items") or []))]
+    if not todo:
+        return beats, [], 0.0
+    x = await s.get(CreatorOutput, ref_id)
+    r = (x.result if x else None) or {}
+    context = " – ".join(t for t in (r.get("title"), r.get("material_title")) if t)
+    done, dropped, cost = await IMG.resolve(s, cfg, [beats[i] for i in todo], ref_id, context=context)
+    await s.commit()  # Buchung der Bildprüfung
+    by_pos = {(b["part"], b.get("word")): b for b in done}
+    out = []
+    for i, b in enumerate(beats):
+        if i in todo:
+            nb = by_pos.get((b["part"], b.get("word")))
+            if nb is None:
+                continue  # kein passendes Foto → Baustein entfällt (Grund in dropped)
+            out.append(nb)
+        else:
+            out.append(b)
+    return out, dropped, cost
 
 
 @router.put("/creator/{cid}/storyboard")
@@ -486,8 +577,10 @@ async def edit_storyboard(cid: int, body: StoryboardEdit, s: AsyncSession = Depe
             raise HTTPException(422, f"Baustein ungültig: {e}") from e
     cov = await SB.coverage_rows(s, x.kind, x.ref_id)
     beats, dropped = SB.validate(x.result, clean, x.kind, cov)
+    beats, dropped2, img_cost = await _images(s, await s.get(LlmSettings, 1), beats, x.id)
+    x = await _output(s, cid)
     old = x.result.get("storyboard") or {}
-    return await _store_storyboard(s, x, beats, dropped, old.get("model"), float(old.get("cost_eur") or 0))
+    return await _store_storyboard(s, x, beats, dropped + dropped2, old.get("model"), float(old.get("cost_eur") or 0) + img_cost)
 
 
 @router.delete("/creator/{cid}/storyboard")
@@ -589,7 +682,7 @@ class CreatorSettings(BaseModel):
     creator_accent: str = Field("#E0A23A", pattern=r"^#[0-9A-Fa-f]{6}$")
     creator_format: Literal["9x16", "4x5", "overlay"] = "9x16"
     creator_tone: Literal["sachlich", "locker", "jung"] = "sachlich"
-    creator_seconds: Literal[30, 60, 90] = 60
+    creator_seconds: int = Field(60, ge=20, le=1500)
     creator_voice: Literal["thorsten", "kerstin"] = "thorsten"
     creator_speech_rate: float = Field(1.0, ge=0.8, le=1.25)
 

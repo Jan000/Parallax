@@ -241,9 +241,12 @@ def _verdict(c: Canvas, s: dict, stand: str | None, title: str, index: int, tota
 
 
 def _bars(c: Canvas, y: int, bars: list[dict], bottom: int) -> int:
+    from app.creator import parties
+
     bars = [b for b in bars if isinstance(b.get("value"), (int, float))][:5]
     if not bars:
         return y
+    bars, is_party = parties.ordered(bars)  # Parteien: reale Sitzordnung und Parteifarben
     row = min(110, (bottom - y) // len(bars))
     if row < 60:
         return y
@@ -256,7 +259,10 @@ def _bars(c: Canvas, y: int, bars: list[dict], bottom: int) -> int:
         shown = str(b.get("shown") or b["value"])
         vw = c.d.textlength(shown, font=f_v) + 20
         bw = max(6, int((c.width - vw) * abs(b["value"]) / vmax))
-        c.d.rounded_rectangle([c.x0, by + c.dy, c.x0 + bw, by + bh + c.dy], radius=6, fill=c.profile.accent)
+        fill = parties.color(str(b.get("label", ""))) if is_party else c.profile.accent
+        dark = is_party and parties.is_dark(fill)
+        c.d.rounded_rectangle([c.x0, by + c.dy, c.x0 + bw, by + bh + c.dy], radius=6, fill=fill,
+                              outline=(205, 205, 212) if dark else None, width=3 if dark else 0)
         c.text((c.x0 + bw + 14, by + bh / 2), shown, f_v, FG, anchor="lm")
         y += row
     return y

@@ -55,7 +55,12 @@ import net.jandev.parallax.data.ServerAuth
 
 private val STATUS_COLOR = mapOf("belegt" to Color(0xFF5DAE6B), "umstritten" to Color(0xFFE0A23A), "unklar" to Color(0xFF9696A0), "meinung" to Color(0xFF788CDC))
 
-/** Creator-Modus: Sprechskript 30/60/90 s, Faktenkarten als Bilder, Quellenblock, Neutralitätscheck eines eigenen Skripts. */
+/** Videolängen (Sekunden): Kurzform für TikTok/Reels/Shorts, ab 3 Minuten Langform mit Kapiteln (YouTube). */
+private val LENGTHS = listOf(30, 60, 90, 180, 300, 600, 900, 1200)
+
+private fun lengthLabel(s: Int) = if (s < 120) "$s s" else "${s / 60} Min"
+
+/** Creator-Modus: Sprechskript von 30 s bis 20 Minuten, Faktenkarten als Bilder, Quellenblock, Neutralitätscheck eines eigenen Skripts. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Unit, initial: CreatorOut? = null) {
@@ -140,12 +145,16 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
         }
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-            Text("Skript, Faktenkarten und Quellen für TikTok, Reels oder Shorts – nur aus belegtem Material, neutral formuliert.",
+            Text("Skript, Faktenkarten und Quellen für Shorts oder lange YouTube-Videos – nur aus belegtem Material, neutral und spannend erzählt.",
                 style = MaterialTheme.typography.bodySmall, color = muted)
             Text("Länge", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(30, 60, 90).forEach { s -> FilterChip(seconds == s, { seconds = s }, label = { Text("$s s") }) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                (LENGTHS + listOf(seconds).filter { it !in LENGTHS }).sorted().forEach { s ->
+                    FilterChip(seconds == s, { seconds = s }, label = { Text(lengthLabel(s)) })
+                }
             }
+            if (seconds >= 150) Text("Langes Video: erst ein Exposé mit Kapiteln, dann jedes Kapitel einzeln – inklusive Auszügen aus den Originalartikeln. Dauert 2–5 Minuten.",
+                style = MaterialTheme.typography.bodySmall, color = muted)
             Text("Ton", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("sachlich" to "Sachlich", "locker" to "Locker", "jung" to "Jung").forEach { (k, l) -> FilterChip(tone == k, { tone = k }, label = { Text(l) }) }
@@ -179,7 +188,10 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                 p == null -> CircularProgressIndicator(Modifier.padding(8.dp))
                 else -> {
                     val sel = selected ?: p.defaultModel
-                    Text("Material: ${p.title} · ${p.sources} Quellen", style = MaterialTheme.typography.bodySmall, color = muted)
+                    Text("Material: ${p.title} · ${p.sources} Quellen" + (if (p.long) " · ${p.chapters} Kapitel geplant" else ""),
+                        style = MaterialTheme.typography.bodySmall, color = muted)
+                    if (p.materialThin) Text("Das Material ist für diese Länge eher dünn – das Video wird vermutlich kürzer (es wird nichts aufgefüllt).",
+                        style = MaterialTheme.typography.bodySmall, color = Color(0xFFE0A23A))
                     p.basis.forEach { b -> CreatorBasisStamp(b) }
                     ModelQuotePicker(p.quotes, sel, p.defaultModel) { selected = it }
                     StartAnalysisButton(p.quotes.firstOrNull { it.model == sel }, p.apiKeyConfigured, busy = busy, verb = "erstellen", busyLabel = "Erstelle …") { override ->
@@ -191,7 +203,8 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                     }
                 }
             }
-            if (busy) Text("Erstelle Skript und Karten … (ca. 30 Sekunden)", style = MaterialTheme.typography.bodySmall, color = muted)
+            if (busy) Text(if (seconds >= 150) "Erstelle Exposé und Kapitel … (2–5 Minuten)" else "Erstelle Skript und Karten … (ca. 30 Sekunden)",
+                style = MaterialTheme.typography.bodySmall, color = muted)
 
             val r = out?.result ?: return@Column
             val o = out!!
@@ -199,7 +212,8 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
             if (r.titleVariants.isNotEmpty()) VariantRow("Andere Titel", r.titleVariants) { v ->
                 save(o.id, editOf(r).copy(title = v, titleVariants = r.titleVariants.map { if (it == v) r.title else it }))
             }
-            Text("${r.words} Wörter · ca. ${r.secondsEst} s · ${modelName(o.model ?: "")} · ${euro(o.costEur + (r.check?.costEur ?: 0.0), 3)}" +
+            Text("${r.words} Wörter · ca. ${if (r.secondsEst >= 120) "${r.secondsEst / 60}:%02d Min".format(r.secondsEst % 60) else "${r.secondsEst} s"}" +
+                (if (r.chapters.isNotEmpty()) " · ${r.chapters.size} Kapitel" else "") + " · ${modelName(o.model ?: "")} · ${euro(o.costEur + (r.check?.costEur ?: 0.0), 3)}" +
                 (if (r.shortened) " · automatisch gekürzt" else ""), style = MaterialTheme.typography.bodySmall, color = muted)
             r.stand?.let { Text("Stand des Materials: ${absoluteTime(it)}", style = MaterialTheme.typography.bodySmall, color = muted) }
             CheckBanner(r.check)
@@ -259,6 +273,13 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                     save(o.id, editOf(r).copy(hook = v, hookVariants = r.hookVariants.map { if (it == v) r.hook else it }))
                 }
                 r.segments.forEachIndexed { i, seg ->
+                    val ch = seg.chapter
+                    if (ch != null && (i == 0 || r.segments[i - 1].chapter != ch)) r.chapters.getOrNull(ch)?.let { c ->
+                        Column(Modifier.padding(top = 10.dp)) {
+                            Text("Kapitel ${ch + 1}: ${c.title}", style = MaterialTheme.typography.titleMedium)
+                            if (c.question.isNotBlank()) Text(c.question, style = MaterialTheme.typography.bodySmall, color = muted)
+                        }
+                    }
                     val chk = r.check?.segments?.getOrNull(i)
                     val src = if (withSources) seg.refs.mapNotNull { r.sources[it]?.name }.distinct().joinToString(", ").takeIf { it.isNotEmpty() }?.let { " [$it]" } ?: "" else ""
                     val acts = (if (chk != null && chk.verdict != "belegt") listOf("belegen" to "Mit Quellen neu belegen") else emptyList()) +
@@ -285,6 +306,8 @@ fun CreatorScreen(vm: AppViewModel, kind: String, refId: Long, onBack: () -> Uni
                 OutlinedButton(onClick = { copy("Skript", script) }) { Text("Kopieren") }
                 OutlinedButton(onClick = { shareText(ctx, r.title, script) }) { Text("Teilen") }
             }
+            if (r.missingChapters.isNotEmpty()) Text("Nicht erzeugt: " + r.missingChapters.joinToString(", "),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             if (r.caveat.isNotBlank()) {
                 Text("Vorsicht: ${r.caveat}", style = MaterialTheme.typography.bodySmall, color = Color(0xFFE0A23A), modifier = Modifier.padding(top = 8.dp))
             }
@@ -413,7 +436,7 @@ private fun CreatorProfileDialog(p: net.jandev.parallax.data.CreatorSettings, on
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("sachlich" to "Sachlich", "locker" to "Locker", "jung" to "Jung").forEach { (k, l) -> FilterChip(tone == k, { tone = k }, label = { Text(l) }) }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf(30, 60, 90).forEach { s -> FilterChip(secs == s, { secs = s }, label = { Text("$s s") }) } }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { LENGTHS.forEach { s -> FilterChip(secs == s, { secs = s }, label = { Text(lengthLabel(s)) }) } }
                 Text("Stimme im animierten Video", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("thorsten" to "Thorsten", "kerstin" to "Kerstin").forEach { (k, l) -> FilterChip(voice == k, { voice = k }, label = { Text(l) }) }

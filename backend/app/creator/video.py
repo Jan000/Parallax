@@ -41,9 +41,10 @@ END_HOLD = 2.2  # Abschlussszene steht nach dem letzten Wort noch so lange
 END_HOLD_VERDICT = 2.5  # zusätzlich, wenn das Urteil den Schluss belegt und die Abschlussszene erst danach kommt
 STORY_MIN_SHOT = 1.6  # Storyboard: kürzeste Einstellung in Sekunden
 STORY_COVER_MIN = 2.2  # Titelszene steht mindestens so lange
+CHAPTER_MIN = 2.6  # Kapiteltafel (lange Videos) steht mindestens so lange
 STORY_TRANSITION = 0.5  # Dauer eines Übergangs
 TRANSITIONS = ("push", "zoom", "wipe", "fade", "iris", "slide", "split")
-RENDER_VERSION = 3  # bei Änderungen am Aussehen erhöhen → vorhandene Videos gelten als veraltet
+RENDER_VERSION = 4  # bei Änderungen am Aussehen erhöhen → vorhandene Videos gelten als veraltet
 NBSP = " "
 
 
@@ -132,7 +133,7 @@ def ease_back(x: float, s: float = 1.7) -> float:
 
 def content_hash(result: dict, profile: cards.Profile, voice: str | None, speed: float, fmt: str = "9x16", story: bool = False) -> str:
     """Fingerabdruck aller Inhalte, die im Video erscheinen (veraltet, sobald sich einer ändert)."""
-    keys = ("title", "hook", "segments", "outro", "cards", "open_points", "verdict", "stand", "sources", "video_cards_manual")
+    keys = ("title", "hook", "segments", "outro", "cards", "open_points", "verdict", "stand", "sources", "video_cards_manual", "chapters")
     data = {k: result.get(k) for k in keys}
     if story:
         data["_story"] = [(result.get("storyboard") or {}).get("beats"), ((result.get("check") or {}).get("beats"))]
@@ -484,6 +485,12 @@ class Video:
         cover = self.slides[0]
         scenes: list[Scene] = []
         for p in self.parts:
+            ch = self._chapter_at(p.key)
+            if ch is not None and p.end - p.start > CHAPTER_MIN + 1.0:
+                scenes.append(Scene("chapter", p.start, p.start + CHAPTER_MIN, [p.key], ch))
+                p_start = p.start + CHAPTER_MIN
+            else:
+                p_start = p.start
             if p.key == "hook":
                 sc = Scene("cover", p.start, p.end, [p.key], cover)
             elif p.key == "outro" and verdict is not None:
@@ -498,16 +505,16 @@ class Video:
                     scenes[-1].part_keys.append(p.key)
                     scenes[-1].end = p.end
                     continue
-                sc = Scene("fact", p.start, p.end, [p.key], facts[p.card - 1])
+                sc = Scene("fact", p_start, p.end, [p.key], facts[p.card - 1])
             elif verdict is not None:
-                sc = Scene("verdict", p.start, p.end, [p.key], verdict)
+                sc = Scene("verdict", p_start, p.end, [p.key], verdict)
                 verdict = None
             else:
                 if scenes and scenes[-1].kind == "caption":
                     scenes[-1].part_keys.append(p.key)
                     scenes[-1].end = p.end
                     continue
-                sc = Scene("caption", p.start, p.end, [p.key], subtitles=False)
+                sc = Scene("caption", p_start, p.end, [p.key], subtitles=False)
             scenes.append(sc)
         if not scenes:
             scenes.append(Scene("end", 0, 0, [], {}))
@@ -517,6 +524,18 @@ class Video:
             sc.start = 0.0 if k == 0 else starts[k] - PART_PAUSE / 2
             sc.end = starts[k + 1] - PART_PAUSE / 2 if k + 1 < len(scenes) else self.duration
         return scenes
+
+    def _chapter_at(self, key: str) -> dict | None:
+        """Beginnt mit diesem Abschnitt ein neues Kapitel (lange Videos)? → Daten der Kapiteltafel."""
+        chs = self.r.get("chapters") or []
+        if len(chs) < 2 or not key.startswith("seg"):
+            return None
+        segs = self.r.get("segments") or []
+        i = int(key[3:])
+        c = segs[i].get("chapter") if i < len(segs) else None
+        if not isinstance(c, int) or c >= len(chs) or (i > 0 and segs[i - 1].get("chapter") == c):
+            return None
+        return {"n": c + 1, "total": len(chs), "title": chs[c].get("title", ""), "question": chs[c].get("question", "")}
 
     def _story_scenes(self, beats: list[dict]) -> list[Scene]:
         """Storyboard-Modus: je Abschnitt eine Grundeinstellung (Titel, Karte, große Untertitel oder Abschluss), dazu die
@@ -542,11 +561,12 @@ class Video:
                 shots.append(sc)
                 return
             prev = shots[-1]
-            if prev.kind == "cover":
-                if sc.start - prev.start >= STORY_COVER_MIN:
+            if prev.kind in ("cover", "chapter"):
+                least = STORY_COVER_MIN if prev.kind == "cover" else CHAPTER_MIN
+                if sc.start - prev.start >= least:
                     shots.append(sc)
-                elif beat and prev.start + STORY_COVER_MIN < sc.end - 1.2:
-                    sc.start = prev.start + STORY_COVER_MIN
+                elif (beat or prev.kind == "chapter") and prev.start + least < sc.end - 1.2:
+                    sc.start = prev.start + least
                     shots.append(sc)
                 return
             if sc.start - prev.start >= STORY_MIN_SHOT:
@@ -563,6 +583,9 @@ class Video:
         for p in self.parts:
             own = sorted(by_part.get(p.key, []), key=lambda x: x[1].get("word", 0))
             first_at_zero = own and own[0][1].get("word", 0) == 0 and p.key != "hook"
+            ch = self._chapter_at(p.key)
+            if ch is not None:
+                add(Scene("chapter", p.start, p.end, [p.key], {**ch, "_transition": "wipe"}), beat=True)
             if p.key == "hook":
                 add(Scene("cover", p.start, p.end, [p.key], self.slides[0]))
             elif not first_at_zero:
@@ -602,6 +625,8 @@ class Video:
         for k, sc in enumerate(shots):
             sc.start = 0.0 if k == 0 else sc.start
             sc.end = shots[k + 1].start if k + 1 < len(shots) else self.duration
+            if sc.kind == "beat":
+                sc.data["_dur"] = sc.end - sc.start  # für Kamerafahrten über die ganze Einstellung (Fotos)
         return shots
 
     def scene_at(self, t: float) -> tuple[int, Scene]:
@@ -739,7 +764,8 @@ class Video:
             return kind
         blk = sc.data.get("block") if sc.kind == "beat" else sc.kind
         by_block = {"map": "zoom", "kinetic": "slide", "number": "iris", "compare": "iris", "donut": "iris", "headlines": "push",
-                    "highlight": "push", "end": "slide", "verdict": "zoom", "cover": "slide"}
+                    "highlight": "push", "end": "slide", "verdict": "zoom", "cover": "slide", "photo": "zoom", "portrait": "push",
+                    "chapter": "wipe"}
         return by_block.get(blk) or ("push", "wipe", "split", "slide")[k % 4]
 
     def _background(self, P: Painter, t: float, k: float) -> None:
@@ -786,6 +812,49 @@ class Video:
 
     def _progress(self, P: Painter, t: float) -> None:
         P.rrect(0, 0, self.W * clamp(t / self.speech_end), self.g.u(8), 0, self.accent, 0.9)
+        # Kapitelmarken (lange Videos): kleine Lücken im Balken
+        for sc in self.scenes:
+            if sc.kind == "chapter" and sc.start > 0:
+                x = self.W * clamp(sc.start / self.speech_end)
+                P.rrect(x - self.g.u(3), 0, self.g.u(6), self.g.u(8), 0, cards.BG, 0.9)
+
+    def chapter_times(self) -> list[tuple[float, str]]:
+        """(Startzeit, Titel) je Kapiteltafel – für YouTube-Kapitelmarken mit echten Zeiten."""
+        return [(sc.start, sc.data.get("title", "")) for sc in self.scenes if sc.kind == "chapter"]
+
+    def _chapter(self, P: Painter, sc: Scene, local: float, t: float) -> None:
+        """Kapiteltafel: „KAPITEL 2 / 6“ als Etikett, große Kapitelnummer als Kontur im Hintergrund, Titel steigt aus
+        Masken, darunter die Frage des Kapitels; eine Akzentlinie zieht sich durch das Bild."""
+        from app.creator import blocks
+
+        g = self.g
+        d = sc.data
+        key = ("chapter", d.get("n"))
+        if key not in self._layout_cache:
+            room = g.cb - g.ct
+            f, lines, lh = fit(self.fonts, "display", d.get("title", ""), g.cw, room * 0.4, (120, 108, 96, 86, 76, 68, 60))
+            qf, ql, qlh = fit(self.fonts, "semi", d.get("question", ""), g.cw, room * 0.25, (46, 42, 38, 34)) if d.get("question") else (None, [], 0)
+            chip_h = g.u(90)
+            block = chip_h + len(lines) * lh + (g.u(50) + len(ql) * qlh if ql else 0)
+            y0 = g.ct + (room - block) / 2 + chip_h
+            title = place(f, lines, g.x0, y0 + f.getSize() * 0.95, lh)
+            q = place(qf, ql, g.x0, y0 + len(lines) * lh + g.u(50) + qf.getSize(), qlh) if ql else []
+            self._layout_cache[key] = (f, title, qf, q, y0, chip_h)
+        f, title, qf, q, y0, chip_h = self._layout_cache[key]
+        blocks._grid(self, P, ease_out(prog(local, 0, 0.6)))
+        big = self.fonts.get("display", 520 if g.h > g.w else 440)
+        num = str(d.get("n", ""))
+        e = ease_out(prog(local, 0.0, 0.9))
+        stroke = P.skia.Paint(AntiAlias=True, Color=P.color(self.accent, 0.22 * e), Style=P.skia.Paint.kStroke_Style, StrokeWidth=g.u(4))
+        P.c.drawString(num, g.x1 - big.measureText(num) + g.u(30) * (1 - e), g.ct + big.getSize() * 0.85, big, stroke)
+        label = f"KAPITEL {d.get('n')}" + (f" / {d.get('total')}" if d.get("total") else "")
+        P.chip(label, g.x0, y0 - chip_h, self.accent, cards.BG, 34, a=prog(local, 0.1, 0.15), scale=max(0.01, ease_back(prog(local, 0.1, 0.4))))
+        for pw in title:
+            blocks.rise(P, pw, f, cards.FG, prog(local, 0.25 + pw.i * 0.06, 0.45))
+        u = ease_in_out(prog(local, 0.2, 0.9))
+        P.rrect(0, y0 - chip_h - g.u(40), g.w * u, g.u(3), 0, self.accent, 0.5)
+        for pw in q:
+            blocks.rise(P, pw, qf, cards.MUTED, prog(local, 0.7 + pw.i * 0.03, 0.4))
 
     def _header(self, P: Painter, t: float) -> None:
         g = self.g
@@ -959,7 +1028,9 @@ class Video:
         """Balken wachsen gestaffelt; lange Bezeichnungen stehen über dem Balken."""
         g = self.g
         u = g.u
-        bars = L["bars"]
+        from app.creator import parties
+
+        bars, is_party = parties.ordered(L["bars"])
         vals = [abs(float(b.get("value") or 0)) for b in bars]
         mx = max(vals) or 1
         lf = self.fonts.get("semi", 34)
@@ -982,13 +1053,17 @@ class Video:
                 P.text(lab, g.x0, y + u(12) + bh / 2 + lf.getSize() * 0.36, lf, cards.FG, a)
             P.rrect(g.x0 + label_w, y + u(12), track, bh, u(12), cards.LINE, 0.5 * a)
             bw = max(u(14), track * vals[n] / mx) * e
-            P.rrect(g.x0 + label_w, y + u(12), bw, bh, u(12), self.accent, a)
+            fill = parties.color(str(b.get("label", ""))) if is_party else self.accent
+            P.rrect(g.x0 + label_w, y + u(12), bw, bh, u(12), fill, a)
+            if is_party and parties.is_dark(fill):
+                P.rrect(g.x0 + label_w, y + u(12), bw, bh, u(12), (205, 205, 212), 0.7 * a, stroke=u(3))
             v = float(b.get("value") or 0)
             shown = nb(str(b.get("shown") or fmt_num(v, 0 if v.is_integer() else 1, True)))
             sw = vf.measureText(shown)
             inside = bw - sw - u(24) > 0
             x = g.x0 + label_w + (bw - sw - u(16) if inside else bw + u(14))
-            P.text(shown, x, y + u(12) + bh / 2 + vf.getSize() * 0.36, vf, cards.BG if inside else cards.FG, prog(local, 0.75 + n * 0.15, 0.3))
+            ink = cards.FG if is_party and parties.is_dark(fill) else cards.BG
+            P.text(shown, x, y + u(12) + bh / 2 + vf.getSize() * 0.36, vf, ink if inside else cards.FG, prog(local, 0.75 + n * 0.15, 0.3))
 
     def _caption(self, P: Painter, sc: Scene, local: float, t: float) -> None:
         """Arbeitstitel als Kontext oben, darunter große Untertitel Wort für Wort, unten die Quellen des Abschnitts."""
@@ -1239,7 +1314,7 @@ def poster(result: dict, profile: cards.Profile, t: float | None = None, fmt: st
 
 def scene_list(vid: Video) -> list[dict]:
     """Szenen mit ihren Abschnitten für den Skript-Editor (Reihenfolge wie im Video)."""
-    names = {"cover": "Titel", "fact": "Faktenkarte", "caption": "Großer Text", "verdict": "Urteil", "end": "Abschluss"}
+    names = {"cover": "Titel", "fact": "Faktenkarte", "caption": "Großer Text", "verdict": "Urteil", "end": "Abschluss", "chapter": "Kapitel"}
     from app.creator.storyboard import BLOCK_LABELS
 
     out = []

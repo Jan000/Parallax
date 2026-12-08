@@ -305,13 +305,13 @@ fun VideoScriptEditor(
 
     fun body() = CreatorEditIn(
         title = title.trim(), hook = hook.trim(), outro = outro.trim(),
-        segments = r.segments.mapIndexed { i, s -> CreatorSegmentIn(segText[i].trim(), s.refs, segCard[i]) },
+        segments = r.segments.mapIndexed { i, s -> CreatorSegmentIn(segText[i].trim(), s.refs, segCard[i], s.chapter) },
         cards = r.cards.mapIndexed { i, c -> CreatorCardIn(cText[i].trim(), c.status, cBy[i].trim(), c.refs, cBig[i].trim(), cBars[i]) },
         openPoints = points.lines().map { it.trim().trimStart('•', '-', ' ') }.filter { it.isNotEmpty() }.take(3),
         hashtags = r.hashtags, hookVariants = r.hookVariants, titleVariants = r.titleVariants,
         verdictClaim = if (r.verdict != null) claim.trim() else null,
         verdictSummary = if (r.verdict != null) summary.trim() else null,
-        videoCardsManual = true,
+        videoCardsManual = true, chapters = null,
     )
     fun save(close: Boolean) = scope.launch {
         if (segText.any { it.isBlank() } || cText.any { it.isBlank() }) {
@@ -439,7 +439,7 @@ fun VideoScriptEditor(
     }
 }
 
-private val ADDABLE = listOf("kinetic", "number", "compare", "bars", "line", "donut", "icons", "parliament", "steps", "timeline", "people",
+private val ADDABLE = listOf("photo", "portrait", "kinetic", "number", "compare", "bars", "line", "donut", "icons", "parliament", "steps", "timeline", "people",
     "quote", "highlight", "headlines", "map", "versus", "bubbles", "coverage", "card")
 
 private fun partRefs(r: CreatorResult, key: String): List<String> =
@@ -466,6 +466,26 @@ private fun BeatFields(b: CreatorBeat, labels: Map<String, String>, r: CreatorRe
             OutlinedTextField(b.title, { onChange(b.copy(title = it.take(60))) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Überschrift (optional)") })
         when (blk) {
             "kinetic" -> OutlinedTextField(b.text, { onChange(b.copy(text = it)) }, Modifier.fillMaxWidth(), label = { Text("Kernsatz (wörtlich aus dem Abschnitt)") })
+            "photo" -> {
+                OutlinedTextField(b.label, { onChange(b.copy(label = it.take(70), image = null)) }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Bildunterschrift (was sicher zu sehen ist)") })
+                OutlinedTextField(b.query, { onChange(b.copy(query = it.take(80), image = null)) }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Suchbegriffe (am besten Englisch)") })
+                b.image?.let { img ->
+                    val t = (img["title"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: ""
+                    val who = (img["author"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: ""
+                    val lic = (img["license"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: ""
+                    Text("Foto: $t – $who, $lic", style = MaterialTheme.typography.bodySmall, color = muted)
+                } ?: Text("Foto wird beim Speichern gesucht (Wikimedia Commons) und geprüft.", style = MaterialTheme.typography.bodySmall, color = muted)
+            }
+            "portrait" -> {
+                OutlinedTextField(b.label, { onChange(b.copy(label = it, image = null)) }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Name (wie im Material)") })
+                OutlinedTextField(b.text, { onChange(b.copy(text = it.take(60))) }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Funktion / Partei") })
+                Text(if (b.image != null) "Foto aus Wikidata/Wikimedia Commons (Nachweis im Video)" else "Ohne Foto: Monogramm",
+                    style = MaterialTheme.typography.bodySmall, color = muted)
+            }
             "quote" -> {
                 OutlinedTextField(b.text, { onChange(b.copy(text = it)) }, Modifier.fillMaxWidth(), label = { Text("Zitat (wörtlich aus dem Material)") })
                 OutlinedTextField(b.by, { onChange(b.copy(by = it)) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Wer sagt das? (Name, Funktion)") })
@@ -513,7 +533,7 @@ private fun BeatFields(b: CreatorBeat, labels: Map<String, String>, r: CreatorRe
             b.items.forEachIndexed { ii, it ->
                 fun set(n: CreatorItem) = onChange(b.copy(items = b.items.toMutableList().also { l -> l[ii] = n }))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(it.label, { v -> set(it.copy(label = v)) }, Modifier.weight(1.2f), singleLine = itemKind != "label" && blk != "people",
+                    OutlinedTextField(it.label, { v -> set(it.copy(label = v, image = if (v == it.label) it.image else null)) }, Modifier.weight(1.2f), singleLine = itemKind != "label" && blk != "people",
                         label = { Text(when (blk) { "timeline" -> "Datum"; "bubbles" -> "Bubble"; "steps" -> "Schritt ${ii + 1}"; "people" -> "Name"; "map" -> "Weitere Region"; else -> "Bezeichnung" }) })
                     when (itemKind) {
                         "num" -> {
@@ -528,7 +548,7 @@ private fun BeatFields(b: CreatorBeat, labels: Map<String, String>, r: CreatorRe
             }
             TextButton(onClick = { onChange(b.copy(items = b.items + CreatorItem())) }) { Text("+ Eintrag") }
         }
-        if (blk !in setOf("kinetic", "card", "coverage", "verdict")) {
+        if (blk !in setOf("kinetic", "card", "coverage", "verdict", "photo")) {
             OutlinedTextField(b.refs.joinToString(", "), { v -> onChange(b.copy(refs = v.split(",").map { it.trim() }.filter { it.isNotEmpty() })) },
                 Modifier.fillMaxWidth(), singleLine = true, label = { Text("Quellen (S-IDs, z. B. S1, S3)") },
                 supportingText = { Text(b.refs.mapNotNull { r.sources[it]?.name }.distinct().joinToString(", ").ifEmpty { "Ohne Quelle wird der Baustein verworfen" }) })

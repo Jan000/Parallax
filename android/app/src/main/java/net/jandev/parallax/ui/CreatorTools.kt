@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import kotlinx.coroutines.launch
 import net.jandev.parallax.data.CreatorCardIn
+import net.jandev.parallax.data.CreatorChapterIn
 import net.jandev.parallax.data.CreatorEditIn
 import net.jandev.parallax.data.CreatorResult
 import net.jandev.parallax.data.CreatorSegmentIn
@@ -70,12 +71,13 @@ fun CreatorEditor(r: CreatorResult, busy: Boolean, onCancel: () -> Unit, onSave:
     var hook by remember { mutableStateOf(r.hook) }
     var outro by remember { mutableStateOf(r.outro) }
     // Abschnitte mit Quellen; neue (eigene) Abschnitte haben keine Quellen – die Prüfung sucht dann im gesamten Material
-    val segs = remember { mutableStateListOf(*r.segments.map { CreatorSegmentIn(it.text, it.refs, it.card) }.toTypedArray()) }
+    val segs = remember { mutableStateListOf(*r.segments.map { CreatorSegmentIn(it.text, it.refs, it.card, it.chapter) }.toTypedArray()) }
     val cardTexts = remember { mutableStateListOf(*r.cards.map { it.text }.toTypedArray()) }
     val cardBig = remember { mutableStateListOf(*r.cards.map { it.big }.toTypedArray()) }
     val cardStatus = remember { mutableStateListOf(*r.cards.map { it.status }.toTypedArray()) }
     val cardBy = remember { mutableStateListOf(*r.cards.map { it.by }.toTypedArray()) }
     var points by remember { mutableStateOf(r.openPoints.joinToString("\n")) }
+    val chTitles = remember { mutableStateListOf(*r.chapters.map { it.title }.toTypedArray()) }
     val words = (listOf(hook, outro) + segs.map { it.text }).sumOf { t -> t.split(Regex("\\s+")).count { it.isNotBlank() } }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -83,6 +85,12 @@ fun CreatorEditor(r: CreatorResult, busy: Boolean, onCancel: () -> Unit, onSave:
         OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Titel") })
         OutlinedTextField(hook, { hook = it }, Modifier.fillMaxWidth(), label = { Text("Einstieg") })
         segs.forEachIndexed { i, s ->
+            // Langform: Kapiteltitel vor dem ersten Abschnitt des Kapitels (wird im Video eingeblendet)
+            val ch = s.chapter
+            if (ch != null && ch < chTitles.size && (i == 0 || segs[i - 1].chapter != ch)) {
+                OutlinedTextField(chTitles[ch], { chTitles[ch] = it }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                    label = { Text("Kapitel ${ch + 1}") }, singleLine = true, textStyle = MaterialTheme.typography.titleMedium)
+            }
             val refs = s.refs.mapNotNull { r.sources[it]?.name }.distinct()
             OutlinedTextField(s.text, { segs[i] = s.copy(text = it) }, Modifier.fillMaxWidth(), label = { Text("Abschnitt ${i + 1}") },
                 supportingText = { Text(if (refs.isNotEmpty()) "Quellen: " + refs.joinToString(", ") else "Eigener Abschnitt – Prüfung sucht die Quelle im Material") },
@@ -92,7 +100,7 @@ fun CreatorEditor(r: CreatorResult, busy: Boolean, onCancel: () -> Unit, onSave:
                     }
                 })
         }
-        OutlinedButton(onClick = { segs.add(CreatorSegmentIn("", emptyList(), null)) }) { Text("+ Abschnitt hinzufügen") }
+        OutlinedButton(onClick = { segs.add(CreatorSegmentIn("", emptyList(), null, segs.lastOrNull()?.chapter)) }) { Text("+ Abschnitt hinzufügen") }
         OutlinedTextField(outro, { outro = it }, Modifier.fillMaxWidth(), label = { Text("Schluss") })
         SectionLabel("Kartentexte")
         r.cards.forEachIndexed { i, _ ->
@@ -121,6 +129,9 @@ fun CreatorEditor(r: CreatorResult, busy: Boolean, onCancel: () -> Unit, onSave:
                     openPoints = points.lines().map { it.trim().trimStart('•', '-', ' ') }.filter { it.isNotEmpty() }.take(3),
                     hashtags = r.hashtags, hookVariants = r.hookVariants, titleVariants = r.titleVariants,
                     verdictClaim = null, verdictSummary = null, videoCardsManual = null,
+                    chapters = if (r.chapters.isEmpty()) null else r.chapters.mapIndexed { i, c ->
+                        CreatorChapterIn(chTitles.getOrNull(i)?.trim()?.ifEmpty { null } ?: c.title, c.question)
+                    },
                 ))
             }) { Text(if (busy) "Speichere …" else "Speichern") }
             OutlinedButton(onClick = onCancel, enabled = !busy) { Text("Abbrechen") }
@@ -133,10 +144,10 @@ fun CreatorEditor(r: CreatorResult, busy: Boolean, onCancel: () -> Unit, onSave:
 /** Aktuelle Fassung als Bearbeitungs-Anfrage (für kleine Änderungen wie das Übernehmen einer Variante). */
 fun editOf(r: CreatorResult) = CreatorEditIn(
     title = r.title, hook = r.hook, outro = r.outro,
-    segments = r.segments.map { CreatorSegmentIn(it.text, it.refs, it.card) },
+    segments = r.segments.map { CreatorSegmentIn(it.text, it.refs, it.card, it.chapter) },
     cards = r.cards.map { CreatorCardIn(it.text, it.status, it.by, it.refs, it.big, it.bars) },
     openPoints = r.openPoints, hashtags = r.hashtags, hookVariants = r.hookVariants, titleVariants = r.titleVariants,
-    verdictClaim = null, verdictSummary = null, videoCardsManual = null,
+    verdictClaim = null, verdictSummary = null, videoCardsManual = null, chapters = null,
 )
 
 // ---------------------------------------------------------------- Ablaufplan

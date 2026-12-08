@@ -99,6 +99,22 @@ async def _blocked(s: AsyncSession, model: str, purpose: str, ref_id: int | None
     return CallResult("blocked", None, detail=reason, usage_id=row.id)
 
 
+IMAGE_TOKENS = 450  # Schätzung je Bild mit ~512 px Kantenlänge
+
+
+def _content(user: str, cache_prefix: str | None, images: list[bytes] | None):
+    if not cache_prefix and not images:
+        return user
+    import base64
+
+    blocks: list[dict] = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(b).decode()}}
+                          for b in images or []]
+    if cache_prefix:
+        blocks.append({"type": "text", "text": cache_prefix, "cache_control": {"type": "ephemeral"}})
+    blocks.append({"type": "text", "text": user})
+    return blocks
+
+
 async def structured_call(
     s: AsyncSession,
     cfg: LlmSettings,
@@ -115,15 +131,18 @@ async def structured_call(
     expected_output_tokens: int = EXPECTED_OUTPUT_TOKENS,
     budget_mode: Literal["auto", "enforce", "ignore"] = "auto",
     cache_prefix: str | None = None,
+    images: list[bytes] | None = None,
 ) -> CallResult[T]:
     """budget_mode: auto = Modellwahl per Budget-Guard (Hintergrundjobs); enforce = gewähltes Modell, Budget-Cap gilt;
     ignore = gewähltes Modell, nur das Guthaben wird geprüft (bewusst bestätigte manuelle Analysen).
     cache_prefix: gemeinsamer Anfang der Nutzernachricht, der in mehreren Aufrufen gleich bleibt (z. B. Quelltexte der
     Belegprüfung über mehrere Blöcke) – wird mit cache_control markiert; Folgeaufrufe lesen ihn für 0,1 × Eingabepreis.
-    Kostenschätzungen rechnen konservativ mit vollem Preis."""
+    Kostenschätzungen rechnen konservativ mit vollem Preis.
+    images: JPEG-Bilder, die vor dem Text mitgeschickt werden (z. B. Bildauswahl im Creator-Modus); Schätzung je Bild
+    IMAGE_TOKENS."""
     full_user = (cache_prefix + "\n\n" + user) if cache_prefix else user
-    exact = None if dry_run else await count_input_tokens(model or cfg.primary_model, system, full_user, schema)
-    in_tokens = exact or rough_input_tokens(system, full_user)
+    exact = None if dry_run or images else await count_input_tokens(model or cfg.primary_model, system, full_user, schema)
+    in_tokens = (exact or rough_input_tokens(system, full_user)) + IMAGE_TOKENS * len(images or [])
     state = await budget_state(s, cfg)
     if budget_mode == "ignore" and model is None:
         model = cfg.primary_model  # bewusst bestätigt: Standardmodell ohne Budget-Guard
@@ -158,10 +177,7 @@ async def structured_call(
         model=model,
         max_tokens=max_tokens,
         system=system,
-        messages=[{"role": "user", "content": user if not cache_prefix else [
-            {"type": "text", "text": cache_prefix, "cache_control": {"type": "ephemeral"}},
-            {"type": "text", "text": user},
-        ]}],
+        messages=[{"role": "user", "content": _content(user, cache_prefix, images)}],
         output_format=schema,
         output_config={"effort": effort or cfg.effort},
         # Zusammenfassung des Denkprozesses mitstreamen (Fortschrittsanzeige); kostet nichts extra –

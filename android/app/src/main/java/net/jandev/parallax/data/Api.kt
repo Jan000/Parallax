@@ -45,8 +45,11 @@ class Api(private val baseUrl: String, private val token: String) {
         return b.build()
     }
 
-    private suspend fun call(req: Request): String = withContext(Dispatchers.IO) {
-        client.newCall(req.newBuilder().header("Authorization", "Bearer $token").build()).execute().use { r ->
+    /** Für lange KI-Aufrufe (Langform-Skript mit Kapiteln, Storyboard langer Videos): bis zu 15 Minuten auf die Antwort warten. */
+    private val slowClient by lazy { client.newBuilder().readTimeout(15, TimeUnit.MINUTES).build() }
+
+    private suspend fun call(req: Request, slow: Boolean = false): String = withContext(Dispatchers.IO) {
+        (if (slow) slowClient else client).newCall(req.newBuilder().header("Authorization", "Bearer $token").build()).execute().use { r ->
             val body = r.body.string()
             if (!r.isSuccessful) throw ApiException(r.code, errorMessage(r.code, body))
             body
@@ -114,7 +117,7 @@ class Api(private val baseUrl: String, private val token: String) {
 
     suspend fun explain(b: ExplainIn): ExplainOut = post("/explain", b)
     suspend fun creatorPreview(b: CreatorIn): CreatorPreview = post("/creator/preview", b)
-    suspend fun creatorCreate(b: CreatorIn): CreatorOut = post("/creator", b)
+    suspend fun creatorCreate(b: CreatorIn): CreatorOut = post("/creator", b, slow = true)
     suspend fun creatorGet(id: Long): CreatorOut = get("/creator/$id")
     suspend fun creatorOverview(): List<CreatorSummary> = get("/creator/overview")
     suspend fun creatorRevise(id: Long, b: CreatorReviseIn): CreatorOut = post("/creator/$id/revise", b)
@@ -131,7 +134,7 @@ class Api(private val baseUrl: String, private val token: String) {
         get("/creator/$id/video/scenes", mapOf("fmt" to fmt, "story" to story.toString()))
     suspend fun creatorStoryboard(id: Long): CreatorStoryboard = get("/creator/$id/storyboard")
     suspend fun creatorStoryboardMake(id: Long, model: String?, override: Boolean): CreatorStoryboard =
-        post("/creator/$id/storyboard", CreatorStoryboardIn(model, override))
+        post("/creator/$id/storyboard", CreatorStoryboardIn(model, override), slow = true)
     suspend fun creatorStoryboardSave(id: Long, beats: List<CreatorBeat>): CreatorStoryboard =
         put("/creator/$id/storyboard", CreatorStoryboardEdit(beats.map { it.copy(check = null) }))
     suspend fun creatorStoryboardDelete(id: Long) = send("DELETE", "/creator/$id/storyboard")
@@ -186,9 +189,9 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun storyPreview(id: Long, maxArticles: Int? = null): StoryPreview =
         get("/stories/$id/analyze/preview", mapOf("max_articles" to maxArticles?.toString()))
 
-    private suspend inline fun <reified B, reified T> post(path: String, body: B): T {
+    private suspend inline fun <reified B, reified T> post(path: String, body: B, slow: Boolean = false): T {
         val json = ApiJson.encodeToString(body).toRequestBody("application/json".toMediaType())
-        return ApiJson.decodeFromString(call(Request.Builder().url(url(path)).post(json).build()))
+        return ApiJson.decodeFromString(call(Request.Builder().url(url(path)).post(json).build(), slow))
     }
 
     private suspend fun send(method: String, path: String) {
