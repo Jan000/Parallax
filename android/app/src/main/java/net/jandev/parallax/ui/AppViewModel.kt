@@ -56,10 +56,10 @@ sealed interface Load<out T> {
 }
 
 /**
- * Wie das Standard-`runCatching`, gibt Abbrüche aber weiter: Verlässt ein Bildschirm die Komposition oder startet ein
+ * Wie `runCatching`, gibt Abbrüche aber weiter: Verlässt ein Bildschirm die Komposition oder startet ein
  * Effekt mit neuem Schlüssel neu, darf der Abbruch nicht als Fehler („coroutine was canceled …“) angezeigt werden.
  */
-private inline fun <R> runCatching(block: () -> R): Result<R> =
+private inline fun <R> attempt(block: () -> R): Result<R> =
     try { Result.success(block()) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { Result.failure(e) }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -101,7 +101,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveServer(cfg: ServerConfig) = viewModelScope.launch { prefs.save(cfg) }
 
-    suspend fun testServer(cfg: ServerConfig): String = runCatching {
+    suspend fun testServer(cfg: ServerConfig): String = attempt {
         val a = Api(cfg.url, cfg.token)
         if (!a.health()) return "Server nicht erreichbar"
         a.bubbles()
@@ -109,7 +109,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }.getOrElse { "Fehler: ${it.message}" }
 
     private suspend fun loadBubbles() {
-        runCatching { api?.bubbles() }.getOrNull()?.let { _bubbles.value = it }
+        attempt { api?.bubbles() }.getOrNull()?.let { _bubbles.value = it }
     }
 
     fun setFilter(filter: String) {
@@ -136,7 +136,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             // „Alle“ ohne Suche: nur Storys ab 3 Quellen (Einzel-/Zweiermeldungen stehen im Überblick bei ihren Themen)
             val minSources = if (st.filter == "all" && st.query.isBlank()) ALL_MIN_SOURCES else null
-            runCatching { a.stories(st.filter, st.cursor, st.query, minSources) }
+            attempt { a.stories(st.filter, st.cursor, st.query, minSources) }
                 .onSuccess { page ->
                     _feed.update {
                         it.copy(
@@ -155,21 +155,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _story.value = Load.Loading
         val a = api ?: return
         viewModelScope.launch {
-            _story.value = runCatching { Load.Ok(a.story(id)) }.getOrElse { Load.Err(it.message ?: "Fehler") }
+            _story.value = attempt { Load.Ok(a.story(id)) }.getOrElse { Load.Err(it.message ?: "Fehler") }
         }
     }
 
     fun loadSources() {
         val a = api ?: return
         viewModelScope.launch {
-            _sources.value = runCatching { Load.Ok(a.sources()) }.getOrElse { Load.Err(it.message ?: "Fehler") }
+            _sources.value = attempt { Load.Ok(a.sources()) }.getOrElse { Load.Err(it.message ?: "Fehler") }
         }
     }
 
     fun toggleSource(src: Source) {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.setSourceActive(src.id, !src.active) }.onSuccess { upd ->
+            attempt { a.setSourceActive(src.id, !src.active) }.onSuccess { upd ->
                 val cur = (_sources.value as? Load.Ok)?.value ?: return@onSuccess
                 _sources.value = Load.Ok(cur.map { if (it.id == upd.id) upd else it })
             }
@@ -179,7 +179,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun updateSource(src: Source, p: net.jandev.parallax.data.SourcePatch) {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.patchSource(src.id, p) }.onSuccess { upd ->
+            attempt { a.patchSource(src.id, p) }.onSuccess { upd ->
                 val cur = (_sources.value as? Load.Ok)?.value ?: return@onSuccess
                 _sources.value = Load.Ok(cur.map { if (it.id == upd.id) upd else it })
             }
@@ -189,7 +189,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteSource(src: Source) {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.deleteSource(src.id) }.onSuccess {
+            attempt { a.deleteSource(src.id) }.onSuccess {
                 val cur = (_sources.value as? Load.Ok)?.value ?: return@onSuccess
                 _sources.value = Load.Ok(cur.filter { it.id != src.id })
             }
@@ -197,10 +197,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun discoverSource(url: String): Result<net.jandev.parallax.data.SourceDiscovery> =
-        runCatching { api!!.discoverSource(url) }
+        attempt { api!!.discoverSource(url) }
 
     suspend fun addSource(r: net.jandev.parallax.data.AddSourceRequest): Result<Source> =
-        runCatching { api!!.addSource(r) }.onSuccess { loadSources() }
+        attempt { api!!.addSource(r) }.onSuccess { loadSources() }
 
     // ---------- Medien & YouTube ----------
     private val _media = MutableStateFlow<Load<net.jandev.parallax.data.MediaSettings>>(Load.Loading)
@@ -208,25 +208,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadMedia() {
         val a = api ?: return
-        viewModelScope.launch { _media.value = runCatching { Load.Ok(a.mediaSettings()) }.getOrElse { Load.Err(it.message ?: "Fehler") } }
+        viewModelScope.launch { _media.value = attempt { Load.Ok(a.mediaSettings()) }.getOrElse { Load.Err(it.message ?: "Fehler") } }
     }
 
     fun saveMedia(u: net.jandev.parallax.data.MediaSettingsUpdate) {
         val a = api ?: return
-        viewModelScope.launch { runCatching { a.saveMediaSettings(u) }.onSuccess { _media.value = Load.Ok(it) } }
+        viewModelScope.launch { attempt { a.saveMediaSettings(u) }.onSuccess { _media.value = Load.Ok(it) } }
     }
 
     val showImages: StateFlow<Boolean> = prefs.showImages.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, true)
     fun setShowImages(v: Boolean) = viewModelScope.launch { prefs.setShowImages(v) }
 
-    suspend fun articleText(id: Long): Result<net.jandev.parallax.data.ArticleText> = runCatching { api!!.articleText(id) }
+    suspend fun articleText(id: Long): Result<net.jandev.parallax.data.ArticleText> = attempt { api!!.articleText(id) }
 
     suspend fun uploadYoutubeCookies(txt: String): Result<net.jandev.parallax.data.CookieResult> =
-        runCatching { api!!.uploadYoutubeCookies(txt) }.also { loadMedia() }
+        attempt { api!!.uploadYoutubeCookies(txt) }.also { loadMedia() }
 
     fun deleteYoutubeCookies() {
         val a = api ?: return
-        viewModelScope.launch { runCatching { a.deleteYoutubeCookies() }; loadMedia() }
+        viewModelScope.launch { attempt { a.deleteYoutubeCookies() }; loadMedia() }
     }
 
     // ---------- LLM & Budget ----------
@@ -244,20 +244,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadAutoStatus() {
         val a = api ?: return
-        viewModelScope.launch { runCatching { a.autoStatus() }.onSuccess { _autoStatus.value = it } }
+        viewModelScope.launch { attempt { a.autoStatus() }.onSuccess { _autoStatus.value = it } }
     }
 
     fun loadLlm() {
         loadAutoStatus()
         val a = api ?: return
         viewModelScope.launch {
-            _llm.value = runCatching { Load.Ok(a.llmSettings() to a.models()) }.getOrElse { Load.Err(it.message ?: "Fehler") }
+            _llm.value = attempt { Load.Ok(a.llmSettings() to a.models()) }.getOrElse { Load.Err(it.message ?: "Fehler") }
         }
     }
 
     suspend fun saveLlm(cfg: LlmSettings): String {
         val a = api ?: return "Kein Server"
-        return runCatching {
+        return attempt {
             val saved = a.saveLlmSettings(cfg)
             val models = (_llm.value as? Load.Ok)?.value?.second ?: a.models()
             _llm.value = Load.Ok(saved to models)
@@ -269,7 +269,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadUsage() {
         val a = api ?: return
         viewModelScope.launch {
-            _usage.value = runCatching { Load.Ok(a.usage()) }.getOrElse { Load.Err(it.message ?: "Fehler") }
+            _usage.value = attempt { Load.Ok(a.usage()) }.getOrElse { Load.Err(it.message ?: "Fehler") }
         }
     }
 
@@ -285,7 +285,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val a = api ?: return
         if (_storyPreview.value is Load.Ok) _previewRefreshing.value = true else _storyPreview.value = Load.Loading
         viewModelScope.launch {
-            _storyPreview.value = runCatching { Load.Ok(a.storyPreview(id, maxArticles)) }.getOrElse { Load.Err(it.message ?: "Fehler") }
+            _storyPreview.value = attempt { Load.Ok(a.storyPreview(id, maxArticles)) }.getOrElse { Load.Err(it.message ?: "Fehler") }
             _previewRefreshing.value = false
         }
     }
@@ -296,7 +296,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Gespeicherten Gedankengang übersetzen lassen (Haiku, < 1 Cent) und in Story/Themen-Ansicht übernehmen. */
     suspend fun translateThinking(kind: String, id: Long): Result<String> {
         val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
-        return runCatching { a.translateThinking(kind, id).thinkingDe }.onSuccess { de ->
+        return attempt { a.translateThinking(kind, id).thinkingDe }.onSuccess { de ->
             if (kind == "story") (_story.value as? Load.Ok)?.let { st ->
                 st.value.analysis?.takeIf { it.id == id }?.let { _story.value = Load.Ok(st.value.copy(analysis = it.copy(thinkingDe = de))) }
             } else (_topic.value as? Load.Ok)?.let { t -> if (t.value.id == id) _topic.value = Load.Ok(t.value.copy(thinkingDe = de)) }
@@ -316,8 +316,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _progress.value = null
         progressJob = viewModelScope.launch {
             while (true) {
-                runCatching { a.progress(purpose, refId) }.getOrNull()?.let { p ->
-                    val started = runCatching { java.time.OffsetDateTime.parse(p.startedAt).toInstant() }.getOrNull()
+                attempt { a.progress(purpose, refId) }.getOrNull()?.let { p ->
+                    val started = attempt { java.time.OffsetDateTime.parse(p.startedAt).toInstant() }.getOrNull()
                     if (since == null || (started != null && started >= since.minusSeconds(5))) _progress.value = p
                 }
                 if (!active()) break
@@ -331,11 +331,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _analyzing.value = AnalyzeResult(status = "running", model = model)
         pollProgress("story_analysis", id, java.time.Instant.now()) { _analyzing.value?.status == "running" }
         viewModelScope.launch {
-            val res = runCatching { a.analyze(id, model, overrideBudget, maxArticles) }.getOrElse { AnalyzeResult(status = "error", detail = it.message) }
+            val res = attempt { a.analyze(id, model, overrideBudget, maxArticles) }.getOrElse { AnalyzeResult(status = "error", detail = it.message) }
             _analyzing.value = res
             if (res.status == "ok") {
                 _storyPreview.value = null
-                _story.value = runCatching { Load.Ok(a.story(id)) }.getOrElse { _story.value }
+                _story.value = attempt { Load.Ok(a.story(id)) }.getOrElse { _story.value }
                 refresh()
                 refreshCreditBanner()
                 awaitVerification("story", id)  // Belegprüfung läuft automatisch im Hintergrund
@@ -344,8 +344,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- Belegprüfung ----------
-    suspend fun verifyStats(days: Int) = runCatching { req().verifyStats(days) }
-    suspend fun transcriptQueue() = runCatching { req().transcriptQueue() }
+    suspend fun verifyStats(days: Int) = attempt { req().verifyStats(days) }
+    suspend fun transcriptQueue() = attempt { req().transcriptQueue() }
 
     private val _verifying = MutableStateFlow<String?>(null)  // "story:<id>" bzw. "topic:<id>" während der Prüfung
     val verifying: StateFlow<String?> = _verifying.asStateFlow()
@@ -355,7 +355,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun verify(kind: String, ownerId: Long, analysisId: Long, overrideBudget: Boolean = false) {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.verify(kind, analysisId, overrideBudget) }.onSuccess { awaitVerification(kind, ownerId) }
+            attempt { a.verify(kind, analysisId, overrideBudget) }.onSuccess { awaitVerification(kind, ownerId) }
         }
     }
 
@@ -368,8 +368,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val before = currentCheck(kind)
             repeat(36) {
                 delay(5000)
-                if (kind == "story") runCatching { a.story(ownerId) }.onSuccess { d -> if ((_story.value as? Load.Ok)?.value?.id == ownerId) _story.value = Load.Ok(d) }
-                else runCatching { a.topic(ownerId) }.onSuccess { d -> if ((_topic.value as? Load.Ok)?.value?.id == ownerId) _topic.value = Load.Ok(d) }
+                if (kind == "story") attempt { a.story(ownerId) }.onSuccess { d -> if ((_story.value as? Load.Ok)?.value?.id == ownerId) _story.value = Load.Ok(d) }
+                else attempt { a.topic(ownerId) }.onSuccess { d -> if ((_topic.value as? Load.Ok)?.value?.id == ownerId) _topic.value = Load.Ok(d) }
                 val now = currentCheck(kind)
                 if (now != null && now != before) { _verifying.value = null; return@launch }
             }
@@ -399,7 +399,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshCreditBanner() {
         val a = api ?: return
         viewModelScope.launch {
-            val cfg = runCatching { a.llmSettings() }.getOrNull() ?: return@launch
+            val cfg = attempt { a.llmSettings() }.getOrNull() ?: return@launch
             _credit.value = cfg.creditRemainingUsd?.let { it to (cfg.creditLow || cfg.creditExhausted) }
             _creditWarning.value = when {
                 cfg.creditExhausted -> "Anthropic-Guthaben aufgebraucht – LLM-Analysen pausieren."
@@ -420,7 +420,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadFavorites() {
         val a = api ?: return
-        viewModelScope.launch { runCatching { a.favorites() }.onSuccess { _favorites.value = it } }
+        viewModelScope.launch { attempt { a.favorites() }.onSuccess { _favorites.value = it } }
     }
 
     fun isFavorite(query: String): Favorite? = _favorites.value.firstOrNull { it.query.equals(query.trim(), ignoreCase = true) }
@@ -431,7 +431,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val q = query.trim()
         if (q.length < 2) return
         viewModelScope.launch {
-            runCatching {
+            attempt {
                 val existing = isFavorite(q)
                 if (existing != null) a.deleteFavorite(existing.id) else a.addFavorite(FavoriteIn(q, label, days))
                 _favorites.value = a.favorites()
@@ -441,19 +441,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun updateFavorite(id: Long, u: net.jandev.parallax.data.FavoriteUpdate): Result<Favorite> {
         val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
-        return runCatching { a.updateFavorite(id, u) }.onSuccess { runCatching { _favorites.value = a.favorites() } }
+        return attempt { a.updateFavorite(id, u) }.onSuccess { attempt { _favorites.value = a.favorites() } }
     }
 
     fun deleteFavorite(id: Long) {
         val a = api ?: return
-        viewModelScope.launch { runCatching { a.deleteFavorite(id); _favorites.value = a.favorites() } }
+        viewModelScope.launch { attempt { a.deleteFavorite(id); _favorites.value = a.favorites() } }
     }
 
     /** Story merken / vergessen; aktualisiert Detail, Feed und Liste der gespeicherten Storys. */
     fun toggleSaved(id: Long, saved: Boolean) {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { if (saved) a.unsaveStory(id) else a.saveStory(id) }.onSuccess {
+            attempt { if (saved) a.unsaveStory(id) else a.saveStory(id) }.onSuccess {
                 (_story.value as? Load.Ok)?.let { if (it.value.id == id) _story.value = Load.Ok(it.value.copy(isSaved = !saved)) }
                 _feed.update { f -> f.copy(items = f.items.map { if (it.id == id) it.copy(isSaved = !saved) else it }) }
                 loadSaved()
@@ -467,7 +467,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadSaved() {
         val a = api ?: return
         viewModelScope.launch {
-            _saved.value = runCatching { Load.Ok(a.stories("saved").items) }.getOrElse { Load.Err(it.message ?: "Fehler") }
+            _saved.value = attempt { Load.Ok(a.stories("saved").items) }.getOrElse { Load.Err(it.message ?: "Fehler") }
         }
     }
 
@@ -484,7 +484,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!more) { analysesKind = kind; analysesNext = null; _analyses.value = ListState(loading = true) }
         else _analyses.update { it.copy(loading = true) }
         viewModelScope.launch {
-            runCatching { a.analyses(analysesKind, if (more) analysesNext else null) }
+            attempt { a.analyses(analysesKind, if (more) analysesNext else null) }
                 .onSuccess { p -> analysesNext = p.nextBefore; _analyses.update { it.copy(items = it.items + p.items, loading = false, end = p.nextBefore == null) } }
                 .onFailure { e -> _analyses.update { it.copy(loading = false, error = e.message) } }
         }
@@ -503,7 +503,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!more) { historyPaidOnly = paidOnly; historyNext = null; _history.value = ListState(loading = true) }
         else _history.update { it.copy(loading = true) }
         viewModelScope.launch {
-            runCatching { a.usageHistory(historyPaidOnly, if (more) historyNext else null) }
+            attempt { a.usageHistory(historyPaidOnly, if (more) historyNext else null) }
                 .onSuccess { h ->
                     historyNext = h.nextBeforeId
                     _historyTotals.value = h.totals
@@ -526,25 +526,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadTopics() {
         val a = api ?: return
         viewModelScope.launch {
-            _topics.value = runCatching { Load.Ok(a.topics()) }.getOrElse { Load.Err(it.message ?: "Fehler") }
-            if (_depths.value.isEmpty()) runCatching { a.topicDepths() }.onSuccess { _depths.value = it }
+            _topics.value = attempt { Load.Ok(a.topics()) }.getOrElse { Load.Err(it.message ?: "Fehler") }
+            if (_depths.value.isEmpty()) attempt { a.topicDepths() }.onSuccess { _depths.value = it }
             if ((_llm.value as? Load.Ok) == null) loadLlm()
         }
     }
 
     suspend fun previewTopic(r: TopicRequest): Result<TopicPreview> =
-        api?.let { a -> runCatching { a.topicPreview(r) } } ?: Result.failure(IllegalStateException("Kein Server"))
+        api?.let { a -> attempt { a.topicPreview(r) } } ?: Result.failure(IllegalStateException("Kein Server"))
 
     private val _suggestions = MutableStateFlow<List<Suggestion>>(emptyList())
     val suggestions: StateFlow<List<Suggestion>> = _suggestions.asStateFlow()
 
     fun loadSuggestions() {
         val a = api ?: return
-        viewModelScope.launch { runCatching { a.suggestions() }.onSuccess { _suggestions.value = it } }
+        viewModelScope.launch { attempt { a.suggestions() }.onSuccess { _suggestions.value = it } }
     }
 
     suspend fun startTopic(r: TopicCreateRequest): Result<Long> =
-        api?.let { a -> runCatching { a.createTopic(r).id } } ?: Result.failure(IllegalStateException("Kein Server"))
+        api?.let { a -> attempt { a.createTopic(r).id } } ?: Result.failure(IllegalStateException("Kein Server"))
 
     /** Wegen Budget nicht gestartete Themen-Analyse mit denselben Einstellungen bewusst über das Budget neu starten. */
     fun retryTopicOverBudget(t: net.jandev.parallax.data.TopicDetail) {
@@ -562,11 +562,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _topic.value = Load.Loading
         topicPoll = viewModelScope.launch {
             while (true) {
-                val res = runCatching { a.topic(id) }
+                val res = attempt { a.topic(id) }
                 _topic.value = res.fold({ Load.Ok(it) }, { Load.Err(it.message ?: "Fehler") })
                 val st = res.getOrNull()?.status
                 if (st in setOf("queued", "running") && progressJob?.isActive != true) {
-                    val created = res.getOrNull()?.createdAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant() }.getOrNull() }
+                    val created = res.getOrNull()?.createdAt?.let { attempt { java.time.OffsetDateTime.parse(it).toInstant() }.getOrNull() }
                     pollProgress("topic_analysis", id, created, 1000) {
                         ((_topic.value as? Load.Ok)?.value?.status ?: "running") in setOf("queued", "running")
                     }
@@ -577,7 +577,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             refreshCreditBanner()
             // Frisch fertige Analyse: die automatische Belegprüfung abwarten
             (_topic.value as? Load.Ok)?.value?.let { t ->
-                val fresh = t.finishedAt?.let { runCatching { java.time.Duration.between(java.time.OffsetDateTime.parse(it).toInstant(), java.time.Instant.now()).toMinutes() < 5 }.getOrNull() } == true
+                val fresh = t.finishedAt?.let { attempt { java.time.Duration.between(java.time.OffsetDateTime.parse(it).toInstant(), java.time.Instant.now()).toMinutes() < 5 }.getOrNull() } == true
                 if (t.status == "done" && t.verification == null && fresh) awaitVerification("topic", id)
             }
         }
@@ -614,7 +614,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadDossiers() {
         val a = api ?: return
-        viewModelScope.launch { _dossiers.value = runCatching { Load.Ok(a.dossiers()) }.getOrElse { Load.Err(it.message ?: "Fehler") } }
+        viewModelScope.launch { _dossiers.value = attempt { Load.Ok(a.dossiers()) }.getOrElse { Load.Err(it.message ?: "Fehler") } }
     }
 
     /** Dossier laden (optional ältere Version); läuft ein Update, wird alle 3 s nachgeladen und der Fortschritt gezeigt. */
@@ -631,7 +631,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         dossierPoll = viewModelScope.launch {
             var wasRunning = false
             while (true) {
-                val res = runCatching { a.dossier(id, version) }
+                val res = attempt { a.dossier(id, version) }
                 res.onSuccess { _dossier.value = Load.Ok(it) }.onFailure { if (_dossier.value !is Load.Ok) _dossier.value = Load.Err(it.message ?: "Fehler") }
                 val running = res.getOrNull()?.lastUpdateStatus == "running"
                 if (running && progressJob?.isActive != true) {
@@ -654,7 +654,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (st.loading || (more && st.next == null)) return
         _ticker.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
-            runCatching { a.ticker(id, if (more) st.next else null) }
+            attempt { a.ticker(id, if (more) st.next else null) }
                 .onSuccess { p -> _ticker.update { t -> t.copy(items = (if (more) t.items + p.items else p.items).distinctBy { it.articleId }, next = p.nextBefore, loading = false) } }
                 .onFailure { e -> _ticker.update { it.copy(loading = false, error = e.message) } }
         }
@@ -668,7 +668,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         liveJob = viewModelScope.launch {
             while (true) {
                 _ticker.update { it.copy(live = true) }
-                runCatching {
+                attempt {
                     a.tickerStream(id).collect { item ->
                         if (item.dossierId == id) _ticker.update { t ->
                             t.copy(items = (listOf(item) + t.items).distinctBy { it.articleId }, fresh = t.fresh + item.articleId)
@@ -699,7 +699,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun saveDossier(id: Long?, d: net.jandev.parallax.data.DossierIn): Result<net.jandev.parallax.data.Dossier> {
         val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
-        return runCatching { if (id == null) a.createDossier(d) else a.updateDossierDef(id, d) }.onSuccess {
+        return attempt { if (id == null) a.createDossier(d) else a.updateDossierDef(id, d) }.onSuccess {
             loadDossiers()
             if (id != null && id == openDossierId) { openDossierId = null; openDossier(id) }
         }
@@ -707,17 +707,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteDossier(id: Long) {
         val a = api ?: return
-        viewModelScope.launch { runCatching { a.deleteDossier(id) }; loadDossiers() }
+        viewModelScope.launch { attempt { a.deleteDossier(id) }; loadDossiers() }
     }
 
     suspend fun testMatch(m: net.jandev.parallax.data.MatchTest): Result<net.jandev.parallax.data.MatchResult> =
-        api?.let { a -> runCatching { a.testMatch(m) } } ?: Result.failure(IllegalStateException("Kein Server"))
+        api?.let { a -> attempt { a.testMatch(m) } } ?: Result.failure(IllegalStateException("Kein Server"))
 
     fun loadDossierPreview() {
         val a = api ?: return
         val id = openDossierId ?: return
         _dossierPreview.value = Load.Loading
-        viewModelScope.launch { _dossierPreview.value = runCatching { Load.Ok(a.dossierPreview(id)) }.getOrElse { Load.Err(it.message ?: "Fehler") } }
+        viewModelScope.launch { _dossierPreview.value = attempt { Load.Ok(a.dossierPreview(id)) }.getOrElse { Load.Err(it.message ?: "Fehler") } }
     }
 
     fun hideDossierPreview() { _dossierPreview.value = null }
@@ -726,7 +726,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val a = api ?: return
         val id = openDossierId ?: return
         viewModelScope.launch {
-            runCatching { a.startDossierUpdate(id, net.jandev.parallax.data.DossierUpdateRequest(model, overrideBudget)) }
+            attempt { a.startDossierUpdate(id, net.jandev.parallax.data.DossierUpdateRequest(model, overrideBudget)) }
                 .onSuccess {
                     (_dossier.value as? Load.Ok)?.value?.let { d -> _dossier.value = Load.Ok(d.copy(lastUpdateStatus = "running", lastUpdateDetail = null)) }
                     progressJob?.cancel()
@@ -755,7 +755,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadTopicIndex() {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.topicIndex() }.onSuccess { _topicIndex.value = Load.Ok(it) }
+            attempt { a.topicIndex() }.onSuccess { _topicIndex.value = Load.Ok(it) }
                 .onFailure { if (_topicIndex.value !is Load.Ok) _topicIndex.value = Load.Err(it.message ?: "Fehler") }
         }
     }
@@ -764,7 +764,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val a = api ?: return
         _overviewRefreshing.value = true
         viewModelScope.launch {
-            runCatching { a.overview() }
+            attempt { a.overview() }
                 .onSuccess { _overview.value = Load.Ok(it) }
                 .onFailure { if (_overview.value !is Load.Ok) _overview.value = Load.Err(it.message ?: "Fehler") }
             _overviewRefreshing.value = false
@@ -774,7 +774,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openGroup(id: Long) {
         val a = api ?: return
         _group.value = Load.Loading
-        viewModelScope.launch { _group.value = runCatching { Load.Ok(a.group(id)) }.getOrElse { Load.Err(it.message ?: "Fehler") } }
+        viewModelScope.launch { _group.value = attempt { Load.Ok(a.group(id)) }.getOrElse { Load.Err(it.message ?: "Fehler") } }
     }
 
     private val _grouping = MutableStateFlow<Load<net.jandev.parallax.data.GroupingConfig>>(Load.Loading)
@@ -783,14 +783,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadGrouping() {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.groupingConfig() }.onSuccess { _grouping.value = Load.Ok(it) }
+            attempt { a.groupingConfig() }.onSuccess { _grouping.value = Load.Ok(it) }
                 .onFailure { if (_grouping.value !is Load.Ok) _grouping.value = Load.Err(it.message ?: "Fehler") }
         }
     }
 
     suspend fun saveGrouping(g: net.jandev.parallax.data.GroupingSettings): Result<Unit> {
         val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
-        return runCatching { _grouping.value = Load.Ok(a.saveGrouping(g)) }
+        return attempt { _grouping.value = Load.Ok(a.saveGrouping(g)) }
     }
 
     /** Sofort einordnen; danach den Status nachladen, bis der Lauf durch ist (max. ~3 Min.). */
@@ -798,10 +798,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val a = api ?: return
         val before = (_grouping.value as? Load.Ok)?.value?.status?.lastRunAt
         viewModelScope.launch {
-            runCatching { a.runGrouping(overrideBudget) }
+            attempt { a.runGrouping(overrideBudget) }
             repeat(60) {
                 delay(3000)
-                val cfg = runCatching { a.groupingConfig() }.getOrNull() ?: return@repeat
+                val cfg = attempt { a.groupingConfig() }.getOrNull() ?: return@repeat
                 _grouping.value = Load.Ok(cfg)
                 if (cfg.status.lastRunAt != before) { loadOverview(); refreshCreditBanner(); return@launch }
             }
@@ -819,7 +819,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadChats() {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.chatSessions() }.onSuccess { _chats.value = Load.Ok(it) }
+            attempt { a.chatSessions() }.onSuccess { _chats.value = Load.Ok(it) }
                 .onFailure { if (_chats.value !is Load.Ok) _chats.value = Load.Err(it.message ?: "Fehler") }
         }
     }
@@ -827,7 +827,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadChatSettings() {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.chatSettings() }.onSuccess { _chatSettings.value = Load.Ok(it) }
+            attempt { a.chatSettings() }.onSuccess { _chatSettings.value = Load.Ok(it) }
                 .onFailure { if (_chatSettings.value !is Load.Ok) _chatSettings.value = Load.Err(it.message ?: "Fehler") }
             if ((_llm.value as? Load.Ok) == null) loadLlm()
         }
@@ -835,7 +835,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun saveChatSettings(u: net.jandev.parallax.data.ChatSettingsUpdate): Result<Unit> {
         val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
-        return runCatching { _chatSettings.value = Load.Ok(a.saveChatSettings(u)) }
+        return attempt { _chatSettings.value = Load.Ok(a.saveChatSettings(u)) }
     }
 
     /** Gespräch öffnen (id) oder neues mit Kontext anlegen (kind/id/title, z. B. aus einer Story). */
@@ -850,7 +850,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         _chat.value = ChatUi(loading = true, context = context)
         viewModelScope.launch {
-            runCatching {
+            attempt {
                 if (id != null) a.chat(id)
                 else {
                     // neues Gespräch erst beim ersten Senden anlegen (keine leeren Gespräche)
@@ -870,13 +870,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteChat(id: Long) {
         val a = api ?: return
-        viewModelScope.launch { runCatching { a.deleteChat(id) }; loadChats() }
+        viewModelScope.launch { attempt { a.deleteChat(id) }; loadChats() }
     }
 
     private fun reloadChat(id: Long, error: String? = null, budgetBlocked: Boolean = false) {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.chat(id) }.onSuccess { d -> _chat.update { it.copy(detail = d, live = null, busy = false, error = error, budgetBlocked = budgetBlocked) } }
+            attempt { a.chat(id) }.onSuccess { d -> _chat.update { it.copy(detail = d, live = null, busy = false, error = error, budgetBlocked = budgetBlocked) } }
                 .onFailure { e -> _chat.update { it.copy(live = null, busy = false, error = error ?: e.message, budgetBlocked = budgetBlocked) } }
             refreshCreditBanner()
         }
@@ -887,7 +887,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         chatJob = viewModelScope.launch {
             var err: String? = null
             var budgetHit = false
-            runCatching {
+            attempt {
                 flow.collect { (ev, data) ->
                     val j = net.jandev.parallax.data.ApiJson
                     when (ev) {
@@ -926,7 +926,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _chat.update { it.copy(busy = true, error = null, budgetBlocked = false, live = LiveTurn(userText = q, thinking = true)) }
         viewModelScope.launch {
             val st = _chat.value
-            val id = st.detail?.id ?: runCatching { a.createChat(net.jandev.parallax.data.ChatSessionIn("", st.context)) }
+            val id = st.detail?.id ?: attempt { a.createChat(net.jandev.parallax.data.ChatSessionIn("", st.context)) }
                 .getOrElse { e -> _chat.update { it.copy(busy = false, live = null, error = e.message) }; return@launch }.id
                 .also { newId -> _chat.update { it.copy(detail = net.jandev.parallax.data.ChatDetail(newId, model = "")) } }
             runStream(id, a.chatAsk(id, q, st.depth))
@@ -955,10 +955,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val a = api ?: return
         val id = _chat.value.detail?.id ?: return
         viewModelScope.launch {
-            runCatching { a.verifyChatMessage(messageId, true) }.onFailure { e -> _chat.update { it.copy(error = e.message) }; return@launch }
+            attempt { a.verifyChatMessage(messageId, true) }.onFailure { e -> _chat.update { it.copy(error = e.message) }; return@launch }
             repeat(24) {
                 delay(5000)
-                val d = runCatching { a.chat(id) }.getOrNull() ?: return@repeat
+                val d = attempt { a.chat(id) }.getOrNull() ?: return@repeat
                 if (_chat.value.detail?.id != id) return@launch
                 _chat.update { it.copy(detail = d) }
                 if (d.items.firstOrNull { m -> m.id == messageId }?.verification?.status != "budget") { refreshCreditBanner(); return@launch }
@@ -975,33 +975,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Erklärstufen ----------
     suspend fun explain(kind: String, refId: Long, level: String) =
-        runCatching { req().explain(net.jandev.parallax.data.ExplainIn(kind, refId, level, false)) }
+        attempt { req().explain(net.jandev.parallax.data.ExplainIn(kind, refId, level, false)) }
 
     // ---------- Creator-Modus ----------
-    suspend fun creatorPreview(b: net.jandev.parallax.data.CreatorIn) = runCatching { req().creatorPreview(b) }
-    suspend fun creatorCreate(b: net.jandev.parallax.data.CreatorIn) = runCatching { req().creatorCreate(b) }.also { refreshCreditBanner() }
-    suspend fun creatorHistory(kind: String, refId: Long) = runCatching { req().creatorHistory(kind, refId) }
-    suspend fun creatorGet(id: Long) = runCatching { req().creatorGet(id) }
-    suspend fun creatorDeck(id: Long, fmt: String) = runCatching { req().creatorDeck(id, fmt) }
-    suspend fun creatorOverview() = runCatching { req().creatorOverview() }
+    suspend fun creatorPreview(b: net.jandev.parallax.data.CreatorIn) = attempt { req().creatorPreview(b) }
+    suspend fun creatorCreate(b: net.jandev.parallax.data.CreatorIn) = attempt { req().creatorCreate(b) }.also { refreshCreditBanner() }
+    suspend fun creatorHistory(kind: String, refId: Long) = attempt { req().creatorHistory(kind, refId) }
+    suspend fun creatorGet(id: Long) = attempt { req().creatorGet(id) }
+    suspend fun creatorDeck(id: Long, fmt: String) = attempt { req().creatorDeck(id, fmt) }
+    suspend fun creatorOverview() = attempt { req().creatorOverview() }
     suspend fun creatorRevise(id: Long, target: String, action: String) =
-        runCatching { req().creatorRevise(id, net.jandev.parallax.data.CreatorReviseIn(target, action)) }.also { refreshCreditBanner() }
-    suspend fun creatorStatus(id: Long, status: String) = runCatching { req().creatorStatus(id, status) }
-    suspend fun creatorEdit(id: Long, b: net.jandev.parallax.data.CreatorEditIn) = runCatching { req().creatorEdit(id, b) }
+        attempt { req().creatorRevise(id, net.jandev.parallax.data.CreatorReviseIn(target, action)) }.also { refreshCreditBanner() }
+    suspend fun creatorStatus(id: Long, status: String) = attempt { req().creatorStatus(id, status) }
+    suspend fun creatorEdit(id: Long, b: net.jandev.parallax.data.CreatorEditIn) = attempt { req().creatorEdit(id, b) }
     suspend fun creatorRecheck(id: Long, neutrality: Boolean, overrideBudget: Boolean = false) =
-        runCatching { req().creatorRecheck(id, neutrality, overrideBudget) }.also { refreshCreditBanner() }
-    suspend fun creatorSettings() = runCatching { req().creatorSettings() }
-    suspend fun creatorVideo(id: Long) = runCatching { req().creatorVideo(id) }
-    suspend fun creatorVideoRender(id: Long, voice: Boolean, fmt: String, story: Boolean) = runCatching { req().creatorVideoRender(id, voice, fmt, story) }
-    suspend fun creatorScenes(id: Long, fmt: String, story: Boolean) = runCatching { req().creatorScenes(id, fmt, story) }
-    suspend fun creatorStoryboard(id: Long) = runCatching { req().creatorStoryboard(id) }
+        attempt { req().creatorRecheck(id, neutrality, overrideBudget) }.also { refreshCreditBanner() }
+    suspend fun creatorSettings() = attempt { req().creatorSettings() }
+    suspend fun creatorVideo(id: Long) = attempt { req().creatorVideo(id) }
+    suspend fun creatorVideoRender(id: Long, voice: Boolean, fmt: String, story: Boolean) = attempt { req().creatorVideoRender(id, voice, fmt, story) }
+    suspend fun creatorScenes(id: Long, fmt: String, story: Boolean) = attempt { req().creatorScenes(id, fmt, story) }
+    suspend fun creatorStoryboard(id: Long) = attempt { req().creatorStoryboard(id) }
     suspend fun creatorStoryboardMake(id: Long, model: String?, override: Boolean) =
-        runCatching { req().creatorStoryboardMake(id, model, override) }.also { refreshCreditBanner() }
-    suspend fun creatorStoryboardSave(id: Long, beats: List<net.jandev.parallax.data.CreatorBeat>) = runCatching { req().creatorStoryboardSave(id, beats) }
-    suspend fun creatorStoryboardDelete(id: Long) = runCatching { req().creatorStoryboardDelete(id) }
+        attempt { req().creatorStoryboardMake(id, model, override) }.also { refreshCreditBanner() }
+    suspend fun creatorStoryboardSave(id: Long, beats: List<net.jandev.parallax.data.CreatorBeat>) = attempt { req().creatorStoryboardSave(id, beats) }
+    suspend fun creatorStoryboardDelete(id: Long) = attempt { req().creatorStoryboardDelete(id) }
 
     /** Fertiges Video in den Export-Cache laden (je Fassung einmal) → Datei zum Abspielen und Teilen. */
-    suspend fun creatorVideoFile(ctx: android.content.Context, id: Long, fmt: String, hash: String) = runCatching {
+    suspend fun creatorVideoFile(ctx: android.content.Context, id: Long, fmt: String, hash: String) = attempt {
         val dir = java.io.File(ctx.cacheDir, "exports").apply { mkdirs() }
         val f = java.io.File(dir, "parallax-video-$id-$fmt-$hash.mp4")
         if (!f.exists()) {
@@ -1010,29 +1010,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         f
     }
-    suspend fun saveCreatorSettings(b: net.jandev.parallax.data.CreatorSettings) = runCatching { req().saveCreatorSettings(b) }
+    suspend fun saveCreatorSettings(b: net.jandev.parallax.data.CreatorSettings) = attempt { req().saveCreatorSettings(b) }
 
     // ---------- Recherche-Projekte ----------
     private fun req(): net.jandev.parallax.data.Api = api ?: error("Kein Server")
-    suspend fun projects() = runCatching { req().projects() }
-    suspend fun project(id: Long) = runCatching { req().project(id) }
-    suspend fun createProject(name: String) = runCatching { req().createProject(net.jandev.parallax.data.ProjectIn(name, null)) }
-    suspend fun deleteProject(id: Long) = runCatching { req().deleteProject(id) }
+    suspend fun projects() = attempt { req().projects() }
+    suspend fun project(id: Long) = attempt { req().project(id) }
+    suspend fun createProject(name: String) = attempt { req().createProject(net.jandev.parallax.data.ProjectIn(name, null)) }
+    suspend fun deleteProject(id: Long) = attempt { req().deleteProject(id) }
     suspend fun addToProject(projectId: Long, kind: String, refId: Long? = null, refText: String? = null, title: String? = null, note: String? = null) =
-        runCatching { req().addProjectItem(projectId, net.jandev.parallax.data.ProjectItemIn(kind, refId, refText, title, note)) }
+        attempt { req().addProjectItem(projectId, net.jandev.parallax.data.ProjectItemIn(kind, refId, refText, title, note)) }
     suspend fun updateProjectNote(projectId: Long, itemId: Long, note: String) =
-        runCatching { req().updateProjectItem(projectId, itemId, net.jandev.parallax.data.ProjectNoteIn(note, null)) }
-    suspend fun deleteProjectItem(projectId: Long, itemId: Long) = runCatching { req().deleteProjectItem(projectId, itemId) }
-    suspend fun bibliography(projectId: Long, style: String) = runCatching { req().bibliography(projectId, style) }
+        attempt { req().updateProjectItem(projectId, itemId, net.jandev.parallax.data.ProjectNoteIn(note, null)) }
+    suspend fun deleteProjectItem(projectId: Long, itemId: Long) = attempt { req().deleteProjectItem(projectId, itemId) }
+    suspend fun bibliography(projectId: Long, style: String) = attempt { req().bibliography(projectId, style) }
 
     // ---------- Akteure ----------
     suspend fun actor(name: String, days: Int): Result<net.jandev.parallax.data.ActorProfile> =
-        runCatching { (api ?: error("Kein Server")).actor(name, days) }
+        attempt { (api ?: error("Kein Server")).actor(name, days) }
 
     // ---------- Studien-Archiv ----------
     suspend fun studies(q: String?, offset: Int = 0): Result<net.jandev.parallax.data.StudyPage> =
-        runCatching { (api ?: error("Kein Server")).studies(q, offset) }
-    suspend fun study(id: Long): Result<net.jandev.parallax.data.StudyDetail> = runCatching { (api ?: error("Kein Server")).study(id) }
+        attempt { (api ?: error("Kein Server")).studies(q, offset) }
+    suspend fun study(id: Long): Result<net.jandev.parallax.data.StudyDetail> = attempt { (api ?: error("Kein Server")).study(id) }
 
     // ---------- Vorlesen & Audio-Briefings ----------
     private val _speechBusy = MutableStateFlow<String?>(null)  // Fehlermeldung oder null
@@ -1042,7 +1042,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun listen(kind: String, id: Long) {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.speech(kind, id) }
+            attempt { a.speech(kind, id) }
                 .onSuccess { net.jandev.parallax.audio.Tts.load(getApplication(), it) }
                 .onFailure { _speechBusy.value = "Vorlesen fehlgeschlagen: ${it.message}" }
         }
@@ -1052,7 +1052,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun listenText(title: String, text: String) {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.speechText(net.jandev.parallax.data.SpeechTextIn(title.take(300), text.take(60000))) }
+            attempt { a.speechText(net.jandev.parallax.data.SpeechTextIn(title.take(300), text.take(60000))) }
                 .onSuccess { net.jandev.parallax.audio.Tts.load(getApplication(), it, fromStart = true) }
                 .onFailure { _speechBusy.value = "Vorlesen fehlgeschlagen: ${it.message}" }
         }
@@ -1070,7 +1070,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadBriefings() {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.briefings() }.onSuccess { _briefings.value = Load.Ok(it) }
+            attempt { a.briefings() }.onSuccess { _briefings.value = Load.Ok(it) }
                 .onFailure { if (_briefings.value !is Load.Ok) _briefings.value = Load.Err(it.message ?: "Fehler") }
         }
     }
@@ -1079,10 +1079,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun playBriefing(id: Long, autoplay: Boolean = true) {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.briefing(id) }.onSuccess { b ->
+            attempt { a.briefing(id) }.onSuccess { b ->
                 _briefing.value = b
                 net.jandev.parallax.audio.Tts.load(getApplication(), b.speech, autoplay = autoplay)
-                if (!b.heard) { runCatching { a.briefingHeard(id) }; loadBriefings() }
+                if (!b.heard) { attempt { a.briefingHeard(id) }; loadBriefings() }
             }.onFailure { _speechBusy.value = "Briefing konnte nicht geladen werden: ${it.message}" }
         }
     }
@@ -1091,11 +1091,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun retryBriefingOverBudget(id: Long) {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.retryBriefing(id, true) }.onFailure { _speechBusy.value = "Briefing konnte nicht gestartet werden: ${it.message}"; return@launch }
+            attempt { a.retryBriefing(id, true) }.onFailure { _speechBusy.value = "Briefing konnte nicht gestartet werden: ${it.message}"; return@launch }
             loadBriefings()
             repeat(48) {
                 delay(5000)
-                val list = runCatching { a.briefings() }.getOrNull() ?: return@repeat
+                val list = attempt { a.briefings() }.getOrNull() ?: return@repeat
                 _briefings.value = Load.Ok(list)
                 if (list.firstOrNull { it.id == id }?.status != "running") { refreshCreditBanner(); return@launch }
             }
@@ -1104,23 +1104,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteBriefing(id: Long) {
         val a = api ?: return
-        viewModelScope.launch { runCatching { a.deleteBriefing(id) }; loadBriefings() }
+        viewModelScope.launch { attempt { a.deleteBriefing(id) }; loadBriefings() }
     }
 
     suspend fun briefingPreview(hours: Int, minutes: Int): Result<net.jandev.parallax.data.BriefingPreview> {
         val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
-        return runCatching { a.briefingPreview(net.jandev.parallax.data.BriefingPeriod(hours, minutes)) }
+        return attempt { a.briefingPreview(net.jandev.parallax.data.BriefingPeriod(hours, minutes)) }
     }
 
     /** Manuelles Briefing anstoßen und nachladen, bis es fertig ist (max. ~4 Min.). */
     suspend fun createBriefing(hours: Int, minutes: Int, model: String, overrideBudget: Boolean): Result<Long> {
         val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
-        return runCatching { a.createBriefing(net.jandev.parallax.data.BriefingCreate(hours, minutes, model, overrideBudget)).id }.onSuccess { id ->
+        return attempt { a.createBriefing(net.jandev.parallax.data.BriefingCreate(hours, minutes, model, overrideBudget)).id }.onSuccess { id ->
             loadBriefings()
             viewModelScope.launch {
                 repeat(48) {
                     delay(5000)
-                    val list = runCatching { a.briefings() }.getOrNull() ?: return@repeat
+                    val list = attempt { a.briefings() }.getOrNull() ?: return@repeat
                     _briefings.value = Load.Ok(list)
                     if (list.firstOrNull { it.id == id }?.status != "running") { refreshCreditBanner(); return@launch }
                 }
@@ -1131,14 +1131,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadBriefingConfig() {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.briefingConfig() }.onSuccess { _briefingConfig.value = Load.Ok(it) }
+            attempt { a.briefingConfig() }.onSuccess { _briefingConfig.value = Load.Ok(it) }
                 .onFailure { if (_briefingConfig.value !is Load.Ok) _briefingConfig.value = Load.Err(it.message ?: "Fehler") }
         }
     }
 
     suspend fun saveBriefingSettings(b: net.jandev.parallax.data.BriefingSettings): Result<Unit> {
         val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
-        return runCatching { _briefingConfig.value = Load.Ok(a.saveBriefingSettings(b)) }
+        return attempt { _briefingConfig.value = Load.Ok(a.saveBriefingSettings(b)) }
     }
 
     // ---------- System & Datenhaltung ----------
@@ -1148,31 +1148,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadSystem() {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.systemStatus() }.onSuccess { _system.value = Load.Ok(it) }
+            attempt { a.systemStatus() }.onSuccess { _system.value = Load.Ok(it) }
                 .onFailure { if (_system.value !is Load.Ok) _system.value = Load.Err(it.message ?: "Fehler") }
         }
     }
 
     suspend fun saveSystemSettings(v: net.jandev.parallax.data.SystemSettings): Result<Unit> {
         val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
-        return runCatching { a.saveSystemSettings(v) }.map { loadSystem() }
+        return attempt { a.saveSystemSettings(v) }.map { loadSystem() }
     }
 
     /** Backup auslösen; der Backup-Container prüft jede Minute → nach ~70 s Status neu laden. */
     suspend fun backupNow(): Result<Unit> {
         val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
-        return runCatching { a.backupNow() }.onSuccess { loadSystem(); viewModelScope.launch { delay(70_000); loadSystem() } }
+        return attempt { a.backupNow() }.onSuccess { loadSystem(); viewModelScope.launch { delay(70_000); loadSystem() } }
     }
 
     suspend fun retentionNow(): Result<net.jandev.parallax.data.RetentionResult> {
         val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
-        return runCatching { a.retentionNow() }.onSuccess { loadSystem() }
+        return attempt { a.retentionNow() }.onSuccess { loadSystem() }
     }
 
     fun setDossierNotify(id: Long, on: Boolean) {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.setDossierNotify(id, on) }.onSuccess {
+            attempt { a.setDossierNotify(id, on) }.onSuccess {
                 (_dossier.value as? Load.Ok)?.value?.let { d -> if (d.id == id) _dossier.value = Load.Ok(d.copy(notify = on)) }
             }
         }
@@ -1180,7 +1180,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun uploadSourceLogin(id: Int, txt: String): Result<Source> {
         val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
-        return runCatching { a.uploadSourceLogin(id, txt) }.onSuccess { upd ->
+        return attempt { a.uploadSourceLogin(id, txt) }.onSuccess { upd ->
             (_sources.value as? Load.Ok)?.value?.let { cur -> _sources.value = Load.Ok(cur.map { if (it.id == upd.id) upd else it }) }
         }
     }
@@ -1188,7 +1188,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteSourceLogin(id: Int) {
         val a = api ?: return
         viewModelScope.launch {
-            runCatching { a.deleteSourceLogin(id) }.onSuccess { upd ->
+            attempt { a.deleteSourceLogin(id) }.onSuccess { upd ->
                 (_sources.value as? Load.Ok)?.value?.let { cur -> _sources.value = Load.Ok(cur.map { if (it.id == upd.id) upd else it }) }
             }
         }
