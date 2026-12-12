@@ -17,7 +17,7 @@ from app.core.config import get_settings
 from app.db.models import Article, Source
 from app.db.session import SessionLocal
 from app.ingest.boilerplate import clean_body, is_consent_page, learn, learned_hashes
-from app.ingest.feeds import _curl_get, make_client
+from app.ingest.feeds import _curl_get, make_client, source_headers
 
 log = logging.getLogger(__name__)
 
@@ -117,7 +117,7 @@ async def _fetch_one(client: httpx.AsyncClient, art: Article, host_sem: asyncio.
             if (src.media_config or {}).get("via_curl"):
                 r = await _curl_get(art.url_canonical)  # gleicher Abrufweg wie beim Feed (z. B. UN News)
             else:
-                r = await client.get(art.url_canonical, headers=_credentials_headers(src, art.url_canonical))
+                r = await client.get(art.url_canonical, headers=source_headers(src) | _credentials_headers(src, art.url_canonical))
     except Exception as exc:  # noqa: BLE001
         log.debug("extract failed %s: %s", art.url_canonical, exc)
         return Fetched(None, "error")

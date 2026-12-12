@@ -24,7 +24,7 @@
 - {slug: fr, name: Frankfurter Rundschau, url: https://www.fr.de, feeds: ["https://www.fr.de/rssfeed.rdf"], bubble: leitmedien_links, type: mainstream, country: DE, language: de, lean_lr: -0.9, establishment: 0.9}
 
 # --- Leitmedien Mitte-rechts ---
-- {slug: faz, name: FAZ.NET, url: https://www.faz.net, feeds: ["https://www.faz.net/rss/aktuell/"], bubble: leitmedien_rechts, type: mainstream, country: DE, language: de, lean_lr: 0.6, establishment: 1, paywall: soft}
+- {slug: faz, name: FAZ.NET, url: https://www.faz.net, feeds: ["https://www.faz.net/rss/aktuell/"], bubble: leitmedien_rechts, type: mainstream, country: DE, language: de, lean_lr: 0.6, establishment: 1, paywall: soft, media_config: {plain_ua: true}}
 - {slug: welt, name: WELT, url: https://www.welt.de, feeds: ["https://www.welt.de/feeds/latest.rss"], bubble: leitmedien_rechts, type: mainstream, country: DE, language: de, lean_lr: 0.9, establishment: 1, paywall: soft}
 - {slug: nzz, name: NZZ, url: https://www.nzz.ch, feeds: ["https://www.nzz.ch/recent.rss"], bubble: leitmedien_rechts, type: mainstream, country: CH, language: de, lean_lr: 0.7, establishment: 1, paywall: soft}
 - {slug: focus, name: FOCUS online, url: https://www.focus.de, feeds: ["https://www.focus.de/rss"], bubble: leitmedien_rechts, type: mainstream, country: DE, language: de, lean_lr: 0.5, establishment: 0.9}

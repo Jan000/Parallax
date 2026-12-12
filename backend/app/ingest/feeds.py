@@ -18,6 +18,15 @@ from app.db.models import Article, Source
 from app.db.session import SessionLocal
 
 log = logging.getLogger(__name__)
+PLAIN_UA = "Parallax/0.1 (personal news reader)"
+
+
+def source_headers(src) -> dict:
+    """Quellenspezifische Kopfzeilen. media_config.plain_ua: schlichte Feedreader-Kennung ohne „Mozilla/5.0“
+    (FAZ antwortet browserähnlichen Kennungen aus Rechenzentren mit 302 ohne Ziel, Feedreader sind erlaubt)."""
+    return {"User-Agent": PLAIN_UA} if (src.media_config or {}).get("plain_ua") else {}
+
+
 BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 
@@ -214,7 +223,7 @@ async def fetch_source(client: httpx.AsyncClient, source_id: int) -> int:
                 errors.append(f"mediathek: {type(exc).__name__}: {str(exc)[:200]}")
 
         for feed_url in src.feed_urls:
-            headers = {}
+            headers = source_headers(src)
             v = validators.get(feed_url, {})
             if v.get("etag"):
                 headers["If-None-Match"] = v["etag"]
