@@ -97,3 +97,30 @@ def test_focus_number_formats():
 
     txt = "\n".join(["Füllzeile ohne Bezug zur Aussage hier"] * 200 + ["| Insgesamt | 11\xa0334 | 7\xa0846 | 3\xa0488 |"])
     assert "7\xa0846" in focus(txt, ["Von 11.334 Suiziden waren 7.846 männlich"], 300)
+
+
+def test_sanitize_drops_dangling_tool_calls():
+    from app.chat.agent import sanitize
+
+    msgs = [
+        {"role": "user", "content": [{"type": "text", "text": "Frage"}]},
+        # Sitzung 17 (12/2026): Websuche ohne Ergebnis neben einem normalen Werkzeugaufruf
+        {"role": "assistant", "content": [{"type": "thinking", "thinking": "…", "signature": "x"},
+                                          {"type": "tool_use", "id": "t1", "name": "search", "input": {}},
+                                          {"type": "server_tool_use", "id": "s1", "name": "web_search", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]},
+        {"role": "assistant", "content": [{"type": "server_tool_use", "id": "s2", "name": "web_search", "input": {}},
+                                          {"type": "web_search_tool_result", "tool_use_id": "s2", "content": []},
+                                          {"type": "text", "text": "Antwort"}]},
+        {"role": "user", "content": [{"type": "text", "text": "weiter"}]},
+    ]
+    out = sanitize(msgs)
+    assert [b["type"] for b in out[1]["content"]] == ["thinking", "tool_use"]
+    assert out[2]["content"][0]["tool_use_id"] == "t1"
+    assert [b["type"] for b in out[3]["content"]] == ["server_tool_use", "web_search_tool_result", "text"]
+    # Aufruf ohne Ergebnis in der Folgenachricht → Aufruf und verwaistes Ergebnis fallen weg
+    bad = [msgs[0], {"role": "assistant", "content": [{"type": "tool_use", "id": "t9", "name": "x", "input": {}}]},
+           {"role": "user", "content": [{"type": "text", "text": "neu"}]}]
+    assert [m["role"] for m in sanitize(bad)] == ["user", "user"]
+    # offene Werkzeugaufrufe der letzten Nachricht bleiben (Ergebnis folgt gleich)
+    assert sanitize(bad[:2])[1]["content"][0]["id"] == "t9"

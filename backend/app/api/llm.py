@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import LlmSettings, LlmUsage, Story
 from app.db.session import get_session
-from app.llm.budget import TZ, budget_state, period_starts
+from app.llm.budget import OWN_BUDGET, TZ, budget_state, period_starts
 from app.llm.client import api_key_configured
 from app.llm.credit import credit_state
 from app.llm.pricing import DEFAULT_PRICES, price_for
@@ -206,6 +206,9 @@ async def usage(s: AsyncSession = Depends(get_session)):
         await s.execute(select(local_day, func.coalesce(func.sum(LlmUsage.cost_eur), 0)).where(LlmUsage.ts >= since).group_by(local_day).order_by(local_day))
     ).all()
     recent = (await s.scalars(select(LlmUsage).order_by(LlmUsage.ts.desc()).limit(25))).all()
+    # Gesamtausgaben inkl. der Zwecke mit eigenem Tagesbudget (nur zur Anzeige)
+    total = lambda since: select(func.coalesce(func.sum(LlmUsage.cost_eur), 0)).where(LlmUsage.ts >= since)  # noqa: E731
+    total_day, total_month = await s.scalar(total(day0)), await s.scalar(total(month0))
     calls_today = await s.scalar(select(func.count()).where(LlmUsage.ts >= day0, LlmUsage.status == "ok"))
     cs = await credit_state(s, cfg)
     return {
@@ -222,6 +225,9 @@ async def usage(s: AsyncSession = Depends(get_session)):
         "level": st.level,
         "spent_day_eur": st.spent_day,
         "spent_month_eur": st.spent_month,
+        "total_day_eur": total_day,
+        "total_month_eur": total_month,
+        "own_budget_purposes": list(OWN_BUDGET),
         "daily_budget_eur": st.daily_budget,
         "monthly_budget_eur": st.monthly_budget,
         "day_pct": round(st.day_pct, 1),

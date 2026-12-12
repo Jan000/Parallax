@@ -12,6 +12,10 @@ from app.db.models import LlmSettings, LlmUsage
 
 TZ = ZoneInfo("Europe/Berlin")
 
+# Zwecke mit eigenem Tagesbudget (Assistent, Themen-Gruppierung, Briefings, Belegprüfung) zählen nicht gegen das
+# allgemeine Tages-/Monatsbudget – sonst sperrt z. B. ein teurer Chat-Tag die automatischen Analysen für den Rest des Monats.
+OWN_BUDGET = ("chat", "story_grouping", "briefing", "verification")
+
 
 @dataclass
 class BudgetState:
@@ -48,7 +52,9 @@ def period_starts(now: datetime | None = None) -> tuple[datetime, datetime]:
 
 async def budget_state(s: AsyncSession, cfg: LlmSettings) -> BudgetState:
     day0, month0 = period_starts()
-    spent = lambda since: select(func.coalesce(func.sum(LlmUsage.cost_eur), 0)).where(LlmUsage.ts >= since)  # noqa: E731
+    spent = lambda since: select(func.coalesce(func.sum(LlmUsage.cost_eur), 0)).where(  # noqa: E731
+        LlmUsage.ts >= since, LlmUsage.purpose.not_in(OWN_BUDGET)
+    )
     return BudgetState(
         spent_day=Decimal(await s.scalar(spent(day0))),
         spent_month=Decimal(await s.scalar(spent(month0))),

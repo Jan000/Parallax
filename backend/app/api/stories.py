@@ -47,6 +47,7 @@ class ArticleOut(BaseModel):
     source_id: int
     source_name: str
     bubble_id: int
+    also_bubble_id: int | None = None  # Grenzfall: Quelle steht zusätzlich dieser Bubble nahe
     published_at: datetime | None
     is_teaser_only: bool
     image: str | None = None  # Pfad zum Vorschaubild (/media/thumb/<id>)
@@ -211,7 +212,7 @@ async def get_story(story_id: int, s: AsyncSession = Depends(get_session)):
     card = (await _cards(s, [st]))[0]
     rows = (
         await s.execute(
-            select(Article, Source.name, Source.bubble_id)
+            select(Article, Source.name, Source.bubble_id, Source.secondary_bubble_id)
             .join(Source, Source.id == Article.source_id)
             .where(Article.story_id == story_id)
             .order_by(Article.published_at.desc().nulls_last())
@@ -220,19 +221,19 @@ async def get_story(story_id: int, s: AsyncSession = Depends(get_session)):
     an = await s.scalar(select(StoryAnalysis).where(StoryAnalysis.story_id == story_id).order_by(StoryAnalysis.version.desc()).limit(1))
     used = set(an.input_article_ids or []) if an else set()
     articles, basis = [], None
-    for a, name, bid in rows:
+    for a, name, bid, sec in rows:
         after = bool(an) and a.id not in used and (a.fetched_at or a.published_at) is not None and (a.fetched_at or a.published_at) > an.created_at
         articles.append(ArticleOut(
-            id=a.id, title=a.title, lead=a.lead, url=a.url_canonical, source_id=a.source_id, source_name=name, bubble_id=bid,
+            id=a.id, title=a.title, lead=a.lead, url=a.url_canonical, source_id=a.source_id, source_name=name, bubble_id=bid, also_bubble_id=sec,
             published_at=a.published_at, is_teaser_only=a.is_teaser_only, in_analysis=a.id in used, after_analysis=after,
             image=f"/media/thumb/{a.id}" if a.thumb_path else None, media_type=a.media_type or "text", media_url=a.media_url,
             duration_s=a.duration_s, transcript=a.transcript_source if a.transcript_state == "done" else a.transcript_state,
         ))
     if an:
-        used_rows = [(a, name) for a, name, _ in rows if a.id in used]
+        used_rows = [(a, name) for a, name, _, _ in rows if a.id in used]
         used_sources = {a.source_id for a, _ in used_rows}
         times = [a.published_at or a.fetched_at for a, _ in used_rows if (a.published_at or a.fetched_at)]
-        new = [a for a, _, _ in rows if a.id not in used and (a.fetched_at or a.published_at) and (a.fetched_at or a.published_at) > an.created_at]
+        new = [a for a, _, _, _ in rows if a.id not in used and (a.fetched_at or a.published_at) and (a.fetched_at or a.published_at) > an.created_at]
         basis = AnalysisBasis(
             articles=len(used_rows), sources=len(used_sources), oldest=min(times) if times else None, newest=max(times) if times else None,
             new_articles=len(new), new_sources=len({a.source_id for a in new} - used_sources), not_used=len(rows) - len(used_rows) - len(new),

@@ -1,5 +1,6 @@
 # Quellen-Startkatalog. Felder: slug, name, url, feeds[], bubble, type, country, language,
 # lean_lr (-2 links .. +2 rechts), establishment (0 alternativ .. 1 etabliert), paywall (none|soft|hard)
+# bubble2: Grenzfall zwischen zwei Bubbles (Regel siehe Migration 0035); zählt in der Abdeckung nur bei „bubble“
 # Bundesverfassungsgericht: kein RSS mehr verfügbar (Stand 12/2026) → ggf. später per Scraper.
 # Blick: blockt Bots (403) → ersetzt durch 20 Minuten.
 # Feeds, die dauerhaft fehlschlagen, tauchen im Health-Report (GET /sources) auf.
@@ -16,7 +17,7 @@
 - {slug: spiegel, name: DER SPIEGEL, url: https://www.spiegel.de, feeds: ["https://www.spiegel.de/schlagzeilen/index.rss"], bubble: leitmedien_links, type: mainstream, country: DE, language: de, lean_lr: -0.7, establishment: 1, paywall: soft}
 - {slug: zeit, name: ZEIT ONLINE, url: https://www.zeit.de, feeds: ["https://newsfeed.zeit.de/index"], bubble: leitmedien_links, type: mainstream, country: DE, language: de, lean_lr: -0.7, establishment: 1, paywall: soft}
 - {slug: sz, name: Süddeutsche Zeitung, url: https://www.sueddeutsche.de, feeds: ["https://rss.sueddeutsche.de/rss/Topthemen"], bubble: leitmedien_links, type: mainstream, country: DE, language: de, lean_lr: -0.7, establishment: 1, paywall: soft}
-- {slug: taz, name: taz, url: https://taz.de, feeds: ["https://taz.de/!p4608;rss/"], bubble: leitmedien_links, type: mainstream, country: DE, language: de, lean_lr: -1.3, establishment: 0.8}
+- {slug: taz, name: taz, url: https://taz.de, feeds: ["https://taz.de/!p4608;rss/"], bubble: leitmedien_links, bubble2: alternativ_links, type: mainstream, country: DE, language: de, lean_lr: -1.3, establishment: 0.8}
 - {slug: stern, name: stern, url: https://www.stern.de, feeds: ["https://www.stern.de/feed/standard/alle-nachrichten/"], bubble: leitmedien_links, type: mainstream, country: DE, language: de, lean_lr: -0.6, establishment: 1}
 - {slug: derstandard, name: DER STANDARD, url: https://www.derstandard.at, feeds: ["https://www.derstandard.at/rss"], bubble: leitmedien_links, type: mainstream, country: AT, language: de, lean_lr: -0.8, establishment: 1}
 - {slug: tagesspiegel, name: Tagesspiegel, url: https://www.tagesspiegel.de, feeds: ["https://www.tagesspiegel.de/contentexport/feed/home"], bubble: leitmedien_links, type: mainstream, country: DE, language: de, lean_lr: -0.5, establishment: 1, paywall: soft}
@@ -28,15 +29,15 @@
 - {slug: nzz, name: NZZ, url: https://www.nzz.ch, feeds: ["https://www.nzz.ch/recent.rss"], bubble: leitmedien_rechts, type: mainstream, country: CH, language: de, lean_lr: 0.7, establishment: 1, paywall: soft}
 - {slug: focus, name: FOCUS online, url: https://www.focus.de, feeds: ["https://www.focus.de/rss"], bubble: leitmedien_rechts, type: mainstream, country: DE, language: de, lean_lr: 0.5, establishment: 0.9}
 - {slug: diepresse, name: Die Presse, url: https://www.diepresse.com, feeds: ["https://www.diepresse.com/rss/"], bubble: leitmedien_rechts, type: mainstream, country: AT, language: de, lean_lr: 0.5, establishment: 1, paywall: soft}
-- {slug: cicero, name: Cicero, url: https://www.cicero.de, feeds: ["https://www.cicero.de/rss.xml"], bubble: leitmedien_rechts, type: mainstream, country: DE, language: de, lean_lr: 0.9, establishment: 0.8, paywall: soft}
+- {slug: cicero, name: Cicero, url: https://www.cicero.de, feeds: ["https://www.cicero.de/rss.xml"], bubble: leitmedien_rechts, bubble2: alternativ_rechts, type: mainstream, country: DE, language: de, lean_lr: 0.9, establishment: 0.8, paywall: soft}
 - {slug: handelsblatt, name: Handelsblatt, url: https://www.handelsblatt.com, feeds: ["https://www.handelsblatt.com/contentexport/feed/schlagzeilen"], bubble: leitmedien_rechts, type: mainstream, country: DE, language: de, lean_lr: 0.5, establishment: 1, paywall: hard}
 
 # --- Privat & Boulevard ---
-- {slug: bild, name: BILD, url: https://www.bild.de, feeds: ["https://www.bild.de/feed/alles.xml"], bubble: boulevard, type: mainstream, country: DE, language: de, lean_lr: 1.0, establishment: 0.8, paywall: soft}
+- {slug: bild, name: BILD, url: https://www.bild.de, feeds: ["https://www.bild.de/feed/alles.xml"], bubble: boulevard, bubble2: leitmedien_rechts, type: mainstream, country: DE, language: de, lean_lr: 1.0, establishment: 0.8, paywall: soft}
 - {slug: tonline, name: t-online, url: https://www.t-online.de, feeds: ["https://www.t-online.de/feed.rss"], bubble: boulevard, type: mainstream, country: DE, language: de, lean_lr: -0.2, establishment: 0.8}
 - {slug: ntv, name: n-tv.de, url: https://www.n-tv.de, feeds: ["https://www.n-tv.de/rss"], bubble: boulevard, type: mainstream, country: DE, language: de, lean_lr: 0.0, establishment: 0.9}
 - {slug: 20min, name: 20 Minuten, url: https://www.20min.ch, feeds: ["https://partner-feeds.20min.ch/rss/20minuten"], bubble: boulevard, type: mainstream, country: CH, language: de, lean_lr: 0.0, establishment: 0.8}
-- {slug: krone, name: Kronen Zeitung, url: https://www.krone.at, feeds: ["https://api.krone.at/v1/rss/rssfeed-google.xml?id=2311992"], bubble: boulevard, type: mainstream, country: AT, language: de, lean_lr: 0.8, establishment: 0.8}
+- {slug: krone, name: Kronen Zeitung, url: https://www.krone.at, feeds: ["https://api.krone.at/v1/rss/rssfeed-google.xml?id=2311992"], bubble: boulevard, bubble2: leitmedien_rechts, type: mainstream, country: AT, language: de, lean_lr: 0.8, establishment: 0.8}
 
 # --- Alternativ links ---
 - {slug: nd, name: nd, url: https://www.nd-aktuell.de, feeds: ["https://www.nd-aktuell.de/rss/aktuell.php"], bubble: alternativ_links, type: alternative, country: DE, language: de, lean_lr: -1.6, establishment: 0.4}
@@ -44,7 +45,7 @@
 - {slug: nachdenkseiten, name: NachDenkSeiten, url: https://www.nachdenkseiten.de, feeds: ["https://www.nachdenkseiten.de/?feed=rss2"], bubble: alternativ_links, type: alternative, country: DE, language: de, lean_lr: -1.3, establishment: 0.1}
 - {slug: telepolis, name: Telepolis, url: https://www.telepolis.de, feeds: ["https://www.telepolis.de/news-atom.xml"], bubble: alternativ_links, type: alternative, country: DE, language: de, lean_lr: -0.8, establishment: 0.3}
 - {slug: netzpolitik, name: netzpolitik.org, url: https://netzpolitik.org, feeds: ["https://netzpolitik.org/feed/"], bubble: alternativ_links, type: alternative, country: DE, language: de, lean_lr: -1.2, establishment: 0.4}
-- {slug: freitag, name: der Freitag, url: https://www.freitag.de, feeds: ["https://www.freitag.de/RSS"], bubble: alternativ_links, type: alternative, country: DE, language: de, lean_lr: -1.3, establishment: 0.5}
+- {slug: freitag, name: der Freitag, url: https://www.freitag.de, feeds: ["https://www.freitag.de/RSS"], bubble: alternativ_links, bubble2: leitmedien_links, type: alternative, country: DE, language: de, lean_lr: -1.3, establishment: 0.5}
 
 # --- Alternativ rechts ---
 - {slug: jungefreiheit, name: Junge Freiheit, url: https://jungefreiheit.de, feeds: ["https://jungefreiheit.de/feed/"], bubble: alternativ_rechts, type: alternative, country: DE, language: de, lean_lr: 1.8, establishment: 0.3}
@@ -91,7 +92,7 @@
 - {slug: "heise", name: "heise online", url: "https://www.heise.de", feeds: ["https://www.heise.de/rss/heise-top-atom.xml"], bubble: "leitmedien_links", type: "mainstream", country: "DE", language: "de", lean_lr: -0.2, establishment: 1, suggest: true}
 - {slug: "golem", name: "Golem.de", url: "https://www.golem.de", feeds: ["https://rss.golem.de/rss.php?feed=RSS2.0"], bubble: "leitmedien_links", type: "mainstream", country: "DE", language: "de", lean_lr: -0.2, establishment: 0.9, suggest: true}
 - {slug: "t3n", name: "t3n", url: "https://t3n.de", feeds: ["https://t3n.de/rss.xml"], bubble: "leitmedien_links", type: "mainstream", country: "DE", language: "de", lean_lr: -0.2, establishment: 0.8, suggest: true}
-- {slug: "correctiv", name: "CORRECTIV", url: "https://correctiv.org", feeds: ["https://correctiv.org/feed/"], bubble: "alternativ_links", type: "alternative", country: "DE", language: "de", lean_lr: -1.0, establishment: 0.6, suggest: true}
+- {slug: "correctiv", name: "CORRECTIV", url: "https://correctiv.org", feeds: ["https://correctiv.org/feed/"], bubble: "alternativ_links", bubble2: "leitmedien_links", type: "alternative", country: "DE", language: "de", lean_lr: -1.0, establishment: 0.6, suggest: true}
 - {slug: "overton", name: "Overton Magazin", url: "https://overton-magazin.de", feeds: ["https://overton-magazin.de/feed/"], bubble: "alternativ_links", type: "alternative", country: "DE", language: "de", lean_lr: -1.0, establishment: 0.2, suggest: true}
 - {slug: "klassegegenklasse", name: "Klasse Gegen Klasse", url: "https://www.klassegegenklasse.org", feeds: ["https://www.klassegegenklasse.org/feed/"], bubble: "alternativ_links", type: "alternative", country: "DE", language: "de", lean_lr: -1.8, establishment: 0.1, suggest: true}
 - {slug: "jacobin", name: "Jacobin (DE)", url: "https://jacobin.de", feeds: ["https://jacobin.de/rss"], bubble: "alternativ_links", type: "alternative", country: "DE", language: "de", lean_lr: -1.6, establishment: 0.3, suggest: true}
@@ -123,8 +124,8 @@
 - {slug: "yt_sz", name: "Süddeutsche Zeitung (YouTube)", url: "https://www.youtube.com/@sueddeutsche", feeds: ["https://www.youtube.com/feeds/videos.xml?channel_id=UC6bx8B0W0x_5NQFAF3Nbd-A"], bubble: "leitmedien_links", type: "mainstream", country: "DE", language: "de", lean_lr: -0.7, establishment: 1, suggest: true, kind: "youtube"}
 - {slug: "yt_welt", name: "WELT Nachrichtensender (YouTube)", url: "https://www.youtube.com/@WELTVideoTV", feeds: ["https://www.youtube.com/feeds/videos.xml?channel_id=UCZMsvbAhhRblVGXmEXW8TSA"], bubble: "leitmedien_rechts", type: "mainstream", country: "DE", language: "de", lean_lr: 0.9, establishment: 1, suggest: true, kind: "youtube"}
 - {slug: "yt_faz", name: "FAZ (YouTube)", url: "https://www.youtube.com/@FAZ", feeds: ["https://www.youtube.com/feeds/videos.xml?channel_id=UCcPcua2PF7hzik2TeOBx3uw"], bubble: "leitmedien_rechts", type: "mainstream", country: "DE", language: "de", lean_lr: 0.6, establishment: 1, suggest: true, kind: "youtube"}
-- {slug: "yt_bild", name: "BILD (YouTube)", url: "https://www.youtube.com/@BILD", feeds: ["https://www.youtube.com/feeds/videos.xml?channel_id=UC4zcMHyrT_xyWlgy5WGpFFQ"], bubble: "boulevard", type: "mainstream", country: "DE", language: "de", lean_lr: 1.0, establishment: 0.8, suggest: true, kind: "youtube"}
-- {slug: "yt_servustv", name: "ServusTV On (YouTube)", url: "https://www.youtube.com/@servustv", feeds: ["https://www.youtube.com/feeds/videos.xml?channel_id=UC-7qscJH_SncZvCm9Ty014Q"], bubble: "boulevard", type: "mainstream", country: "AT", language: "de", lean_lr: 0.9, establishment: 0.6, suggest: true, kind: "youtube"}
+- {slug: "yt_bild", name: "BILD (YouTube)", url: "https://www.youtube.com/@BILD", feeds: ["https://www.youtube.com/feeds/videos.xml?channel_id=UC4zcMHyrT_xyWlgy5WGpFFQ"], bubble: "boulevard", bubble2: "leitmedien_rechts", type: "mainstream", country: "DE", language: "de", lean_lr: 1.0, establishment: 0.8, suggest: true, kind: "youtube"}
+- {slug: "yt_servustv", name: "ServusTV On (YouTube)", url: "https://www.youtube.com/@servustv", feeds: ["https://www.youtube.com/feeds/videos.xml?channel_id=UC-7qscJH_SncZvCm9Ty014Q"], bubble: "boulevard", bubble2: "alternativ_rechts", type: "mainstream", country: "AT", language: "de", lean_lr: 0.9, establishment: 0.6, suggest: true, kind: "youtube"}
 - {slug: "yt_nius", name: "NIUS (YouTube)", url: "https://www.youtube.com/@NIUSde", feeds: ["https://www.youtube.com/feeds/videos.xml?channel_id=UCQGqiGhMjc_p4lZEhSTb12g"], bubble: "alternativ_rechts", type: "alternative", country: "DE", language: "de", lean_lr: 1.5, establishment: 0.2, suggest: true, kind: "youtube"}
 - {slug: "yt_reichelt", name: "Achtung, Reichelt! (YouTube)", url: "https://www.youtube.com/@achtungreichelt", feeds: ["https://www.youtube.com/feeds/videos.xml?channel_id=UCcoQ3WG2J_Xjwwyt-sJqh-w"], bubble: "alternativ_rechts", type: "alternative", country: "DE", language: "de", lean_lr: 1.5, establishment: 0.2, suggest: true, kind: "youtube"}
 - {slug: "yt_tichy", name: "Tichys Einblick (YouTube)", url: "https://www.youtube.com/@TichysEinblick", feeds: ["https://www.youtube.com/feeds/videos.xml?channel_id=UCB37CFICVTUlewYdbMSChIA"], bubble: "alternativ_rechts", type: "alternative", country: "DE", language: "de", lean_lr: 1.3, establishment: 0.3, suggest: true, kind: "youtube"}

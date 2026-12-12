@@ -243,9 +243,40 @@ def _blocks(content) -> list[dict]:
     return [b.model_dump(mode="json", exclude_none=True) for b in content]
 
 
+def sanitize(messages: list[dict]) -> list[dict]:
+    """Verlauf für die API gültig machen: Werkzeugaufrufe ohne Ergebnis entfernen (z. B. abgebrochene Websuche:
+    `server_tool_use` ohne `web_search_tool_result`), sonst lehnt die API jede weitere Runde der Sitzung ab.
+    Ergebnisse ohne zugehörigen Aufruf fallen ebenfalls weg; leere Nachrichten werden ausgelassen."""
+    out: list[dict] = []
+    open_ids: set[str] = set()  # Werkzeugaufrufe der vorigen Assistenten-Nachricht, die ein tool_result erwarten
+    for i, m in enumerate(messages):
+        content = m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": str(m["content"])}]
+        if m["role"] == "assistant":
+            srv = {b.get("tool_use_id") for b in content if b.get("type", "").endswith("_tool_result")}
+            nxt = messages[i + 1] if i + 1 < len(messages) and messages[i + 1]["role"] == "user" else None
+            nxt_ids = {b.get("tool_use_id") for b in (nxt["content"] if nxt and isinstance(nxt["content"], list) else []) if b.get("type") == "tool_result"}
+            last = i == len(messages) - 1
+            keep = [
+                b for b in content
+                if not (b.get("type") == "server_tool_use" and b.get("id") not in srv)
+                and not (b.get("type") == "tool_use" and not last and b.get("id") not in nxt_ids)
+            ]
+            open_ids = {b.get("id") for b in keep if b.get("type") == "tool_use"}
+            if not any(b.get("type") not in ("thinking", "redacted_thinking") for b in keep):
+                open_ids = set()
+                continue
+            out.append({"role": "assistant", "content": keep})
+        else:
+            keep = [b for b in content if b.get("type") != "tool_result" or b.get("tool_use_id") in open_ids]
+            open_ids = set()
+            if keep:
+                out.append({"role": m["role"], "content": keep})
+    return out
+
+
 async def _history(s, session_id: int) -> list[dict]:
     rows = (await s.scalars(select(ChatMessage).where(ChatMessage.session_id == session_id).order_by(ChatMessage.id))).all()
-    return [{"role": m.role, "content": m.content} for m in rows]
+    return sanitize([{"role": m.role, "content": m.content} for m in rows])
 
 
 async def _add_message(session_id: int, role: str, content: list[dict], cost: Decimal = Decimal(0)) -> int:

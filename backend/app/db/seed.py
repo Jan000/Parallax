@@ -53,6 +53,8 @@ async def seed(sync: bool = False) -> None:
                     setattr(obj, f, src[f])
             obj.feed_urls = src.get("feeds", [])
             obj.bubble_id = by_slug[src["bubble"]].id
+            if "bubble2" in src:  # Grenzfall (siehe Migration 0035)
+                obj.secondary_bubble_id = by_slug[src["bubble2"]].id
 
         if await s.get(LlmSettings, 1) is None:
             s.add(LlmSettings(id=1))

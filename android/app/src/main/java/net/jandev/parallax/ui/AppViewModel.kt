@@ -16,6 +16,8 @@ import kotlinx.coroutines.launch
 import net.jandev.parallax.data.Api
 import net.jandev.parallax.data.AnalyzeResult
 import net.jandev.parallax.data.Bubble
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import net.jandev.parallax.data.LlmSettings
 import net.jandev.parallax.data.ModelInfo
 import net.jandev.parallax.data.Prefs
@@ -72,6 +74,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _bubbles = MutableStateFlow<List<Bubble>>(emptyList())
     val bubbles: StateFlow<List<Bubble>> = _bubbles.asStateFlow()
 
+    // Bubbles ändern sich selten: zuletzt geladene Liste zwischenspeichern, damit Leisten/Farben auch dann erscheinen,
+    // wenn der erste Abruf beim Start scheitert (z. B. Tailscale noch nicht verbunden).
+    private val bubbleCache = app.getSharedPreferences("bubbles", android.content.Context.MODE_PRIVATE)
+
+    init {
+        bubbleCache.getString("list", null)?.let { cached ->
+            runCatching { net.jandev.parallax.data.ApiJson.decodeFromString<List<Bubble>>(cached) }.getOrNull()?.let { _bubbles.value = it }
+        }
+    }
+
     private val _feed = MutableStateFlow(FeedState())
     val feed: StateFlow<FeedState> = _feed.asStateFlow()
 
@@ -108,8 +120,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         "Verbindung ok"
     }.getOrElse { "Fehler: ${it.message}" }
 
+    private var bubblesFresh = false
+
     private suspend fun loadBubbles() {
-        attempt { api?.bubbles() }.getOrNull()?.let { _bubbles.value = it }
+        attempt { api?.bubbles() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let {
+            _bubbles.value = it
+            bubblesFresh = true
+            bubbleCache.edit().putString("list", net.jandev.parallax.data.ApiJson.encodeToString(it)).apply()
+        }
+    }
+
+    /** Bubble-Liste erneut holen, solange seit dem Start noch kein Abruf geklappt hat. */
+    private fun ensureBubbles() {
+        if (!bubblesFresh) viewModelScope.launch { loadBubbles() }
     }
 
     fun setFilter(filter: String) {
@@ -123,6 +146,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
+        ensureBubbles()
         refreshCreditBanner()
         _feed.update { it.copy(items = emptyList(), cursor = null, endReached = false, error = null) }
         loadMore()
@@ -762,6 +786,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadOverview() {
         val a = api ?: return
+        ensureBubbles()
         _overviewRefreshing.value = true
         viewModelScope.launch {
             attempt { a.overview() }

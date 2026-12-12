@@ -37,6 +37,13 @@ def test_cluster_score():
     hi = combined_score(Candidate(1, 0.92, 0.90, ["merz", "cdu"]), ["merz", "cdu"])
     lo = combined_score(Candidate(1, 0.80, 0.78, ["japan"]), ["merz"])
     assert hi > lo
+    # Verkettung: dieselbe Ähnlichkeit zu einer Story, die schon 4 Tage läuft, reicht nicht mehr
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime(2026, 12, 12, 12, tzinfo=UTC)
+    fresh = combined_score(Candidate(1, 0.88, 0.86, ["eintracht"], now - timedelta(hours=30)), ["eintracht"], now)
+    old = combined_score(Candidate(1, 0.88, 0.86, ["eintracht"], now - timedelta(days=4)), ["eintracht"], now)
+    assert fresh >= 0.84 > old and abs(fresh - old - 0.06) < 1e-9
 
 
 def test_coverage_and_blindspot():
@@ -51,6 +58,9 @@ def test_coverage_and_blindspot():
     assert blindspot({1: 1.0, 2: 0.0, 3: 0.6, 4: 0.0}, sides, source_count=10) == (0.0, None)
     # nur neutrale Bubble berichtet -> kein Blindspot
     assert blindspot({1: 0.0, 2: 1.0, 3: 0.0, 4: 0.0}, sides, source_count=10) == (0.0, None)
+    # Grenzfall-Quelle mit Bezug zur rechten Seite berichtet → rechte Seite fehlt nicht ganz
+    assert blindspot(cov, sides, source_count=6, partial={4}) == (0.0, None)
+    assert blindspot(cov, sides, source_count=6, partial={2})[1] == "right"
 
 
 def test_entity_casing():

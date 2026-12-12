@@ -404,9 +404,13 @@ private fun UsageBody(u: Usage, onHistory: () -> Unit) {
         }
         SectionLabel("Heute")
         BudgetBar(u.spentDayEur, u.dailyBudgetEur, u.dayPct, u.warnPct)
-        Text("${u.callsToday} Aufrufe", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("${u.callsToday} Aufrufe · insgesamt ${euro(u.totalDayEur, 2)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SectionLabel("Dieser Monat")
         BudgetBar(u.spentMonthEur, u.monthlyBudgetEur, u.monthPct, u.warnPct)
+        Text(
+            "Insgesamt ${euro(u.totalMonthEur, 2)}. Die Balken zählen Analysen, Dossiers und Creator; Assistent, Briefings, Themen-Einordnung und Belegprüfung haben eigene Tagesbudgets.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         if (u.daily.any { it.costEur > 0 }) {
             SectionLabel("Letzte 30 Tage")

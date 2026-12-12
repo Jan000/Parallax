@@ -7,6 +7,18 @@ from app.jobs.app import app
 log = logging.getLogger("parallax.jobs")
 
 
+@app.periodic(cron="*/10 * * * *")
+@app.task(queueing_lock="recover_stalled", pass_context=False)
+async def recover_stalled(timestamp: int) -> None:
+    """Jobs, deren Worker nicht mehr lebt (z. B. nach Neustart), als fehlgeschlagen abschließen. Sonst bleiben sie auf
+    „doing“ stehen, und periodische Jobs mit gleichem queueing_lock können hängen bleiben."""
+    from procrastinate.jobs import Status
+
+    for job in await app.job_manager.get_stalled_jobs(seconds_since_heartbeat=600):
+        await app.job_manager.finish_job(job, status=Status.FAILED, delete_job=False)
+        log.warning("hängenden Job beendet: %s[%s]", job.task_name, job.id)
+
+
 @app.periodic(cron="*/2 * * * *")
 @app.task(queueing_lock="fetch_feeds", pass_context=False)
 async def fetch_feeds(timestamp: int) -> None:

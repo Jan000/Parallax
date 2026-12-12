@@ -101,7 +101,8 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, o
     val covById = s.coverage.associateBy { it.bubbleId }
     var transcriptFor by remember { mutableStateOf<Long?>(null) }
     transcriptFor?.let { id -> TranscriptDialog(vm, id) { transcriptFor = null } }
-    val grouped = s.articles.groupBy { it.bubbleId }.toSortedMap(compareBy { id -> bubbles.indexOfFirst { it.id == id } })
+    // Reihenfolge wie die Bubble-Liste; unbekannte (Liste noch nicht geladen) dahinter, nach ID – nie zusammenfallen lassen
+    val grouped = s.articles.groupBy { it.bubbleId }.toSortedMap(compareBy<Int>({ id -> bubbles.indexOfFirst { it.id == id }.let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it }))
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         item {
@@ -131,6 +132,10 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, o
 
             SectionLabel("Abdeckung nach Bubble")
             bubbles.forEach { b -> BubbleLegendRow(b, covById[b.id], b.id in s.blindBubbleIds) }
+            if (s.articles.any { it.alsoBubbleId != null }) Text(
+                "Grenzfälle (Medien zwischen zwei Bubbles) zählen bei ihrer ersten Bubble; Einordnung änderbar unter Quellen & Medien.",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             ShareImageLink(vm, "/stories/${s.id}/coverage.png", s.analysis?.neutralHeadline ?: s.headline)
         }
 
@@ -202,6 +207,14 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, o
             val b = bubbleById[bid]
             item(key = "h$bid") {
                 Text(b?.name ?: "Unbekannt", style = MaterialTheme.typography.labelLarge, color = b?.let { bubbleColor(it.color) } ?: MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                // Grenzfälle einmal je Bubble nennen: Medien, die zusätzlich einer zweiten Bubble nahestehen
+                val borderline = arts.filter { it.alsoBubbleId != null }.distinctBy { it.sourceId }
+                if (borderline.isNotEmpty()) Text(
+                    borderline.groupBy { it.alsoBubbleId }.entries.joinToString(" · ") { (sec, list) ->
+                        "${list.joinToString(", ") { it.sourceName }}: Grenzfall, auch ${bubbleById[sec]?.name ?: "andere Bubble"}"
+                    },
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp),
+                )
             }
             items(arts, key = { it.id }) { art ->
                 ArticleRow(art, b, onShowText = { transcriptFor = art.id }) {

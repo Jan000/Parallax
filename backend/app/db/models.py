@@ -57,6 +57,9 @@ class Source(Base):
     # public | mainstream | alternative | primary | agency
     type: Mapped[str] = mapped_column(String(16), default="mainstream")
     bubble_id: Mapped[int] = mapped_column(ForeignKey("bubbles.id"))
+    # Grenzfall: Medium steht zwischen zwei Bubbles. Zählt in der Abdeckung nur bei bubble_id, verhindert aber
+    # einen Blindspot-Hinweis für die Seite der zweiten Bubble (siehe scoring/scorer.blindspot).
+    secondary_bubble_id: Mapped[int | None] = mapped_column(ForeignKey("bubbles.id"), nullable=True)
     lean_lr: Mapped[float | None] = mapped_column(Float)  # -2 (links) .. +2 (rechts)
     establishment: Mapped[float | None] = mapped_column(Float)  # 0 alternativ .. 1 etabliert
     paywall: Mapped[str] = mapped_column(String(8), default="none")  # none | soft | hard
@@ -74,7 +77,7 @@ class Source(Base):
     media_config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")  # z. B. channel_id, Mediathek-Suche
     suggested: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # Katalog-Vorschlag (noch nicht aktiviert)
 
-    bubble: Mapped[Bubble] = relationship(lazy="joined")
+    bubble: Mapped[Bubble] = relationship(lazy="joined", foreign_keys=[bubble_id])
 
 
 class StoryGroup(Base):

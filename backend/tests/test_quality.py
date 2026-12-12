@@ -89,6 +89,10 @@ def test_merge_decision():
     # Einzelartikel nie relativ
     assert not merge_decision(0.90, 0.99, 0.90, None, 1, 20, 0.5)
     assert not merge_decision(None, 0.99, 0.9, 0.9, 10, 10, 0.5)
+    # Folgeereignis (Anfänge 4 Tage auseinander): nicht relativ, absolut nur mit Zuschlag
+    assert not merge_decision(0.883, 0.993, 0.882, 0.896, 292, 119, 0.54, gap_h=96)
+    assert not merge_decision(0.93, 0.95, None, None, 1, 1, 0.0, gap_h=96)
+    assert merge_decision(0.98, 0.99, None, None, 1, 1, 0.0, gap_h=96)
 
 
 # ---------------------------------------------------------------- Suche

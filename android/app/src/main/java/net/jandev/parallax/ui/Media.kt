@@ -240,6 +240,7 @@ private fun SourceList(vm: AppViewModel, bubbles: List<Bubble>, list: List<Sourc
                         Text(
                             buildString {
                                 append(kindLabel(src.kind))
+                                src.secondaryBubbleId?.let { sec -> bubbles.firstOrNull { it.id == sec }?.let { append(" · Grenzfall: auch ${it.name}") } }
                                 if (!suggested) append(" · ${src.articleCount24h}/24 h")
                                 if (src.transcribe) append(" · Whisper")
                                 if (src.paywall != "none") append(" · Paywall ${src.paywall}")
@@ -271,7 +272,8 @@ private fun SourceDialog(vm: AppViewModel, src: Source, bubbles: List<Bubble>, o
         title = { Text(src.name) },
         text = {
             Column {
-                Text("${kindLabel(src.kind)} · ${bubbles.firstOrNull { it.id == src.bubbleId }?.name ?: ""}", style = MaterialTheme.typography.bodySmall)
+                Text(kindLabel(src.kind), style = MaterialTheme.typography.bodySmall)
+                SourceClassification(vm, src, bubbles)
                 src.lastError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 3) }
                 TextButton(onClick = { openUrl(ctx, src.url) }) { Text("Webseite öffnen") }
                 if (src.kind == "rss") {
@@ -305,6 +307,54 @@ private fun SourceDialog(vm: AppViewModel, src: Source, bubbles: List<Bubble>, o
     )
 }
 
+
+/** Einordnung einer Quelle: Haupt-Bubble (zählt in der Abdeckung) und optional zweite Bubble für Grenzfälle. */
+@Composable
+private fun SourceClassification(vm: AppViewModel, src: Source, bubbles: List<Bubble>) {
+    var main by remember(src.id, src.bubbleId) { mutableStateOf(src.bubbleId) }
+    var second by remember(src.id, src.secondaryBubbleId) { mutableStateOf(src.secondaryBubbleId) }
+    Column(Modifier.padding(top = 8.dp)) {
+        Text("Einordnung", style = MaterialTheme.typography.labelLarge)
+        BubblePicker("Bubble", main, bubbles, allowNone = false) { id ->
+            main = id!!
+            if (second == id) second = null
+            vm.updateSource(src, SourcePatch(bubbleId = id, secondaryBubbleId = if (src.secondaryBubbleId == id) 0 else null))
+        }
+        BubblePicker("Grenzfall, auch", second, bubbles.filter { it.id != main }, allowNone = true) { id ->
+            second = id
+            vm.updateSource(src, SourcePatch(secondaryBubbleId = id ?: 0))
+        }
+        Text(
+            "Nicht jedes Medium passt eindeutig in eine Bubble. Die Abdeckung zählt nur die erste; eine zweite verhindert, dass deren Seite als Blindspot gilt.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun BubblePicker(label: String, selected: Int?, bubbles: List<Bubble>, allowNone: Boolean, onPick: (Int?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.padding(top = 4.dp)) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box {
+            TextButton(onClick = { open = true }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)) {
+                val b = bubbles.firstOrNull { it.id == selected }
+                if (b != null) Box(Modifier.size(8.dp).clip(CircleShape).background(bubbleColor(b.color)))
+                Text(b?.name ?: "keine", Modifier.padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                if (allowNone) DropdownMenuItem(text = { Text("keine") }, onClick = { open = false; onPick(null) })
+                bubbles.forEach { b ->
+                    DropdownMenuItem(
+                        text = { Text(b.name) },
+                        leadingIcon = { Box(Modifier.size(10.dp).clip(CircleShape).background(bubbleColor(b.color))) },
+                        onClick = { open = false; onPick(b.id) },
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun AddSourcePane(vm: AppViewModel, bubbles: List<Bubble>, onAdded: () -> Unit) {

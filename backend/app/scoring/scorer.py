@@ -7,6 +7,8 @@ Definitionen:
 - blindspot    = eine politische Seite (Bubbles mit side=left bzw. right) berichtet deutlich,
                  die andere gar nicht. Score = Abdeckung der berichtenden Seite · Gewicht nach Quellenzahl.
                  Neutrale Bubbles (ÖR, Boulevard, International, Primärquellen) lösen keinen Blindspot aus.
+                 Grenzfall-Quellen (secondary_bubble_id) zählen in der Abdeckung nur bei ihrer Haupt-Bubble,
+                 eine Seite gilt aber nicht als fehlend, wenn eine Grenzfall-Quelle mit Bezug zu ihr berichtet.
 """
 
 import math
@@ -37,13 +39,15 @@ def relevance(source_count: int, breadth: float, age_h: float) -> float:
     return math.log2(1 + source_count) * (0.4 + 0.6 * breadth) * 0.5 ** (max(0.0, age_h) / HALF_LIFE_H)
 
 
-def blindspot(cov: dict[int, float], sides: dict[int, str], source_count: int) -> tuple[float, str | None]:
-    """Gibt (Score, fehlende Seite) zurück. Seitenabdeckung = stärkste Bubble der Seite."""
+def blindspot(cov: dict[int, float], sides: dict[int, str], source_count: int, partial: set[int] | frozenset[int] = frozenset()) -> tuple[float, str | None]:
+    """Gibt (Score, fehlende Seite) zurück. Seitenabdeckung = stärkste Bubble der Seite.
+    partial: Bubbles, die nur über Grenzfall-Quellen (zweite Bubble) vertreten sind – dann fehlt die Seite nicht ganz."""
     if source_count < MIN_SOURCES_BLINDSPOT:
         return 0.0, None
     side_cov = {side: max((cov.get(b, 0.0) for b, sd in sides.items() if sd == side), default=0.0) for side in ("left", "right")}
+    partial_sides = {sides.get(b) for b in partial}
     for present, missing in (("left", "right"), ("right", "left")):
-        if side_cov[missing] == 0 and side_cov[present] >= MIN_SIDE_COVERAGE:
+        if side_cov[missing] == 0 and missing not in partial_sides and side_cov[present] >= MIN_SIDE_COVERAGE:
             return round(side_cov[present] * min(1.0, math.log2(1 + source_count) / 4), 4), missing
     return 0.0, None
 
@@ -70,14 +74,19 @@ async def score_stories(story_ids: set[int] | None = None) -> int:
                 await s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SCORE_LOCK})
             rows = (
                 await s.execute(
-                    select(Source.bubble_id, Article.source_id, func.count()).join(Source, Source.id == Article.source_id).where(Article.story_id == sid).group_by(Source.bubble_id, Article.source_id)
+                    select(Source.bubble_id, Article.source_id, func.count(), Source.secondary_bubble_id)
+                    .join(Source, Source.id == Article.source_id).where(Article.story_id == sid)
+                    .group_by(Source.bubble_id, Article.source_id, Source.secondary_bubble_id)
                 )
             ).all()
             reporting: dict[int, set[int]] = defaultdict(set)
             arts_per_bubble: dict[int, int] = defaultdict(int)
-            for bid, src_id, n in rows:
+            partial: set[int] = set()
+            for bid, src_id, n, sec in rows:
                 reporting[bid].add(src_id)
                 arts_per_bubble[bid] += n
+                if sec:
+                    partial.add(sec)
             cov = bubble_coverage(reporting, active)
             st = await s.get(Story, sid)
             src_count = sum(len(v) for v in reporting.values())
@@ -87,7 +96,7 @@ async def score_stories(story_ids: set[int] | None = None) -> int:
             st.source_count = src_count
             st.bubble_count = len(reporting)
             st.relevance_score = round(relevance(src_count, breadth, age_h), 4)
-            st.blindspot_score, st.blindspot_side = blindspot(cov, sides, src_count)
+            st.blindspot_score, st.blindspot_side = blindspot(cov, sides, src_count, partial)
 
             await s.execute(delete(StoryBubbleCoverage).where(StoryBubbleCoverage.story_id == sid))
             s.add_all(

@@ -23,6 +23,7 @@ class SourceOut(BaseModel):
     language: str | None
     type: str
     bubble_id: int
+    secondary_bubble_id: int | None = None
     lean_lr: float | None
     establishment: float | None
     paywall: str
@@ -44,6 +45,7 @@ class SourceUpdate(BaseModel):
     name: str | None = None
     feed_urls: list[str] | None = None
     bubble_id: int | None = None
+    secondary_bubble_id: int | None = None  # 0 = Grenzfall-Zuordnung entfernen
     lean_lr: float | None = None
     establishment: float | None = None
     paywall: str | None = None

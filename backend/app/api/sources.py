@@ -54,6 +54,14 @@ async def update_source(source_id: int, body: SourceUpdate, s: AsyncSession = De
         raise HTTPException(404)
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(src, k, v)
+    if body.secondary_bubble_id is not None:
+        sec = body.secondary_bubble_id
+        if sec and (sec == src.bubble_id or await s.get(Bubble, sec) is None):
+            raise HTTPException(422, "Zweite Bubble muss eine andere, vorhandene Bubble sein")
+        src.secondary_bubble_id = sec or None
+    elif src.secondary_bubble_id == src.bubble_id:
+        src.secondary_bubble_id = None  # Haupt-Bubble auf die bisherige zweite geändert
+    # Abdeckung/Blindspots übernimmt der nächste rank_top-Lauf (alle 15 Minuten, bewertet die letzten 3 Tage neu)
     if body.active:
         src.suggested = False  # Vorschlag angenommen
     await s.commit()

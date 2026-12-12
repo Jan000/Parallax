@@ -19,6 +19,12 @@ from app.db.session import SessionLocal
 log = logging.getLogger(__name__)
 
 W_MAX, W_CENTROID, W_ENT = 0.55, 0.35, 0.10
+# Clustern und Zusammenführen ändern dieselben Zeilen (articles/stories) → nacheinander statt Deadlock
+LOCK_ID = 4_242_001
+# Verkettung begrenzen: Eine Story nimmt nur innerhalb von FOLLOWUP_H nach ihrem Beginn bereitwillig neue Artikel auf.
+# Danach steigt die nötige Ähnlichkeit je Tag um AGE_PENALTY – Folgeereignisse (nächster Spieltag, neue Wendung)
+# werden eigene Storys und hängen über das Dachthema zusammen, statt eine Story über Wochen wachsen zu lassen.
+FOLLOWUP_H, AGE_PENALTY = 48, 0.03
 
 
 @dataclass
@@ -27,6 +33,7 @@ class Candidate:
     max_sim: float
     centroid_sim: float
     entities: list[str]
+    first_seen: datetime | None = None
 
 
 def jaccard(a: list[str], b: list[str]) -> float:
@@ -34,8 +41,17 @@ def jaccard(a: list[str], b: list[str]) -> float:
     return len(sa & sb) / len(sa | sb) if sa and sb else 0.0
 
 
-def combined_score(c: Candidate, entities: list[str]) -> float:
-    return W_MAX * c.max_sim + W_CENTROID * c.centroid_sim + W_ENT * min(1.0, 2 * jaccard(entities, c.entities))
+def age_penalty(first_seen: datetime | None, ts: datetime) -> float:
+    """Abzug für Storys, die schon länger als FOLLOWUP_H laufen (0 davor, danach AGE_PENALTY je Tag)."""
+    if first_seen is None:
+        return 0.0
+    hours = (ts - first_seen).total_seconds() / 3600 - FOLLOWUP_H
+    return AGE_PENALTY * hours / 24 if hours > 0 else 0.0
+
+
+def combined_score(c: Candidate, entities: list[str], ts: datetime | None = None) -> float:
+    base = W_MAX * c.max_sim + W_CENTROID * c.centroid_sim + W_ENT * min(1.0, 2 * jaccard(entities, c.entities))
+    return base - (age_penalty(c.first_seen, ts) if ts is not None else 0.0)
 
 
 async def _candidates(s, emb: list[float], ts: datetime, exclude_article: int) -> list[Candidate]:
@@ -54,15 +70,15 @@ async def _candidates(s, emb: list[float], ts: datetime, exclude_article: int) -
                 )
                 SELECT nn.story_id, max(nn.sim) AS max_sim,
                        1 - (st.centroid <=> CAST(:emb AS vector)) AS centroid_sim,
-                       st.top_entities
+                       st.top_entities, st.first_seen
                 FROM nn JOIN stories st ON st.id = nn.story_id AND st.status = 'active'
-                GROUP BY nn.story_id, st.centroid, st.top_entities
+                GROUP BY nn.story_id, st.centroid, st.top_entities, st.first_seen
                 """
             ),
             {"emb": str(emb), "aid": exclude_article, "t0": ts - window, "t1": ts + window},
         )
     ).all()
-    return [Candidate(r.story_id, float(r.max_sim), float(r.centroid_sim), list(r.top_entities or [])) for r in rows]
+    return [Candidate(r.story_id, float(r.max_sim), float(r.centroid_sim), list(r.top_entities or []), r.first_seen) for r in rows]
 
 
 async def refresh_story(s, story_id: int) -> None:
@@ -103,6 +119,7 @@ async def cluster_pending(batch: int = 200) -> dict:
     threshold = get_settings().cluster_threshold
     assigned = created = 0
     async with SessionLocal() as s:
+        await s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": LOCK_ID})
         # HNSW filtert erst nach der Nachbarsuche – iterativer Scan sorgt dafür, dass genug geclusterte Nachbarn übrig bleiben
         await s.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
         await s.execute(text("SET LOCAL hnsw.ef_search = 100"))
@@ -121,7 +138,7 @@ async def cluster_pending(batch: int = 200) -> dict:
             cands = await _candidates(s, a.embedding, ts, a.id)
             best, best_score = None, 0.0
             for c in cands:
-                sc = combined_score(c, a.entities or [])
+                sc = combined_score(c, a.entities or [], ts)
                 if sc > best_score:
                     best, best_score = c, sc
             if best and best_score >= threshold:
@@ -169,13 +186,17 @@ SAMPLE = 40  # Artikel je Story für Linkage/Kohärenz (die neuesten)
 
 
 def merge_decision(link: float | None, csim: float, intra_keep: float | None, intra_drop: float | None,
-                   n_keep: int, n_drop: int, jaccard: float, link_threshold: float = 0.912) -> bool:
+                   n_keep: int, n_drop: int, jaccard: float, link_threshold: float = 0.912, gap_h: float = 0.0) -> bool:
     """Zusammenführen? Absolut: mittlere Artikel-Ähnlichkeit ≥ link_threshold.
     Relativ (große Storys): Die Paare zwischen den Storys sind so ähnlich wie die Artikel innerhalb jeder Story –
     große Storys erreichen den absoluten Wert nie, weil schon ihre eigene Kohärenz darunter liegt (Sachsen-Anhalt 12/2026:
-    Binnen 0,883, zwischen den Teil-Storys 0,883). Absicherung: sehr nahe Centroids und gemeinsame Hauptakteure."""
+    Binnen 0,883, zwischen den Teil-Storys 0,883). Absicherung: sehr nahe Centroids und gemeinsame Hauptakteure.
+    gap_h: Abstand der Story-Anfänge in Stunden. Liegen sie weiter als FOLLOWUP_H auseinander, ist es ein Folgeereignis:
+    dann nur absolut und mit demselben Zuschlag wie beim Clustern (keine Verkettung über Wochen)."""
     if link is None:
         return False
+    if gap_h > FOLLOWUP_H:
+        return link >= link_threshold + AGE_PENALTY * (gap_h - FOLLOWUP_H) / 24
     if link >= link_threshold:
         return True
     if intra_keep is None or intra_drop is None or min(n_keep, n_drop) < REL_MIN_ARTICLES:
@@ -197,6 +218,7 @@ async def merge_pass(hours: int = 72, candidate_sim: float = 0.90, link_threshol
     since = datetime.now(UTC) - timedelta(hours=hours)
     merged = 0
     async with SessionLocal() as s:
+        await s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": LOCK_ID})
         pairs = (
             await s.execute(
                 text(
@@ -226,7 +248,8 @@ async def merge_pass(hours: int = 72, candidate_sim: float = 0.90, link_threshol
                            (SELECT avg(1 - (x.embedding <=> y.embedding)) FROM samp x, samp y
                              WHERE x.story_id = c.keep AND y.story_id = c.drop) AS link,
                            ik.v AS intra_keep, id_.v AS intra_drop,
-                           sk.article_count AS n_keep, sd.article_count AS n_drop, sk.top_entities AS ent_keep, sd.top_entities AS ent_drop
+                           sk.article_count AS n_keep, sd.article_count AS n_drop, sk.top_entities AS ent_keep, sd.top_entities AS ent_drop,
+                           abs(extract(epoch FROM sk.first_seen - sd.first_seen)) / 3600 AS gap_h
                     FROM cand c
                     JOIN stories sk ON sk.id = c.keep JOIN stories sd ON sd.id = c.drop
                     LEFT JOIN intra ik ON ik.story_id = c.keep LEFT JOIN intra id_ ON id_.story_id = c.drop
@@ -237,7 +260,8 @@ async def merge_pass(hours: int = 72, candidate_sim: float = 0.90, link_threshol
         ).all()
         pairs = [
             p for p in pairs
-            if merge_decision(p.link, p.csim, p.intra_keep, p.intra_drop, p.n_keep, p.n_drop, _jaccard(p.ent_keep, p.ent_drop), link_threshold)
+            if merge_decision(p.link, p.csim, p.intra_keep, p.intra_drop, p.n_keep, p.n_drop, _jaccard(p.ent_keep, p.ent_drop), link_threshold,
+                              float(p.gap_h or 0))
         ]
         gone: set[int] = set()
         touched: set[int] = set()

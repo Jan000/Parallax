@@ -36,7 +36,7 @@ data class AddSourceRequest(
 )
 
 @Serializable
-data class SourcePatch(val active: Boolean? = null, val transcribe: Boolean? = null, val bubbleId: Int? = null)
+data class SourcePatch(val active: Boolean? = null, val transcribe: Boolean? = null, val bubbleId: Int? = null, val secondaryBubbleId: Int? = null)  // secondaryBubbleId 0 = entfernen
 
 @Serializable
 data class YoutubeStatus(
