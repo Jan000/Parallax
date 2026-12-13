@@ -72,4 +72,4 @@ data class NetworkNode(
 
 /** Kante: [weight] = gemeinsame Artikel, [strength] = Stärke 0–1 (gemeinsam / √(A·B); zur Mitte: Anteil der Artikel). */
 @Serializable
-data class NetworkEdge(val a: String, val b: String, val weight: Int, val strength: Double = 0.0)
+data class NetworkEdge(val a: String, val b: String, val weight: Int, val strength: Double = 0.0, val lift: Double = 0.0, val z: Double = 0.0)

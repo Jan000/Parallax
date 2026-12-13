@@ -174,14 +174,31 @@ def _layout(n: int, edges: list[tuple[int, int, float]], importance: list[float]
     return [(round(float(x / m), 4), round(float(y / m), 4)) for x, y in pos]
 
 
-def cooccurrence(entity_lists: list[list[str]], center: str, limit: int = 12, per_node: int = 10, layout: bool = False,
+MIN_SHARED = 3      # mindestens so viele gemeinsame Artikel für eine Verbindung
+MIN_Z = 3.0         # und so viele Standardabweichungen über dem Zufallserwartungswert
+MAX_EDGES = 2500    # Obergrenze für die Übertragung (stärkste zuerst)
+
+
+def edge_stats(w: int, fa: int, fb: int, n: int) -> tuple[float, float, float]:
+    """Stärke (gemeinsam/√(A·B)), Lift (beobachtet/erwartet) und z-Wert gegenüber dem Zufall.
+
+    Erwartet = A·B/N, wenn beide Namen unabhängig voneinander in den N Artikeln vorkämen. z ≈ (w − e)/√e
+    (Poisson-Näherung). So zählen nur Paare, die wirklich zusammengehören – nicht solche, die bloß beide häufig sind.
+    """
+    e = fa * fb / max(n, 1)
+    return w / ((fa * fb) ** 0.5), (w / e if e > 0 else 0.0), ((w - e) / (e ** 0.5) if e > 0 else 0.0)
+
+
+def cooccurrence(entity_lists: list[list[str]], center: str, limit: int = 12, per_node: int | None = None, layout: bool = False,
                  exclude: set[str] | None = None) -> dict:
     """Netzwerk der Ko-Nennungen um [center].
 
     entity_lists = Entitäten je Artikel, in dem [center] vorkommt. Knoten = häufigste Mitgenannte (Rang 1 = am
     häufigsten). Kanten zwischen allen Knoten mit ≥ 2 gemeinsamen Artikeln; Stärke = gemeinsame Artikel /
     √(Artikel A · Artikel B) (0–1, unabhängig davon, wie oft beide insgesamt vorkommen). Je Knoten bleiben die
-    [per_node] stärksten Kanten (plus die zur Mitte), damit auch große Netze lesbar bleiben.
+    keine feste Zahl je Knoten: Eine Kante bleibt, wenn sie statistisch auffällig ist (≥ MIN_SHARED gemeinsame Artikel,
+    z ≥ MIN_Z über dem Zufall). Ein Knoten hat so viele Verbindungen, wie es echte Beziehungen gibt. [per_node]
+    begrenzt optional (nur für kleine Vorschauen).
     """
     ex = {x.lower() for x in (exclude or ())}
 
@@ -205,16 +222,23 @@ def cooccurrence(entity_lists: list[list[str]], center: str, limit: int = 12, pe
             for b in inter[i + 1:]:
                 pair[(a, b)] += 1
     total = max(len(entity_lists), 1)
-    cand = {(a, b): (w, w / ((freq[a] * freq[b]) ** 0.5)) for (a, b), w in pair.items() if w >= 2}
-    keep = set()
-    by_node = collections.defaultdict(list)
-    for (a, b), (_w, st) in cand.items():
-        by_node[a].append((st, (a, b)))
-        by_node[b].append((st, (a, b)))
-    for lst in by_node.values():
-        keep.update(key for _st, key in sorted(lst, reverse=True)[:per_node])
+    cand = {}
+    for (a, b), w in pair.items():
+        if w < MIN_SHARED:
+            continue
+        st, lift, z = edge_stats(w, freq[a], freq[b], total)
+        if z >= MIN_Z:
+            cand[(a, b)] = (w, st, lift, z)
+    keep = set(sorted(cand, key=lambda k: -cand[k][1])[:MAX_EDGES])
+    if per_node:
+        by_node = collections.defaultdict(list)
+        for key in keep:
+            by_node[key[0]].append((cand[key][1], key))
+            by_node[key[1]].append((cand[key][1], key))
+        keep = {key for lst in by_node.values() for _st, key in sorted(lst, reverse=True)[:per_node]}
     edges = [{"a": center, "b": n, "weight": freq[n], "strength": round(freq[n] / total, 4)} for n in nodes]
-    edges += [{"a": a, "b": b, "weight": cand[(a, b)][0], "strength": round(cand[(a, b)][1], 4)} for (a, b) in sorted(keep)]
+    edges += [{"a": a, "b": b, "weight": cand[(a, b)][0], "strength": round(cand[(a, b)][1], 4),
+               "lift": round(cand[(a, b)][2], 2), "z": round(cand[(a, b)][3], 1)} for (a, b) in sorted(keep)]
     out_nodes = [{"name": n, "count": freq[n], "rank": i + 1, "person": is_person_like(n)} for i, n in enumerate(nodes)]
     result = {"center": center, "articles": len(entity_lists), "nodes": out_nodes, "edges": edges}
     if layout:

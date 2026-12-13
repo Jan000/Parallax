@@ -1,7 +1,7 @@
 """Einblicke: Index-Berechnung, Namenszusammenführung, Ko-Nennungen (ohne Datenbank)."""
 import collections
 
-from app.insights.attention import canonical_names, cooccurrence, index_matrix, is_person_like
+from app.insights.attention import canonical_names, cooccurrence, edge_stats, index_matrix, is_person_like
 
 
 def test_index_equal_shares_is_one():
@@ -48,7 +48,7 @@ def test_cooccurrence_nodes_and_edges():
     assert names[0] == "Klingbeil" and "Friedrich Merz" not in names  # Namensvariante des Zentrums zählt nicht
     edges = {(e["a"], e["b"]): e["weight"] for e in g["edges"]}
     assert edges[("Merz", "Klingbeil")] == 3
-    assert edges[("Klingbeil", "SPD")] == 2
+    assert ("Klingbeil", "SPD") not in edges  # nur 2 gemeinsame Artikel und nicht über dem Zufall
     assert g["articles"] == 4
 
 
@@ -58,18 +58,24 @@ def test_cooccurrence_drops_genitive_and_lowercase():
     assert [n["name"] for n in g["nodes"]] == ["AfD"]
 
 
-def test_network_strength_pruning_and_layout():
-    lists = [["Merz", "Anna", "Berta"]] * 5 + [["Merz", "Anna", "Carl"]] * 2 + [["Merz", "Berta", "Carl", "Dora"]] * 2 + [["Merz", "Dora"]]
-    g = cooccurrence(lists, "Merz", limit=50, per_node=1, layout=True)
-    names = [n["name"] for n in g["nodes"]]
-    assert set(names[:2]) == {"Anna", "Berta"} and g["nodes"][0]["rank"] == 1
+def test_network_edges_by_significance_not_fixed_count():
+    # Anna–Berta gehören zusammen (immer gemeinsam), Carl kommt mit allen gleich oft vor (kein Bezug über Zufall)
+    lists = ([["Merz", "Anna", "Berta"]] * 12 + [["Merz", "Carl", "Dora"]] * 8 + [["Merz", "Carl"]] * 8
+             + [["Merz", "Emil"]] * 30 + [["Merz", "Anna", "Berta", "Carl"]] * 2)
+    g = cooccurrence(lists, "Merz", limit=50, layout=True)
     inner = {(e["a"], e["b"]): e for e in g["edges"] if e["a"] != "Merz"}
-    # A–B: 5 gemeinsame von 7 bzw. 7 Artikeln → Stärke 5/7
-    assert abs(inner[("Anna", "Berta")]["strength"] - 5 / 7) < 1e-3
-    assert all(e["a"] == "Merz" for e in g["edges"][:len(names)])  # Kanten zur Mitte für alle Knoten
+    assert ("Anna", "Berta") in inner and inner[("Anna", "Berta")]["z"] >= 3
+    assert ("Carl", "Dora") in inner
+    assert ("Anna", "Carl") not in inner  # zu selten gemeinsam
+    deg = collections.Counter(x for k in inner for x in k)
+    assert deg["Emil"] == 0 and deg["Anna"] == 1  # Grad ergibt sich aus den Daten, keine feste Zahl
     assert all(-1 <= n["x"] <= 1 and -1 <= n["y"] <= 1 for n in g["nodes"]) and g["center_xy"] == [0.0, 0.0]
-    # deterministisch
-    assert cooccurrence(lists, "Merz", limit=50, per_node=1, layout=True)["nodes"] == g["nodes"]
+    assert cooccurrence(lists, "Merz", limit=50, layout=True)["nodes"] == g["nodes"]  # deterministisch
+
+
+def test_edge_stats():
+    st, lift, z = edge_stats(10, 10, 10, 100)  # erwartet 1, beobachtet 10
+    assert abs(st - 1.0) < 1e-9 and abs(lift - 10) < 1e-9 and z > 8
 
 
 def test_network_excludes_media_names():

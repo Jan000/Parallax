@@ -52,7 +52,6 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.jandev.parallax.data.ActorNetwork
-import net.jandev.parallax.data.NetworkEdge
 import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.pow
@@ -73,7 +72,6 @@ class NetworkZoom {
 private const val BASE_VISIBLE = 14  // Knoten bei Maßstab 1; mit dem Zoom wächst die Zahl quadratisch (gleiche Dichte auf dem Schirm)
 private const val MIN_SCALE = 0.6f
 private const val MAX_SCALE = 14f
-private const val EDGES_PER_NODE = 3
 
 /** Zahl der sichtbaren Knoten beim Maßstab [scale]: Beim Hineinzoomen erscheinen weniger relevante Knoten. */
 fun visibleNodeCount(scale: Float, total: Int): Int = (BASE_VISIBLE * scale.coerceAtLeast(1f).pow(2)).roundToInt().coerceIn(BASE_VISIBLE.coerceAtMost(total), total)
@@ -93,6 +91,9 @@ fun NetworkGraph(
     selected: String? = null,
     onSelect: (String?) -> Unit = {},
     onTapAnywhere: () -> Unit = {},
+    /** 0 = alle Verbindungen, 1 = nur die stärksten; Hineinzoomen senkt die Schwelle zusätzlich. */
+    strictness: Float = 0.3f,
+    onEdgeCount: (Int) -> Unit = {},
 ) {
     val measurer = rememberTextMeasurer()
     val cs = MaterialTheme.colorScheme
@@ -170,15 +171,16 @@ fun NetworkGraph(
         pos[net.center] = c
         net.nodes.forEach { if (it.name in visible) pos[it.name] = screen(it.x, it.y) }
 
-        // Kanten: je sichtbarem Knoten seine EDGES_PER_NODE stärksten Verbindungen zu anderen sichtbaren Knoten (sonst
-        // entsteht beim Hineinzoomen ein Gewirr); beim ausgewählten Knoten alle. Kanten zur Mitte entfallen –
-        // wie eng ein Name mit dem Akteur verbunden ist, zeigt die Kreisgröße.
+        // Kanten: keine feste Zahl je Knoten. Gezeigt wird jede (vom Server als überzufällig geprüfte) Verbindung
+        // zwischen sichtbaren Knoten, deren Stärke über einer Schwelle liegt: [strictness] wählt das Quantil der
+        // Stärken, Hineinzoomen senkt es (je Verdopplung um 0,25). So hat ein Knoten 1, ein anderer 20 Linien.
+        // Kanten zur Mitte entfallen – wie eng ein Name mit dem Akteur verbunden ist, zeigt die Kreisgröße.
         val inner = net.edges.filter { it.a != net.center && it.a in pos && it.b in pos }
-        val shown = HashSet<NetworkEdge>()
-        inner.flatMap { e -> listOf(e.a to e, e.b to e) }.groupBy({ it.first }, { it.second }).forEach { (_, list) ->
-            shown.addAll(list.sortedByDescending { it.strength }.take(EDGES_PER_NODE))
-        }
-        if (selected != null) shown.addAll(inner.filter { it.a == selected || it.b == selected })
+        val q = (strictness - 0.25f * kotlin.math.log2(rel.coerceAtLeast(1f))).coerceIn(0f, 0.98f)
+        val sorted = inner.map { it.strength }.sorted()
+        val minStrength = if (sorted.isEmpty() || q <= 0f) 0.0 else sorted[((sorted.size - 1) * q).toInt()]
+        val shown = inner.filter { it.strength >= minStrength || (selected != null && (it.a == selected || it.b == selected)) }
+        onEdgeCount(shown.size)
         val maxStrength = inner.maxOfOrNull { it.strength }?.coerceAtLeast(0.01) ?: 1.0
         shown.sortedBy { it.strength }.forEach { e ->
             val p1 = pos[e.a] ?: return@forEach
@@ -285,6 +287,8 @@ fun NetworkScreen(vm: AppViewModel, name: String, days: Int, onBack: () -> Unit,
     LaunchedEffect(name, days) { vm.actorInsights(name, days).onSuccess { net = it.network }.onFailure { error = it.message } }
     val zoom = remember { NetworkZoom() }
     var selected by remember { mutableStateOf<String?>(null) }
+    var strictness by remember { mutableFloatStateOf(0.3f) }
+    var edgeCount by remember { mutableStateOf(0) }
     Scaffold(topBar = {
         SimpleTopBar("Netzwerk · $name", onBack) {
             IconButton(onClick = { zoom.reset(); selected = null }) { Icon(Icons.Filled.Refresh, "Ansicht zurücksetzen") }
@@ -303,9 +307,17 @@ fun NetworkScreen(vm: AppViewModel, name: String, days: Int, onBack: () -> Unit,
                     "Linie = Stärke der Beziehung untereinander. Zwei Finger zoomen (mehr Namen), ziehen verschiebt, Doppeltippen vergrößert, Antippen wählt aus.",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 NetworkLegend(visibleNodeCount(zoom.relative, n.nodes.size), n.nodes.size)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("alle", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    androidx.compose.material3.Slider(strictness, { strictness = it }, Modifier.weight(1f).padding(horizontal = 8.dp), valueRange = 0f..0.95f)
+                    Text("nur starke", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("$edgeCount Verbindungen sichtbar · nur Paare, die deutlich öfter gemeinsam vorkommen als zufällig zu erwarten",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                NetworkGraph(n, zoom, Modifier.fillMaxSize(), selected = selected, onSelect = { selected = it })
+                NetworkGraph(n, zoom, Modifier.fillMaxSize(), selected = selected, onSelect = { selected = it },
+                    strictness = strictness, onEdgeCount = { if (it != edgeCount) edgeCount = it })
             }
             selected?.let { sel -> NodeDetail(n, sel, onClose = { selected = null }, onSelect = { selected = it }, onOpen = { onOpenActor(sel) }) }
         }
@@ -336,13 +348,18 @@ private fun NodeDetail(net: ActorNetwork, name: String, onClose: () -> Unit, onS
                     Box(Modifier.width(60.dp).size(width = 60.dp, height = 6.dp).clip(RoundedCornerShape(3.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
                         Box(Modifier.fillMaxSize(e.strength.toFloat().coerceIn(0.03f, 1f)).background(MaterialTheme.colorScheme.primary))
                     }
-                    Text("${e.weight} gem.", style = MaterialTheme.typography.labelSmall, color = muted,
-                        modifier = Modifier.width(56.dp).padding(start = 6.dp))
+                    Text("${e.weight} gem." + if (e.lift > 0) String.format(Locale.GERMAN, " · %.1f×", e.lift) else "",
+                        style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 1,
+                        modifier = Modifier.width(104.dp).padding(start = 6.dp))
                 }
             }
-            Text("Balken = Stärke: gemeinsame Artikel im Verhältnis dazu, wie oft beide hier vorkommen.",
+            Text("Balken = Stärke (gemeinsame Artikel im Verhältnis dazu, wie oft beide vorkommen); × = so viel häufiger gemeinsam als bei Zufall.",
                 style = MaterialTheme.typography.labelSmall, color = muted)
         }
+        if (links.isEmpty()) Text(
+            "Keine auffällige Einzelbeziehung: Der Name kommt mit vielen anderen etwa so oft vor, wie bei Zufall zu erwarten.",
+            style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.padding(top = 6.dp),
+        )
         OutlinedButton(onClick = onOpen, modifier = Modifier.padding(top = 6.dp)) { Text("Profil von ${name.take(24)} öffnen") }
     }
 }
