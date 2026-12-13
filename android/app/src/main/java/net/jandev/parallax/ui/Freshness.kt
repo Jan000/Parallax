@@ -28,6 +28,17 @@ fun dateRange(from: String?, to: String?): String? {
     return if (a == b) a else "$a–$b"
 }
 
+/** Alter als „vor 5 Std.“ bzw. ab einem Tag „vor 3 Tagen“ (relativeTime zeigt dann ein Datum, das neben dem absoluten doppelt wäre). */
+fun ageText(iso: String): String {
+    val t = runCatching { OffsetDateTime.parse(iso) }.getOrNull() ?: return ""
+    val days = java.time.Duration.between(t, OffsetDateTime.now()).toDays()
+    return when {
+        days < 1 -> relativeTime(iso)
+        days == 1L -> "vor 1 Tag"
+        else -> "vor $days Tagen"
+    }
+}
+
 /** Datenbasis einer Analyse als Text: „10 Artikel aus 8 Quellen (03.12.–05.12.), 3 davon nur Teaser“. */
 fun basisText(articles: Int, sources: Int, from: String?, to: String?, teasers: Int = 0): String =
     "$articles Artikel aus $sources Quellen" + (dateRange(from, to)?.let { " ($it)" } ?: "") +
@@ -58,7 +69,7 @@ fun AnalysisStamp(
         ),
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text("$label vom ${absoluteTime(analyzedAt)} · ${relativeTime(analyzedAt)}", style = MaterialTheme.typography.labelLarge)
+            Text("$label vom ${absoluteTime(analyzedAt)} · ${ageText(analyzedAt)}", style = MaterialTheme.typography.labelLarge)
             Text(
                 listOfNotNull(model?.let { modelName(it) }, "Grundlage: $basis").joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -339,7 +339,7 @@ fun DossierDetailScreen(vm: AppViewModel, onBack: () -> Unit, onEdit: (Long) -> 
         onDispose { vm.stopLive() }
     }
     Scaffold(topBar = {
-        SimpleTopBar(d?.name ?: "Dossier", onBack) {
+        SimpleTopBar("Dossier", onBack) {
             if (d?.current != null) ShareMenu(d.name, pdf = { vm.exportPdf("/dossiers/${d.id}/export.pdf?version=${d.current.version}") }) { level -> dossierShareText(d, bubbles, level) }
             if (d?.current != null) ListenButton { vm.listen("dossier", d.id) }
             if (d != null) IconButton(onClick = { onAsk(d.id, d.name) }) { Icon(ChatIcon, "Fragen") }
@@ -368,7 +368,11 @@ fun DossierDetailScreen(vm: AppViewModel, onBack: () -> Unit, onEdit: (Long) -> 
                 is Load.Err -> Text(s.message, Modifier.padding(24.dp), color = MaterialTheme.colorScheme.error)
                 is Load.Ok -> {
                     val ticker by vm.ticker.collectAsStateWithLifecycle()
-                    PrimaryTabRow(selectedTabIndex = tab) {
+                    // Name als eigene Überschrift: in der Leiste wird er von den Symbolen auf ein Wort gekürzt
+                    Text(s.value.name, style = MaterialTheme.typography.titleLarge, maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
+                    PrimaryTabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.background) {
                         Tab(tab == 0, { tab = 0 }, text = { Text("Lage") })
                         Tab(tab == 1, { tab = 1 }, text = { Text("Zeitachse") })
                         Tab(tab == 2, { tab = 2 }, text = {
@@ -417,14 +421,15 @@ private fun LageTab(vm: AppViewModel, d: DossierDetail, bubbles: List<Bubble>) {
                 label = "Dossier-Stand ${v.version}",
                 analyzedAt = v.createdAt,
                 model = v.model,
-                basis = "${v.newArticleCount} neue Artikel ausgewertet, Belege aus " +
+                basis = "${v.newArticleCount} neue Artikel ausgewertet; Belege: " +
                     basisText(d.articles.size, d.articles.map { it.sourceName }.distinct().size, d.articles.minOfOrNull { it.publishedAt ?: "9" }, d.articles.maxOfOrNull { it.publishedAt ?: "" }),
                 newCount = if (latest && !running) d.newSinceCurrent else 0,
                 newSources = 0,
                 newerHint = if (!latest) "Es gibt einen neueren Stand (Stand ${d.versions.first().version})." else null,
                 extra = v.costEur?.let { "Kosten dieses Stands: ${euro(it, 3)}" },
-                actionLabel = if (!latest) "Neuesten Stand öffnen" else "Jetzt aktualisieren …",
-                onAction = { if (!latest) vm.openDossier(d.id) else vm.loadDossierPreview() },
+                // „Jetzt aktualisieren“ bietet das UpdatePanel darunter an – hier nur der Sprung zum neuesten Stand
+                actionLabel = if (!latest) "Neuesten Stand öffnen" else null,
+                onAction = if (!latest) ({ vm.openDossier(d.id) }) else null,
             )
             if (d.versions.size > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { VersionMenu(d) { vm.openDossier(d.id, it) } }
         }
