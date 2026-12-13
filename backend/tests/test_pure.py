@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from app.cluster.clusterer import Candidate, combined_score, jaccard
+from app.cluster.clusterer import Candidate, choose_story, jaccard
 from app.ingest.feeds import canonical_url, clean_text, parse_entries
 from app.nlp.enrich import hamming, simhash
 from app.scoring.scorer import blindspot, bubble_coverage, relevance
@@ -32,18 +32,24 @@ def test_simhash_near_duplicates():
     assert hamming(a, b) <= 3 < hamming(a, c)
 
 
-def test_cluster_score():
-    assert jaccard(["a", "b"], ["b", "c"]) == 1 / 3
-    hi = combined_score(Candidate(1, 0.92, 0.90, ["merz", "cdu"]), ["merz", "cdu"])
-    lo = combined_score(Candidate(1, 0.80, 0.78, ["japan"]), ["merz"])
-    assert hi > lo
-    # Verkettung: dieselbe Ähnlichkeit zu einer Story, die schon 4 Tage läuft, reicht nicht mehr
+def test_cluster_support():
     from datetime import UTC, datetime, timedelta
 
+    assert jaccard(["a", "b"], ["b", "c"]) == 1 / 3
     now = datetime(2026, 12, 12, 12, tzinfo=UTC)
-    fresh = combined_score(Candidate(1, 0.88, 0.86, ["eintracht"], now - timedelta(hours=30)), ["eintracht"], now)
-    old = combined_score(Candidate(1, 0.88, 0.86, ["eintracht"], now - timedelta(days=4)), ["eintracht"], now)
-    assert fresh >= 0.84 > old and abs(fresh - old - 0.06) < 1e-9
+    fresh = now - timedelta(hours=6)
+    # zwei starke Nachbarn → Rückhalt reicht; ein einzelner Brückenartikel in einer großen Story nicht
+    assert choose_story([Candidate(1, [0.95, 0.93, 0.85], 20, fresh)], now) == 1
+    assert choose_story([Candidate(1, [0.95, 0.86, 0.85], 20, fresh)], now) is None
+    # Einzelartikel-Story: ein starker Nachbar genügt
+    assert choose_story([Candidate(2, [0.925], 1, fresh)], now) == 2
+    # mehr Rückhalt gewinnt vor höherer Einzelähnlichkeit
+    assert choose_story([Candidate(1, [0.97, 0.80], 9, fresh), Candidate(3, [0.93, 0.93, 0.93], 9, fresh)], now) == 3
+    # wortgleiche Agenturmeldung zählt als Rückhalt, aber nur in den ersten 24 h
+    assert choose_story([Candidate(4, [0.90], 30, fresh, title_hit=True)], now) == 4
+    assert choose_story([Candidate(4, [0.90], 30, now - timedelta(days=2), title_hit=True)], now) is None
+    # Story läuft seit 4 Tagen: nötige Ähnlichkeit 0,92 + 0,12
+    assert choose_story([Candidate(5, [0.95, 0.95], 50, now - timedelta(days=4))], now) is None
 
 
 def test_coverage_and_blindspot():

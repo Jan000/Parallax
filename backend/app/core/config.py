@@ -20,7 +20,6 @@ class Settings(BaseSettings):
     # Clustering
     embedding_model: str = "intfloat/multilingual-e5-small"
     cluster_window_hours: int = 72
-    cluster_threshold: float = 0.84
 
     @property
     def raw_dsn(self) -> str:

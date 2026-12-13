@@ -79,20 +79,13 @@ def test_finish_sets_status():
 
 # ---------------------------------------------------------------- Merge
 def test_merge_decision():
-    # absolut
-    assert merge_decision(0.93, 0.95, None, None, 1, 1, 0.0)
-    # große, fragmentierte Story (Sachsen-Anhalt 12/2026)
-    assert merge_decision(0.883, 0.993, 0.882, 0.896, 292, 119, 0.54)
-    # nahe Centroids, aber andere Akteure → nicht
-    assert not merge_decision(0.870, 0.967, 0.885, 0.860, 5, 8, 0.38)
-    assert not merge_decision(0.880, 0.990, 0.890, 0.890, 30, 20, 0.10)
-    # Einzelartikel nie relativ
-    assert not merge_decision(0.90, 0.99, 0.90, None, 1, 20, 0.5)
-    assert not merge_decision(None, 0.99, 0.9, 0.9, 10, 10, 0.5)
-    # Folgeereignis (Anfänge 4 Tage auseinander): nicht relativ, absolut nur mit Zuschlag
-    assert not merge_decision(0.883, 0.993, 0.882, 0.896, 292, 119, 0.54, gap_h=96)
-    assert not merge_decision(0.93, 0.95, None, None, 1, 1, 0.0, gap_h=96)
-    assert merge_decision(0.98, 0.99, None, None, 1, 1, 0.0, gap_h=96)
+    assert merge_decision(0.93, 2.0)
+    assert not merge_decision(0.90, 2.0)
+    assert not merge_decision(0.92, 2.0)
+    assert not merge_decision(None, 0.0)
+    # Teilereignisse großer Storys (früher relativ zusammengeführt) bzw. Folgeereignisse: nicht mehr
+    assert not merge_decision(0.883, 1.0)
+    assert not merge_decision(0.95, 30.0)
 
 
 # ---------------------------------------------------------------- Suche
@@ -169,7 +162,7 @@ def test_evidence_shared_blocks_consistent():
 
 
 def test_title_match_and_pairs():
-    from app.cluster.clusterer import title_match, title_pair_ok
+    from app.cluster.clusterer import title_match
 
     k = "ältester mensch der welt mit 117 jahren gestorben"
     assert title_match(1.0, 0.90, k, k)  # wortgleiche Agenturmeldung, Embedding nur 0,90
@@ -179,8 +172,3 @@ def test_title_match_and_pairs():
     # wiederkehrende Sendungen: andere Zahlen → kein Treffer; zu kurze Überschriften nie
     assert not title_match(0.93, 0.95, "tagesschau 20:00 uhr, 11.12.2026", "tagesschau 20:00 uhr, 12.12.2026")
     assert not title_match(1.0, 0.99, "tagesthemen 21:45 uhr", "tagesthemen 21:45 uhr")
-    # Zusammenführen: kleine Story mit Treffer ja, zwei große Storys wegen einer Agenturkopie nein
-    assert title_pair_ok(1, 30, 1, 0.90)
-    assert not title_pair_ok(1, 60, 111, 0.95)
-    assert title_pair_ok(3, 37, 53, 0.94)
-    assert not title_pair_ok(3, 37, 53, 0.90)
