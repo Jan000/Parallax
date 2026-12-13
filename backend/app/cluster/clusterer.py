@@ -2,7 +2,13 @@
 
 Kandidatensuche über pgvector-kNN auf bereits geclusterten Artikeln im Zeitfenster.
 Score je Kandidaten-Story = Mischung aus max. Artikel-Ähnlichkeit, Centroid-Ähnlichkeit und Entitäts-Überlappung.
+Zusätzlich: Überschriften-Treffer (title_match) – wortgleiche Agenturmeldungen anderer Quellen erreichen im Embedding
+oft nur 0,87–0,92 (unterschiedlich viel Volltext eingebettet) und blieben sonst getrennt (Auswertung 12/2026: 16 % der
+Paare mit fast gleicher Überschrift lagen in verschiedenen Storys).
 """
+
+import json
+import re
 
 import logging
 from collections import Counter
@@ -25,6 +31,54 @@ LOCK_ID = 4_242_001
 # Danach steigt die nötige Ähnlichkeit je Tag um AGE_PENALTY – Folgeereignisse (nächster Spieltag, neue Wendung)
 # werden eigene Storys und hängen über das Dachthema zusammen, statt eine Story über Wochen wachsen zu lassen.
 FOLLOWUP_H, AGE_PENALTY = 48, 0.03
+# Überschriften-Treffer: Trigramm-Ähnlichkeit der normalisierten Überschrift (articles.title_key, Migration 0036) plus
+# Inhaltsähnlichkeit, andere Quelle, höchstens TITLE_WINDOW_H auseinander. Kurze/generische Überschriften und
+# abweichende Zahlen („tagesschau 20:00 Uhr, 11.12.“ ↔ „12.12.“) zählen nicht.
+TITLE_TRGM, TITLE_EMB = 0.60, 0.92
+TITLE_TRGM_STRICT, TITLE_EMB_STRICT = 0.75, 0.90
+TITLE_WINDOW_H, TITLE_MIN_LEN = 36, 25
+_DIGITS = re.compile(r"\d+")
+
+
+def title_match(tsim: float, esim: float, key_a: str, key_b: str) -> bool:
+    if min(len(key_a or ""), len(key_b or "")) < TITLE_MIN_LEN:
+        return False
+    if set(_DIGITS.findall(key_a)) != set(_DIGITS.findall(key_b)):
+        return False
+    return (tsim >= TITLE_TRGM and esim >= TITLE_EMB) or (tsim >= TITLE_TRGM_STRICT and esim >= TITLE_EMB_STRICT)
+
+
+def title_pair_ok(n_hits: int, n_a: int, n_b: int, csim: float) -> bool:
+    """Zwei Storys wegen Überschriften-Treffern zusammenführen? Eine einzelne Agenturkopie in einer gemischten Story
+    darf keine großen Storys verbinden: kleine Story (≤ 3) → mindestens die Hälfte ihrer Artikel trifft und
+    Mittelpunkte ≥ 0,88; sonst ≥ 2 Treffer und Mittelpunkte ≥ 0,92."""
+    small = min(n_a, n_b)
+    if small <= 3:
+        return n_hits >= max(1, small / 2) and csim >= 0.88
+    return n_hits >= 2 and csim >= 0.92
+
+
+TITLE_SQL = """
+    SELECT x.id AS aid, y.story_id, x.title_key AS ka, y.title_key AS kb, similarity(x.title_key, y.title_key) AS tsim,
+           1 - (x.embedding <=> y.embedding) AS esim, st.first_seen
+    FROM articles x
+    JOIN LATERAL (
+      SELECT y.story_id, y.title_key, y.embedding FROM articles y
+      WHERE y.title_key % x.title_key AND y.id <> x.id AND y.source_id <> x.source_id AND y.story_id IS NOT NULL
+        AND coalesce(y.published_at, y.fetched_at) BETWEEN coalesce(x.published_at, x.fetched_at) - make_interval(hours => :w)
+                                                       AND coalesce(x.published_at, x.fetched_at) + make_interval(hours => :w)
+    ) y ON true
+    JOIN stories st ON st.id = y.story_id AND st.status = 'active'
+    WHERE length(x.title_key) >= :minlen AND {where}
+"""
+
+
+async def _title_hits(s, article_id: int) -> dict[int, datetime]:
+    """Storys mit Überschriften-Treffer für einen Artikel → {story_id: first_seen}."""
+    await s.execute(text("SELECT set_config('pg_trgm.similarity_threshold', :t, true)"), {"t": str(TITLE_TRGM)})
+    rows = (await s.execute(text(TITLE_SQL.format(where="x.id = :aid")),
+                            {"aid": article_id, "w": TITLE_WINDOW_H, "minlen": TITLE_MIN_LEN})).all()
+    return {r.story_id: r.first_seen for r in rows if title_match(float(r.tsim), float(r.esim), r.ka, r.kb)}
 
 
 @dataclass
@@ -136,13 +190,20 @@ async def cluster_pending(batch: int = 200) -> dict:
         for a in arts:
             ts = a.published_at or a.fetched_at or datetime.now(UTC)
             cands = await _candidates(s, a.embedding, ts, a.id)
+            titled = await _title_hits(s, a.id)
             best, best_score = None, 0.0
             for c in cands:
                 sc = combined_score(c, a.entities or [], ts)
+                if c.story_id in titled:  # Überschriften-Treffer reicht (Altersabzug gilt weiter)
+                    sc = max(sc, threshold - age_penalty(c.first_seen, ts))
                 if sc > best_score:
-                    best, best_score = c, sc
+                    best, best_score = c.story_id, sc
+            for sid, first_seen in titled.items():  # Treffer außerhalb der kNN-Kandidaten
+                sc = threshold - age_penalty(first_seen, ts)
+                if sc > best_score:
+                    best, best_score = sid, sc
             if best and best_score >= threshold:
-                a.story_id = best.story_id
+                a.story_id = best
                 assigned += 1
             else:
                 st = Story(centroid=a.embedding, title=a.title, top_entities=(a.entities or [])[:10], article_count=1, source_count=1, first_seen=ts, last_updated=ts)
@@ -209,14 +270,43 @@ def _jaccard(a: list[str] | None, b: list[str] | None) -> float:
     return len(sa & sb) / len(sa | sb) if sa and sb else 0.0
 
 
-async def merge_pass(hours: int = 72, candidate_sim: float = 0.90, link_threshold: float = 0.912) -> int:
+async def merge_pass(hours: int = 72, candidate_sim: float = 0.90, link_threshold: float = 0.912, title_hours: int = 6,
+                     dry_run: bool = False) -> int | list[tuple[int, int, str]]:
     """Nachträgliches Zusammenführen fragmentierter Storys (z. B. DE/EN-Berichte zum selben Ereignis).
 
     Kandidaten über Centroid-Nähe, Entscheidung über Average-Linkage (mittlere Ähnlichkeit aller Artikelpaare,
     je Story höchstens SAMPLE Artikel) – absolut oder relativ zur Binnen-Kohärenz, siehe merge_decision.
+    Zusätzlich Storys mit Überschriften-Treffer (title_match, Anfänge ≤ FOLLOWUP_H auseinander); title_hours = wie weit
+    zurück neue Artikel dafür gesucht werden (stündlicher Lauf: wenige Stunden genügen).
+    dry_run: nichts ändern, stattdessen [(keep, drop, Grund)] zurückgeben.
     """
     since = datetime.now(UTC) - timedelta(hours=hours)
     merged = 0
+    # Überschriften-Treffer zwischen Storys (vor dem Lock ermitteln: die Suche dauert einige Sekunden)
+    async with SessionLocal() as s:
+        await s.execute(text("SELECT set_config('pg_trgm.similarity_threshold', :t, true)"), {"t": str(TITLE_TRGM)})
+        rows = (await s.execute(
+            text(TITLE_SQL.format(where="""x.state = 'clustered' AND coalesce(x.published_at, x.fetched_at) >= :tsince
+                 AND y.story_id <> x.story_id AND EXISTS (SELECT 1 FROM stories sx WHERE sx.id = x.story_id AND sx.status = 'active')""")
+                 .replace("SELECT x.id AS aid,", "SELECT x.id AS aid, x.story_id AS sx, (SELECT first_seen FROM stories WHERE id = x.story_id) AS fx,")),
+            {"tsince": datetime.now(UTC) - timedelta(hours=title_hours), "w": TITLE_WINDOW_H, "minlen": TITLE_MIN_LEN},
+        )).all()
+    hits: dict[tuple[int, int], set[int]] = {}  # Story-Paar → Artikel mit Treffer
+    for r in rows:
+        if title_match(float(r.tsim), float(r.esim), r.ka, r.kb) and abs((r.fx - r.first_seen).total_seconds()) / 3600 <= FOLLOWUP_H:
+            hits.setdefault((min(r.sx, r.story_id), max(r.sx, r.story_id)), set()).add(r.aid)
+    title_pairs: list[tuple[int, int]] = []
+    if hits:
+        async with SessionLocal() as s:
+            ids = list({x for pair in hits for x in pair})
+            info = {r.id: r for r in (await s.execute(
+                text("SELECT id, article_count AS n, centroid::text AS c FROM stories WHERE id = ANY(:ids)"), {"ids": ids})).all()}
+            for (a, b), arts in hits.items():
+                if a not in info or b not in info:
+                    continue
+                ca, cb = (np.array(json.loads(info[x].c), dtype=np.float32) for x in (a, b))
+                if title_pair_ok(len(arts), info[a].n, info[b].n, float(ca @ cb / (np.linalg.norm(ca) * np.linalg.norm(cb)))):
+                    title_pairs.append((a, b))
     async with SessionLocal() as s:
         await s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": LOCK_ID})
         pairs = (
@@ -263,14 +353,25 @@ async def merge_pass(hours: int = 72, candidate_sim: float = 0.90, link_threshol
             if merge_decision(p.link, p.csim, p.intra_keep, p.intra_drop, p.n_keep, p.n_drop, _jaccard(p.ent_keep, p.ent_drop), link_threshold,
                               float(p.gap_h or 0))
         ]
-        gone: set[int] = set()
+        plan = [(p.keep, p.drop, "embedding") for p in sorted(pairs, key=lambda p: -(p.link or 0))]
+        plan += [(a, b, "überschrift") for a, b in sorted(title_pairs)]
+        if dry_run:
+            return plan
+        into: dict[int, int] = {}  # bereits zusammengeführt: drop → keep (Ketten im selben Lauf auflösen)
+
+        def final(x: int) -> int:
+            while x in into:
+                x = into[x]
+            return x
+
         touched: set[int] = set()
-        for p in sorted(pairs, key=lambda p: -(p.link or 0)):
-            keep, drop = p.keep, p.drop
-            if keep in gone or drop in gone:
+        for keep, drop, _why in plan:
+            keep, drop = sorted((final(keep), final(drop)))
+            if keep == drop:
                 continue
             await merge_into(s, keep, drop)
-            gone.add(drop)
+            into[drop] = keep
+            touched.discard(drop)
             touched.add(keep)
             merged += 1
         for sid in touched:

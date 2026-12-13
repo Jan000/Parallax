@@ -133,3 +133,13 @@ def test_partial_json_scan_and_salvage():
     assert scan_partial(txt2)[1] == {"open_questions": 1}
     assert salvage_json(txt2) == {"title": 'a, [b] {c} "d"', "open_questions": ["x?"]}
     assert salvage_json("") is None and salvage_json('{"ti') is None
+
+
+def test_clean_media_lead():
+    from app.nlp.enrich import clean_media_lead
+
+    d = ("HAMBURG: Öffentliche Toilette wird zum Millionen-Desaster! Ob Geld zurückfließt, ist offen. #weltnachrichtensender #hamburg "
+         "🔔 Abonniere unseren WELT-TV News-Channel! https://www.youtube.com/WELTVideoTV Unsere YouTube-Kanäle: …")
+    assert clean_media_lead(d) == "HAMBURG: Öffentliche Toilette wird zum Millionen-Desaster! Ob Geld zurückfließt, ist offen."
+    # beginnt mit Werbung: nur Links/Hashtags entfernen, Rest bleibt
+    assert "Interview" in clean_media_lead("👉 https://x.y/abc #tag Interview mit der Ministerin über den Haushalt")

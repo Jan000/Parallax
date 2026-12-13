@@ -82,8 +82,26 @@ def hamming(a: int, b: int) -> int:
     return bin((a ^ b) & ((1 << 64) - 1)).count("1")
 
 
+# Video-/Podcast-Beschreibungen: nach dem eigentlichen Text folgen je Kanal gleiche Blöcke (Hashtags, „Abonniere …“,
+# Kanal-Links). Die dominierten das Embedding, sodass alle Videos eines Kanals eine Story bildeten (12/2026: Fox News 222,
+# WELT/BILD/NIUS 475 Videos). Für das Embedding wird ab der ersten solchen Stelle abgeschnitten.
+_MEDIA_CUT = re.compile(r"(https?://|www\.|#\w|🔔|👉|►|▶|➡|abonnier|subscribe|folg(?:e|t) uns|follow us|unsere? (?:youtube|kanäle|kanal)"
+                        r"|mehr (?:videos|infos|dazu)|alle (?:videos|folgen)|watch more|more from|get the latest)", re.I)
+
+
+def clean_media_lead(lead: str | None, limit: int = 600) -> str:
+    t = (lead or "").strip()
+    m = _MEDIA_CUT.search(t)
+    if m and m.start() >= 40:
+        t = t[: m.start()]
+    elif m:  # Beschreibung beginnt mit Links/Werbung: nur Links und Hashtags entfernen
+        t = re.sub(r"(https?://\S+|www\.\S+|#\w+)", " ", t)
+    return re.sub(r"\s+", " ", t).strip()[:limit]
+
+
 def article_text(a: Article, body_chars: int = 600) -> str:
-    parts = [a.title, a.lead or ""]
+    lead = clean_media_lead(a.lead) if (a.media_type or "text") != "text" else (a.lead or "")
+    parts = [a.title, lead]
     if a.body_text:
         parts.append(a.body_text[:body_chars])
     return ". ".join(p for p in parts if p)

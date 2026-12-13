@@ -166,3 +166,21 @@ def test_evidence_shared_blocks_consistent():
     src, qid = source_block([1, 2], texts)
     assert user == src + "\n" + statement_block(st, qid)
     assert qmap == {"Q1": 1, "Q2": 2}
+
+
+def test_title_match_and_pairs():
+    from app.cluster.clusterer import title_match, title_pair_ok
+
+    k = "ältester mensch der welt mit 117 jahren gestorben"
+    assert title_match(1.0, 0.90, k, k)  # wortgleiche Agenturmeldung, Embedding nur 0,90
+    assert not title_match(1.0, 0.86, k, k)  # Inhalt zu verschieden
+    assert title_match(0.65, 0.93, "why is canada launching its first foreign spy agency", "canada will launch its first foreign spy agency")
+    assert not title_match(0.65, 0.90, "sozialhilfereform im nationalrat beschlossen", "öbb-reform im nationalrat beschlossen")
+    # wiederkehrende Sendungen: andere Zahlen → kein Treffer; zu kurze Überschriften nie
+    assert not title_match(0.93, 0.95, "tagesschau 20:00 uhr, 11.12.2026", "tagesschau 20:00 uhr, 12.12.2026")
+    assert not title_match(1.0, 0.99, "tagesthemen 21:45 uhr", "tagesthemen 21:45 uhr")
+    # Zusammenführen: kleine Story mit Treffer ja, zwei große Storys wegen einer Agenturkopie nein
+    assert title_pair_ok(1, 30, 1, 0.90)
+    assert not title_pair_ok(1, 60, 111, 0.95)
+    assert title_pair_ok(3, 37, 53, 0.94)
+    assert not title_pair_ok(3, 37, 53, 0.90)
