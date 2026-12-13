@@ -162,8 +162,9 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun insightTopics(days: Int, category: String?): AttentionMap =
         get("/insights/topics", buildMap { put("days", days.toString()); category?.let { put("category", it) } })
     suspend fun actorRelations(name: String, days: Int): ActorRelations = get("/actors/relations", mapOf("name" to name, "days" to days.toString()))
-    suspend fun startActorRelations(name: String, days: Int, override: Boolean) {
-        call(Request.Builder().url(url("/actors/relations", mapOf("name" to name, "days" to days.toString(), "override_budget" to override.toString())))
+    suspend fun startActorRelations(name: String, days: Int, override: Boolean, level: String, refresh: Boolean) {
+        call(Request.Builder().url(url("/actors/relations", mapOf("name" to name, "days" to days.toString(), "override_budget" to override.toString(),
+            "level" to level, "refresh" to refresh.toString())))
             .post(ByteArray(0).toRequestBody()).build())
     }
     suspend fun insightsAi(): InsightsAiSettings = get("/settings/insights")

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.CircularProgressIndicator
@@ -240,8 +241,12 @@ fun NetworkGraph(
             )
             fun free(rect: Rect) = placed.none { it.overlaps(rect) } && obstacles.none { (n, o) -> n != owner && o.overlaps(rect) } &&
                 rect.right <= size.width && rect.left >= 0f && rect.top >= 0f && rect.bottom <= size.height
-            val rect = candidates.map { Rect(it, androidx.compose.ui.geometry.Size(w, h)) }.firstOrNull { free(it) }
-                ?: if (force) Rect(candidates[0], androidx.compose.ui.geometry.Size(w, h)) else return
+            val rects = candidates.map { Rect(it, androidx.compose.ui.geometry.Size(w, h)) }
+            // erzwungene Beschriftung (Mitte, Auswahl): sonst die Position mit den wenigsten Überschneidungen
+            val rect = rects.firstOrNull { free(it) } ?: if (force) rects.minBy { r0 ->
+                placed.count { it.overlaps(r0) } + obstacles.count { (n, o) -> n != owner && o.overlaps(r0) } +
+                    (if (r0.left < 0f || r0.right > size.width || r0.top < 0f || r0.bottom > size.height) 10 else 0)
+            } else return
             placed += rect
             drawRect(bg.copy(alpha = 0.65f), rect.topLeft, rect.size)
             drawText(m, topLeft = rect.topLeft)
@@ -404,14 +409,16 @@ fun NetworkScreen(vm: AppViewModel, name: String, days: Int, onBack: () -> Unit,
         }
     }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    fun start(override: Boolean) = scope.launch {
-        rel = (rel ?: ActorRelations()).copy(status = "running")
-        vm.startActorRelations(name, days, override).onFailure { rel = ActorRelations(status = "error", detail = it.message) }
+    var lastLevel by remember { mutableStateOf("top") }
+    var lastRefresh by remember { mutableStateOf(false) }
+    fun start(override: Boolean, level: String = lastLevel, refresh: Boolean = lastRefresh) = scope.launch {
+        lastLevel = level; lastRefresh = refresh
+        rel = (rel ?: ActorRelations()).copy(status = "running", progress = null)
+        vm.startActorRelations(name, days, override, level, refresh).onFailure { rel = (rel ?: ActorRelations()).copy(status = "error", detail = it.message) }
         poll++
     }
-    val relMap = remember(rel) {
-        rel?.takeIf { it.status == "ok" }?.relations.orEmpty().associateBy { it.a to it.b }
-    }
+    // Beschreibungen auch während eines Laufs zeigen (Bestand bleibt, neue kommen dazu)
+    val relMap = remember(rel) { rel?.relations.orEmpty().associateBy { it.a to it.b } }
     val zoom = remember { NetworkZoom() }
     var selected by remember { mutableStateOf<String?>(null) }
     var level by remember { mutableStateOf(1) }
@@ -444,7 +451,7 @@ fun NetworkScreen(vm: AppViewModel, name: String, days: Int, onBack: () -> Unit,
                     }
                 }
                 GroupChips(n, rel?.groups.orEmpty()) { selected = it }
-                RelationsBar(rel, onStart = { start(false) }, onOverBudget = { start(true) })
+                RelationsBar(rel, onLevel = { lv, refresh -> start(false, lv, refresh) }, onOverBudget = { start(true) })
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 NetworkGraph(n, zoom, Modifier.fillMaxSize(), selected = selected, onSelect = { selected = it },
@@ -506,65 +513,85 @@ private fun NetworkInfoDialog(net: ActorNetwork, days: Int, groupTitles: Map<Str
     )
 }
 
-/** KI-Beschreibung als schmale Leiste: Angebot, Fortschritt, Budgetsperre oder Lesehilfe (einklappbar) mit Analyse-Stand. */
+private val LEVEL_LABELS = mapOf("top" to "Wichtigste", "more" to "Erweitert", "all" to "Alle")
+
+/**
+ * KI-Beschreibung als schmale Leiste: Lesehilfe (einklappbar) mit Stand und Stufen-Knöpfe „Wichtigste/Erweitert/Alle“.
+ * Jede Stufe beschreibt nur die noch fehlenden Paare (Preis je Knopf); fertige Stufen tragen ein Häkchen.
+ */
 @Composable
-private fun RelationsBar(rel: ActorRelations?, onStart: () -> Unit, onOverBudget: () -> Unit) {
+private fun RelationsBar(rel: ActorRelations?, onLevel: (level: String, refresh: Boolean) -> Unit, onOverBudget: () -> Unit) {
     val r = rel ?: return
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     var open by remember { mutableStateOf(false) }
     var askBudget by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
+    val running = r.status == "running"
+    val blocked = r.status == "blocked" && isBudgetBlock(r.detail)
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).background(MaterialTheme.colorScheme.surfaceContainer, shape).padding(horizontal = 10.dp, vertical = 6.dp)) {
-        when (r.status) {
-            "running" -> Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clickable(enabled = r.summary != null) { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                when {
+                    r.relations.isNotEmpty() -> "KI-Lesehilfe · ${r.relations.size} von ${r.totalPairs ?: "?"} Beziehungen benannt"
+                    else -> "Beziehungen benennen (KI)"
+                },
+                style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f),
+            )
+            if (r.summary != null) Text(if (open) "weniger" else "mehr", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        }
+        r.summary?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, maxLines = if (open) Int.MAX_VALUE else 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        if (open && r.createdAt != null) AnalysisStamp(
+            label = "KI-Beschreibung", analyzedAt = r.createdAt, model = r.model,
+            basis = "${r.units ?: 0} Sätze aus ${r.articles ?: 0} Artikeln", newCount = 0, newSources = 0,
+            newerHint = if (r.stale) "Älter als 24 Stunden – das Netz hat sich womöglich verändert." else null,
+            extra = r.costEur?.let { "Kosten bisher: ${euro(it, 3)}" },
+            actionLabel = "Alles neu erstellen", onAction = { onLevel(r.levelsDone.lastOrNull() ?: "top", true) },
+        ) else if (r.createdAt != null) Text(
+            "Stand ${ageText(r.createdAt)} · ${modelName(r.model ?: "")} · ${r.units ?: 0} Sätze" + if (r.partial) " · unvollständig" else "",
+            style = MaterialTheme.typography.labelSmall, color = muted,
+        )
+        when {
+            running -> Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(8.dp))
-                Text("KI benennt Beziehungen und prüft Belege …", style = MaterialTheme.typography.bodySmall, color = muted)
+                Text("KI benennt Beziehungen" + (r.progress?.let { " · $it" } ?: "") + " …", style = MaterialTheme.typography.bodySmall, color = muted)
             }
-            "ok" -> {
-                Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
-                    Text("KI-Lesehilfe · ${r.relations.size} Beziehungen benannt", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                    Text(if (open) "weniger" else "mehr", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                }
-                r.summary?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, maxLines = if (open) Int.MAX_VALUE else 2,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                }
-                if (open) {
-                    AnalysisStamp(
-                        label = "KI-Beschreibung", analyzedAt = r.createdAt ?: "", model = r.model,
-                        basis = "${r.units ?: 0} Sätze aus ${r.articles ?: 0} Artikeln", newCount = 0, newSources = 0,
-                        newerHint = if (r.stale) "Älter als 24 Stunden – das Netz hat sich womöglich verändert." else null,
-                        extra = r.costEur?.let { "Kosten: ${euro(it, 3)}" },
-                        actionLabel = "Neu erstellen" + (r.quoteEur?.let { " (ca. ${euro(it, 3)})" } ?: ""),
-                        onAction = onStart,
-                    )
-                } else Text(
-                    "Stand ${r.createdAt?.let { ageText(it) } ?: "–"} · ${modelName(r.model ?: "")} · ${r.units ?: 0} Sätze",
-                    style = MaterialTheme.typography.labelSmall, color = muted,
+            blocked -> Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Budget erreicht", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                androidx.compose.material3.TextButton(onClick = { askBudget = true }) { Text("Trotzdem") }
+            }
+            r.status == "error" || r.status == "refused" -> Text("Fehlgeschlagen: ${r.detail ?: r.status}",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            r.status == "empty" -> Text(r.detail ?: "Keine Verbindungen zum Beschreiben.", style = MaterialTheme.typography.bodySmall, color = muted)
+        }
+        // Stufen-Knöpfe: Anzahl Paare und Preis für die noch fehlenden; fertig = Häkchen
+        if (r.levels.isNotEmpty() && r.status != "empty") Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            r.levels.distinctBy { it.pairs }.forEach { lv ->
+                val done = lv.new == 0
+                androidx.compose.material3.FilterChip(
+                    selected = done, enabled = !running && !done,
+                    onClick = { onLevel(lv.key, false) },
+                    label = {
+                        Column(Modifier.padding(vertical = 4.dp)) {
+                            Text(LEVEL_LABELS[lv.key] ?: lv.key, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            // Anzahl Paare der Stufe; Preis gilt nur für die noch fehlenden
+                            Text("${lv.pairs} · " + if (done) "fertig" else euro(lv.quoteEur, 3), style = MaterialTheme.typography.labelSmall,
+                                color = muted, maxLines = 1, softWrap = false)
+                        }
+                    },
+                    leadingIcon = null,
+                    modifier = Modifier.weight(1f),
                 )
-            }
-            "empty" -> Text(r.detail ?: "Keine Verbindungen zum Beschreiben.", style = MaterialTheme.typography.bodySmall, color = muted)
-            else -> Row(verticalAlignment = Alignment.CenterVertically) {
-                val blocked = r.status == "blocked" && isBudgetBlock(r.detail)
-                Column(Modifier.weight(1f)) {
-                    Text(if (blocked) "Budget erreicht" else if (r.status == "none") "Beziehungen benennen (KI)" else "KI-Beschreibung fehlgeschlagen",
-                        style = MaterialTheme.typography.labelLarge)
-                    Text(
-                        if (blocked || r.status == "none") "ca. ${euro(r.quoteEur ?: 0.0, 3)} + Belegprüfung" else (r.detail ?: r.status),
-                        style = MaterialTheme.typography.labelSmall, color = if (blocked || r.status == "none") muted else MaterialTheme.colorScheme.error,
-                    )
-                }
-                androidx.compose.material3.TextButton(onClick = { if (blocked) askBudget = true else onStart() }) {
-                    Text(if (blocked) "Trotzdem" else if (r.status == "none") "Erstellen" else "Erneut")
-                }
             }
         }
     }
     if (askBudget) androidx.compose.material3.AlertDialog(
         onDismissRequest = { askBudget = false },
         title = { Text("Budget überschreiten?") },
-        text = { Text("Das Budget ist erreicht. Trotzdem erstellen (ca. ${euro(r.quoteEur ?: 0.0, 3)} plus Belegprüfung)? Das Guthaben wird weiterhin geprüft.") },
+        text = { Text("Das Budget ist erreicht. Trotzdem erstellen? Die Kosten werden normal verbucht, das Guthaben wird weiterhin geprüft.") },
         confirmButton = { androidx.compose.material3.TextButton(onClick = { askBudget = false; onOverBudget() }) { Text("Trotzdem") } },
         dismissButton = { androidx.compose.material3.TextButton(onClick = { askBudget = false }) { Text("Abbrechen") } },
     )

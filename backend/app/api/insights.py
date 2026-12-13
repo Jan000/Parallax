@@ -97,20 +97,25 @@ async def get_relations(name: str = Query(min_length=2, max_length=80), days: in
     data = await relations.get_cached(s, name.strip(), days)
     if data and data.get("status") == "running":
         return data
-    # Kostenangebot immer mitliefern (auch für „Neu erstellen“)
+    # Kostenangebot je Stufe immer mitliefern (nur noch fehlende Paare; „Neu erstellen“ = Stufe ohne Bestand)
     cfg = await s.get(LlmSettings, 1)
-    return {**(data or {"status": "none"}), **await relations.quote(s, cfg, name.strip(), days)}
+    return {**(data or {"status": "none"}), **await relations.quote(s, cfg, name.strip(), days, data)}
 
 
 @router.post("/actors/relations", status_code=202)
 async def start_relations(name: str = Query(min_length=2, max_length=80), days: int = Query(30, ge=1, le=365),
-                          override_budget: bool = False, s: AsyncSession = Depends(get_session)):
+                          override_budget: bool = False, level: str = Query("top", pattern="^(top|more|all)$"), refresh: bool = False,
+                          s: AsyncSession = Depends(get_session)):
     from app.insights import relations
     from app.jobs.tasks import actor_relations
 
     cfg = await s.get(LlmSettings, 1)
     if not (cfg.enabled and cfg.insights_ai):
         raise HTTPException(409, "KI-Aufbereitung der Einblicke ist ausgeschaltet")
-    await relations.save(s, name.strip(), days, {"status": "running"})
-    await actor_relations.defer_async(name=name.strip(), days=days, override_budget=override_budget)
+    cached = await relations.get_cached(s, name.strip(), days) or {}
+    if cached.get("status") == "running":
+        return {"status": "running"}
+    keep = {k: v for k, v in cached.items() if k not in ("status", "detail", "stale")}
+    await relations.save(s, name.strip(), days, {**({} if refresh else keep), "status": "running"})
+    await actor_relations.defer_async(name=name.strip(), days=days, override_budget=override_budget, level=level, refresh=refresh)
     return {"status": "running"}

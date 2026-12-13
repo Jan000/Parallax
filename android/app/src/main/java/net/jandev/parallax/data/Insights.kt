@@ -100,7 +100,16 @@ data class ActorRelations(
     /** Gruppen-ID (als Text) → Kurzname */
     val groups: Map<String, String> = emptyMap(),
     val relations: List<Relation> = emptyList(),
+    /** Stufen mit Kostenangebot für die noch fehlenden Paare */
+    val levels: List<RelationLevel> = emptyList(),
+    val levelsDone: List<String> = emptyList(),
+    val totalPairs: Int? = null,
+    val progress: String? = null,
+    val partial: Boolean = false,
 )
+
+@Serializable
+data class RelationLevel(val key: String, val pairs: Int, val new: Int, val quoteEur: Double)
 
 @Serializable
 data class Relation(

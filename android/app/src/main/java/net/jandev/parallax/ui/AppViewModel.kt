@@ -1098,8 +1098,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         attempt { (api ?: error("Kein Server")).insightNames(days, persons) }
     suspend fun actorRelations(name: String, days: Int): Result<net.jandev.parallax.data.ActorRelations> =
         attempt { (api ?: error("Kein Server")).actorRelations(name, days) }
-    suspend fun startActorRelations(name: String, days: Int, override: Boolean = false): Result<Unit> =
-        attempt { (api ?: error("Kein Server")).startActorRelations(name, days, override) }
+    suspend fun startActorRelations(name: String, days: Int, override: Boolean = false, level: String = "top", refresh: Boolean = false): Result<Unit> =
+        attempt { (api ?: error("Kein Server")).startActorRelations(name, days, override, level, refresh) }
     suspend fun insightsAi(): Result<net.jandev.parallax.data.InsightsAiSettings> = attempt { (api ?: error("Kein Server")).insightsAi() }
     suspend fun setInsightsAi(enabled: Boolean): Result<net.jandev.parallax.data.InsightsAiSettings> =
         attempt { (api ?: error("Kein Server")).setInsightsAi(enabled) }

@@ -87,7 +87,7 @@ def test_network_excludes_media_names():
 # ---------------------------------------------------------------- Satzebene, Register, Gruppen, KI-Absicherung
 from app.insights.attention import communities, sentences  # noqa: E402
 from app.insights.entities import accept_canonical  # noqa: E402
-from app.insights.relations import build_prompt  # noqa: E402
+from app.insights.relations import build_prompt, chunks, ordered_pairs  # noqa: E402
 
 
 def test_sentences_split():
@@ -149,3 +149,27 @@ def test_relations_prompt_prefers_important_pairs():
            "examples": {"Carl\u241fDora": [(1, "Carl und Dora.")], "Anna\u241fBerta": [(2, "Anna und Berta.")]}}
     _prompt, pairs, _ex = build_prompt("Merz", net)
     assert pairs["P1"] == ("Anna", "Berta")  # wichtigere Namen zuerst, auch bei geringerem z
+
+
+def test_relations_blocks_without_groups():
+    net = {"articles": 10, "nodes": [{"name": n, "rank": i + 1, "community": 0} for i, n in enumerate(["Anna", "Berta", "Carl"])],
+           "edges": [{"a": "Anna", "b": "Berta", "weight": 4, "z": 4.0}, {"a": "Anna", "b": "Carl", "weight": 4, "z": 4.0},
+                     {"a": "Berta", "b": "Carl", "weight": 4, "z": 4.0}],
+           "examples": {f"{a}\u241f{b}": [(1, f"{a} und {b}.")] for a, b in [("Anna", "Berta"), ("Anna", "Carl"), ("Berta", "Carl")]}}
+    order = ordered_pairs("Merz", net)
+    assert order[0] == ("Anna", "Berta") and len(order) == 3
+    prompt, pairs, _ = build_prompt("Merz", net, only=order[2:], groups=False)
+    assert list(pairs.values()) == [("Berta", "Carl")] and "G0:" not in prompt and "Gruppen und Lesehilfe entfallen" in prompt
+    assert [len(c) for c in chunks(list(range(130)), 60)] == [60, 60, 10]
+
+
+def test_verify_estimate_uses_cache():
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from app.insights.relations import verify_estimate_eur
+
+    cfg = SimpleNamespace(verify_model="claude-haiku-5-5", price_overrides=None, usd_eur_rate=Decimal("1"))
+    one, many = verify_estimate_eur(cfg, 10), verify_estimate_eur(cfg, 150)
+    assert 0 < one < 0.02 and many < 0.06  # gemessen: 39 Aussagen ≈ 0,014 €
+    assert verify_estimate_eur(cfg, 0) == 0.0

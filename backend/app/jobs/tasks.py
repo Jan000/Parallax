@@ -332,16 +332,19 @@ async def entity_normalize(timestamp: int = 0, force: bool = False, override_bud
 
 
 @app.task(queue="llm", pass_context=False)
-async def actor_relations(name: str, days: int = 30, override_budget: bool = False) -> None:
+async def actor_relations(name: str, days: int = 30, override_budget: bool = False, level: str = "top", refresh: bool = False) -> None:
     """Einblicke: Beziehungen im Akteurs-Netzwerk per KI benennen, mit Belegprüfung (app/insights/relations.py)."""
     from app.insights.relations import describe
 
     try:
-        await describe(name, days, override_budget)
+        await describe(name, days, override_budget, level=level, refresh=refresh)
     except Exception:
         log.exception("actor_relations %s failed", name)
         from app.db.session import SessionLocal
         from app.insights.relations import save
 
-        async with SessionLocal() as s:
-            await save(s, name, days, {"status": "error", "detail": "Interner Fehler"})
+        from app.insights.relations import get_cached
+
+        async with SessionLocal() as s:  # bestehende Beschreibungen behalten
+            old = {k: v for k, v in (await get_cached(s, name, days) or {}).items() if k not in ("status", "progress", "stale")}
+            await save(s, name, days, {**old, "status": "error", "detail": "Interner Fehler"})
