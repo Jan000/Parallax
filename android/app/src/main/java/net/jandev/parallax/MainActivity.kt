@@ -258,6 +258,14 @@ class MainActivity : ComponentActivity() {
                             onOpenStory = { id -> vm.openStory(id); nav.navigate("story") },
                             onOpenActor = { n -> nav.navigate("actor/" + android.net.Uri.encode(n)) },
                             onCheckClaim = { checkClaim(it) },
+                            onOpenNetwork = { n, d -> nav.navigate("actor_network/" + android.net.Uri.encode(n) + "/$d") },
+                        )
+                    }
+                    composable("actor_network/{name}/{days}") { e ->
+                        net.jandev.parallax.ui.NetworkScreen(
+                            vm, android.net.Uri.decode(e.arguments?.getString("name") ?: ""), e.arguments?.getString("days")?.toIntOrNull() ?: 30,
+                            onBack = { nav.popBackStack() },
+                            onOpenActor = { n -> nav.navigate("actor/" + android.net.Uri.encode(n)) },
                         )
                     }
                     composable("study/{id}") { e ->

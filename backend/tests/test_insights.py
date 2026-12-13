@@ -56,3 +56,23 @@ def test_cooccurrence_drops_genitive_and_lowercase():
     lists = [["Ulrich Siegmund", "Siegmunds", "eigenen Partei", "Landesverband dieser Partei", "Partei", "AfD"], ["Ulrich Siegmund", "Siegmund", "AfD"]]
     g = cooccurrence(lists, "Ulrich Siegmund")
     assert [n["name"] for n in g["nodes"]] == ["AfD"]
+
+
+def test_network_strength_pruning_and_layout():
+    lists = [["Merz", "Anna", "Berta"]] * 5 + [["Merz", "Anna", "Carl"]] * 2 + [["Merz", "Berta", "Carl", "Dora"]] * 2 + [["Merz", "Dora"]]
+    g = cooccurrence(lists, "Merz", limit=50, per_node=1, layout=True)
+    names = [n["name"] for n in g["nodes"]]
+    assert set(names[:2]) == {"Anna", "Berta"} and g["nodes"][0]["rank"] == 1
+    inner = {(e["a"], e["b"]): e for e in g["edges"] if e["a"] != "Merz"}
+    # A–B: 5 gemeinsame von 7 bzw. 7 Artikeln → Stärke 5/7
+    assert abs(inner[("Anna", "Berta")]["strength"] - 5 / 7) < 1e-3
+    assert all(e["a"] == "Merz" for e in g["edges"][:len(names)])  # Kanten zur Mitte für alle Knoten
+    assert all(-1 <= n["x"] <= 1 and -1 <= n["y"] <= 1 for n in g["nodes"]) and g["center_xy"] == [0.0, 0.0]
+    # deterministisch
+    assert cooccurrence(lists, "Merz", limit=50, per_node=1, layout=True)["nodes"] == g["nodes"]
+
+
+def test_network_excludes_media_names():
+    lists = [["Merz", "WELT", "WELT.de", "Lars Klingbeil"]] * 3
+    g = cooccurrence(lists, "Merz", limit=20, exclude={"welt"})
+    assert [n["name"] for n in g["nodes"]] == ["Lars Klingbeil"]

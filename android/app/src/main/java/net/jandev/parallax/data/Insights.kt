@@ -59,8 +59,17 @@ data class ActorNetwork(
     val edges: List<NetworkEdge> = emptyList(),
 )
 
+/** Knoten mit Rang (1 = am häufigsten mitgenannt) und Layout-Position in [-1, 1] (Server: Kräfte-Layout). */
 @Serializable
-data class NetworkNode(val name: String, val count: Int)
+data class NetworkNode(
+    val name: String,
+    val count: Int,
+    val rank: Int = 0,
+    val person: Boolean = false,
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+)
 
+/** Kante: [weight] = gemeinsame Artikel, [strength] = Stärke 0–1 (gemeinsam / √(A·B); zur Mitte: Anteil der Artikel). */
 @Serializable
-data class NetworkEdge(val a: String, val b: String, val weight: Int)
+data class NetworkEdge(val a: String, val b: String, val weight: Int, val strength: Double = 0.0)

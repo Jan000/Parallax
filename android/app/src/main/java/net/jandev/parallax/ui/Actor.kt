@@ -50,6 +50,7 @@ import net.jandev.parallax.data.ActorProfile
 fun ActorScreen(
     vm: AppViewModel, name: String, onBack: () -> Unit,
     onOpenStory: (Long) -> Unit, onOpenActor: (String) -> Unit, onCheckClaim: (String) -> Unit,
+    onOpenNetwork: (String, Int) -> Unit = { _, _ -> },
 ) {
     val ctx = LocalContext.current
     val bubbles by vm.bubbles.collectAsStateWithLifecycle()
@@ -160,11 +161,12 @@ fun ActorScreen(
             val net = ins?.network
             if (net != null && net.nodes.isNotEmpty()) {
                 SectionTitle2("Oft genannt mit")
-                Text("Aus ${net.articles} Artikeln · Linie = gemeinsame Artikel, Kreis = Häufigkeit. Antippen öffnet das Profil.",
+                Text("${net.nodes.size} Namen aus ${net.articles} Artikeln · nahe beieinander = oft gemeinsam genannt, Linie = Stärke der Beziehung.",
                     style = MaterialTheme.typography.labelSmall, color = muted)
-                ActorNetworkGraph(net) { onOpenActor(it) }
+                NetworkPreview(net) { onOpenNetwork(a.name, days) }
+                Spacer(Modifier.height(8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    net.nodes.forEach { n ->
+                    net.nodes.take(12).forEach { n ->
                         CompactChip({ onOpenActor(n.name) }) {
                             Text(n.name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                             Text("  ${n.count}", style = MaterialTheme.typography.labelMedium, color = muted)
