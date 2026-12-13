@@ -152,7 +152,7 @@ async def judge_pending(override_budget: bool = False, lookback_h: int = LOOKBAC
     async with SessionLocal() as s:
         cfg = await s.get(LlmSettings, 1)
         return await _done(s, cfg, f"{stats['geprüft']} geprüft, {stats['mit_kandidaten']} mit Kandidaten, "
-                                   f"{stats['zusammengeführt']} zugeordnet · {stats['kosten_eur']:.4f} €", stats)
+                                   f"{stats['zusammengeführt']} zugeordnet · " + f"{stats['kosten_eur']:.4f} €".replace(".", ","), stats)
 
 
 async def _apply(picks: list[tuple[int, int]]) -> int:
