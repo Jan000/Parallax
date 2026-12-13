@@ -13,6 +13,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import net.jandev.parallax.ui.AppViewModel
@@ -130,7 +131,19 @@ class MainActivity : ComponentActivity() {
                             onBriefings = { nav.navigate("briefings") },
                             onPlayer = { nav.navigate("player") },
                             onOpenActor = { n -> nav.navigate("actor/" + android.net.Uri.encode(n)) },
+                            onEgo = { n, d -> nav.navigate("actor_network/" + android.net.Uri.encode(n) + "/$d") },
+                            onNetworkFull = { nav.navigate("network_all") },
                         )
+                    }
+                    composable("network_all") {
+                        androidx.compose.material3.Scaffold(topBar = { net.jandev.parallax.ui.SimpleTopBar("Netzwerk aller Akteure", { nav.popBackStack() }) }) { pad ->
+                            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.padding(pad)) {
+                                net.jandev.parallax.ui.GlobalNetworkView(vm,
+                                    onOpenActor = { n -> nav.navigate("actor/" + android.net.Uri.encode(n)) },
+                                    onEgo = { n, d -> nav.navigate("actor_network/" + android.net.Uri.encode(n) + "/$d") },
+                                    onFullscreen = null)
+                            }
+                        }
                     }
                     composable("group/{label}") { e ->
                         GroupScreen(vm, e.arguments?.getString("label") ?: "Thema", onBack = { nav.popBackStack() },

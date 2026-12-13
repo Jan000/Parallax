@@ -1,4 +1,5 @@
 """Einblicke: Index-Berechnung, Namenszusammenführung, Ko-Nennungen (ohne Datenbank)."""
+import math
 import collections
 
 from app.insights.attention import canonical_names, cooccurrence, edge_stats, index_matrix, is_person_like
@@ -173,3 +174,20 @@ def test_verify_estimate_uses_cache():
     one, many = verify_estimate_eur(cfg, 10), verify_estimate_eur(cfg, 150)
     assert 0 < one < 0.02 and many < 0.06  # gemessen: 39 Aussagen ≈ 0,014 €
     assert verify_estimate_eur(cfg, 0) == 0.0
+
+
+def test_place_tail_near_neighbors():
+    from app.insights.global_net import _place_tail
+
+    laid = {"A": (0.5, 0.5), "B": (-0.5, -0.5)}
+    pos = _place_tail(["A", "B", "C", "D", "E"], laid, {"C": [("A", 1.0)], "D": [("C", 1.0)]}, {"E": 7})
+    assert abs(pos["C"][0] - 0.5) < 0.05 and abs(pos["D"][0] - 0.5) < 0.1  # Kette: D hängt an C
+    assert math.hypot(*pos["E"]) > 1.0  # ohne Nachbarn und ohne bekannte Gruppe: außen
+
+
+def test_genitive_aliases_to_full_name():
+    from app.insights.global_net import genitive_aliases
+
+    freq = collections.Counter({"Johann Wadephul": 60, "Wadephuls": 4, "Merz": 50, "Merzs": 2, "Anna Weber": 3, "Paul Weber": 3, "Webers": 2})
+    a = genitive_aliases(freq, {})
+    assert a["Wadephuls"] == "Johann Wadephul" and a["Merzs"] == "Merz" and "Webers" not in a  # mehrdeutig bleibt

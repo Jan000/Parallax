@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.jandev.parallax.data.ActorNetwork
 import net.jandev.parallax.data.ActorRelations
+import net.jandev.parallax.data.NetworkNode
 import net.jandev.parallax.data.Relation
 import java.util.Locale
 import kotlin.math.hypot
@@ -65,7 +66,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** Zoomzustand des Netzwerks: Maßstab und Verschiebung in Pixeln. */
-class NetworkZoom {
+class NetworkZoom(val baseVisible: Int = BASE_VISIBLE, val maxScale: Float = MAX_SCALE) {
     var scale by mutableFloatStateOf(1f)
     var offset by mutableStateOf(Offset.Zero)
     /** Maßstab der Startansicht (passt die wichtigsten Knoten ein); Detailstufen beziehen sich darauf. */
@@ -75,9 +76,18 @@ class NetworkZoom {
     fun reset() { fitted = false }
     /** Um die Bildschirmmitte zoomen (Knöpfe): der Punkt in der Mitte bleibt stehen. */
     fun zoomBy(f: Float) {
-        val new = (scale * f).coerceIn(MIN_SCALE * fitScale, MAX_SCALE * fitScale)
+        val new = (scale * f).coerceIn(MIN_SCALE * fitScale, maxScale * fitScale)
         offset *= new / scale
         scale = new
+    }
+    /** Zuletzt gezeichnete Halbkantenlänge (Layout → Pixel), für [focus]. */
+    var base = 1f
+    /** Einen Punkt des Layouts in die Mitte holen; mindestens so weit hineinzoomen, dass ein Name vom Rang [rank] sichtbar ist. */
+    fun focus(x: Double, y: Double, rank: Int) {
+        if (!fitted) return
+        val need = fitScale * sqrt(rank.toFloat() / baseVisible).coerceAtLeast(1f) * 1.15f
+        scale = maxOf(scale, need).coerceAtMost(maxScale * fitScale)
+        offset = Offset(-(x * base * scale).toFloat(), -(y * base * scale).toFloat())
     }
 }
 
@@ -86,7 +96,8 @@ private const val MIN_SCALE = 0.6f
 private const val MAX_SCALE = 14f
 
 /** Zahl der sichtbaren Knoten beim Maßstab [scale]: Beim Hineinzoomen erscheinen weniger relevante Knoten. */
-fun visibleNodeCount(scale: Float, total: Int): Int = (BASE_VISIBLE * scale.coerceAtLeast(1f).pow(2)).roundToInt().coerceIn(BASE_VISIBLE.coerceAtMost(total), total)
+fun visibleNodeCount(scale: Float, total: Int, base: Int = BASE_VISIBLE): Int =
+    (base * scale.coerceAtLeast(1f).pow(2)).roundToInt().coerceIn(base.coerceAtMost(total), total)
 
 /**
  * Netzwerk der Ko-Nennungen. Positionen kommen vom Server (Kräfte-Layout: verbundene Namen liegen beieinander,
@@ -108,7 +119,13 @@ fun NetworkGraph(
     onEdgeCount: (Int) -> Unit = {},
     /** KI-Beschreibungen je Paar (a, b) – beim ausgewählten Knoten an den Linien angezeigt */
     relations: Map<Pair<String, String>, Relation> = emptyMap(),
+    /** Färbung je Knoten (Gesamtnetz: Gruppe, Art oder Bubble-Schwerpunkt); Standard = Gruppe */
+    nodeColor: ((NetworkNode) -> Color)? = null,
+    /** Knotengröße (dichte Netze kleiner) und ob Knoten beim Hineinzoomen mitwachsen */
+    nodeSize: Float = 1f,
+    growWithZoom: Boolean = true,
 ) {
+    val hasCenter = net.center.isNotEmpty()
     val measurer = rememberTextMeasurer()
     val cs = MaterialTheme.colorScheme
     val otherColor = cs.secondary
@@ -129,7 +146,7 @@ fun NetworkGraph(
             .pointerInput(net) {
                 detectTransformGestures { centroid, pan, gestureZoom, _ ->
                     val old = zoom.scale
-                    val new = (old * gestureZoom).coerceIn(MIN_SCALE * zoom.fitScale, MAX_SCALE * zoom.fitScale)
+                    val new = (old * gestureZoom).coerceIn(MIN_SCALE * zoom.fitScale, zoom.maxScale * zoom.fitScale)
                     val c = Offset(size.width / 2f, size.height / 2f)
                     // um den Fingermittelpunkt zoomen
                     zoom.offset = (zoom.offset - (centroid - c)) * (new / old) + (centroid - c) + pan
@@ -144,7 +161,7 @@ fun NetworkGraph(
                     },
                     onDoubleTap = { p ->
                         val old = zoom.scale
-                        val new = (old * 2f).coerceAtMost(MAX_SCALE * zoom.fitScale)
+                        val new = (old * 2f).coerceAtMost(zoom.maxScale * zoom.fitScale)
                         val c = Offset(size.width / 2f, size.height / 2f)
                         zoom.offset = (zoom.offset - (p - c)) * (new / old) + (p - c)
                         zoom.scale = new
@@ -156,12 +173,14 @@ fun NetworkGraph(
     }
 
     Canvas(mod.clipToBounds()) {
-        val base = minOf(size.width, size.height) / 2f
-        if (!zoom.fitted && size.width > 0f) {
-            // Startansicht: die wichtigsten Knoten samt Mitte formatfüllend einpassen (rechts Platz für Beschriftungen)
-            val top = net.nodes.filter { it.rank <= BASE_VISIBLE }
-            val xs = top.map { it.x } + 0.0
-            val ys = top.map { it.y } + 0.0
+        // Maßstab nur aus der Breite: ändert sich die Höhe (Detailkarte, Tastatur), bleibt die Ansicht stehen
+        val base = size.width / 2f
+        zoom.base = base
+        if (!zoom.fitted && size.width > 0f && net.nodes.isNotEmpty()) {
+            // Startansicht: die wichtigsten Knoten (samt Mitte) formatfüllend einpassen (rechts Platz für Beschriftungen)
+            val top = net.nodes.filter { it.rank <= zoom.baseVisible }
+            val xs = top.map { it.x } + if (hasCenter) listOf(0.0) else emptyList()
+            val ys = top.map { it.y } + if (hasCenter) listOf(0.0) else emptyList()
             val padX = 40.dp.toPx(); val padR = 110.dp.toPx(); val padY = 36.dp.toPx()
             val spanX = ((xs.max() - xs.min()) * base).toFloat().coerceAtLeast(1f)
             val spanY = ((ys.max() - ys.min()) * base).toFloat().coerceAtLeast(1f)
@@ -177,12 +196,18 @@ fun NetworkGraph(
         val rel = zoom.relative
         fun screen(x: Double, y: Double) = Offset(c.x + (x * base * s).toFloat(), c.y + (y * base * s).toFloat())
 
-        val visibleCount = visibleNodeCount(rel, net.nodes.size)
-        val visible = net.nodes.filter { it.rank <= visibleCount || it.name in neighbors || it.name == selected }.map { it.name }.toMutableSet()
-        visible.add(net.center)
-        val pos = HashMap<String, Offset>(visible.size)
-        pos[net.center] = c
-        net.nodes.forEach { if (it.name in visible) pos[it.name] = screen(it.x, it.y) }
+        val visibleCount = visibleNodeCount(rel, net.nodes.size, zoom.baseVisible)
+        // nur Knoten auf dem Bildschirm (mit Rand) – nötig für Netze mit Tausenden Namen
+        val margin = 60.dp.toPx()
+        val pos = HashMap<String, Offset>()
+        if (hasCenter) pos[net.center] = c
+        net.nodes.forEach {
+            if (it.rank <= visibleCount || it.name == selected || it.name in neighbors) {
+                val p = screen(it.x, it.y)
+                if (p.x > -margin && p.x < size.width + margin && p.y > -margin && p.y < size.height + margin) pos[it.name] = p
+            }
+        }
+        val visible = pos.keys
 
         // Kanten: keine feste Zahl je Knoten. Gezeigt wird jede (vom Server als überzufällig geprüfte) Verbindung
         // zwischen sichtbaren Knoten, deren Stärke über einer Schwelle liegt: [strictness] wählt das Quantil der
@@ -211,25 +236,27 @@ fun NetworkGraph(
         }
 
         // Knoten (wichtigste zuletzt, damit sie oben liegen)
-        val growth = rel.coerceAtLeast(1f).pow(0.25f)
+        val growth = if (growWithZoom) rel.coerceAtLeast(1f).pow(0.25f) else 1f
         val radius = HashMap<String, Float>()
         net.nodes.filter { it.name in visible }.sortedByDescending { it.rank }.forEach { n ->
             val p = pos[n.name] ?: return@forEach
-            val r = ((3.5f + 9f * sqrt(n.count.toFloat() / maxCount)) * growth).dp.toPx()
+            val r = ((3.5f + 9f * sqrt(n.count.toFloat() / maxCount)) * growth * nodeSize).dp.toPx()
             radius[n.name] = r
             val dim = selected != null && n.name != selected && n.name !in neighbors
-            val col = groupColor(n.community, otherColor).let { if (dim) it.copy(alpha = 0.25f) else it }
+            val col = (nodeColor?.invoke(n) ?: groupColor(n.community, otherColor)).let { if (dim) it.copy(alpha = 0.25f) else it }
             drawNode(nodeShape(n.kind ?: if (n.person) "person" else null), p, r + 1.5.dp.toPx(), bg)
             drawNode(nodeShape(n.kind ?: if (n.person) "person" else null), p, r, col)
             if (n.name == selected) drawCircle(highlight, r + 4.dp.toPx(), p, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
         }
-        val cr = (14f * growth).dp.toPx()
-        drawCircle(bg, cr + 2.dp.toPx(), c)
-        drawCircle(highlight, cr, c)
+        val cr = if (hasCenter) (14f * growth).dp.toPx() else 0f
+        if (hasCenter) {
+            drawCircle(bg, cr + 2.dp.toPx(), c)
+            drawCircle(highlight, cr, c)
+        }
 
         // Beschriftungen nach Wichtigkeit; überlappende entfallen. Ausgewählter Knoten und Nachbarn haben Vorrang.
         // Knoten gelten als Hindernisse, damit keine Beschriftung über einem anderen Kreis liegt.
-        val obstacles = radius.mapNotNull { (n, r) -> pos[n]?.let { n to Rect(it, r) } } + (net.center to Rect(c, cr))
+        val obstacles = radius.mapNotNull { (n, r) -> pos[n]?.let { n to Rect(it, r) } } + if (hasCenter) listOf(net.center to Rect(c, cr)) else emptyList()
         val placed = mutableListOf<Rect>()
         fun label(text: String, p: Offset, r: Float, style: TextStyle, force: Boolean = false, owner: String? = null) {
             val m = measurer.measure(text, style)
@@ -252,10 +279,11 @@ fun NetworkGraph(
             drawText(m, topLeft = rect.topLeft)
         }
         val centerStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-        label(net.center, c, cr, centerStyle, force = true, owner = net.center)
+        if (hasCenter) label(net.center, c, cr, centerStyle, force = true, owner = net.center)
+        // höchstens 300 Beschriftungsversuche je Bild (Kollisionsprüfung wächst quadratisch)
         val order = net.nodes.filter { it.name in visible }.sortedWith(
             compareBy({ if (it.name == selected) 0 else if (it.name in neighbors) 1 else 2 }, { it.rank }),
-        )
+        ).take(300)
         order.forEach { n ->
             val p = pos[n.name] ?: return@forEach
             val dim = selected != null && n.name != selected && n.name !in neighbors

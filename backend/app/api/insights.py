@@ -1,7 +1,8 @@
 """Einblicke: kostenlose Auswertungen über den Datenbestand (Aufmerksamkeit je Bubble, Akteurs-Netzwerk)."""
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -119,3 +120,32 @@ async def start_relations(name: str = Query(min_length=2, max_length=80), days: 
     await relations.save(s, name.strip(), days, {**({} if refresh else keep), "status": "running"})
     await actor_relations.defer_async(name=name.strip(), days=days, override_budget=override_budget, level=level, refresh=refresh)
     return {"status": "running"}
+
+
+@router.get("/insights/network")
+async def global_network(request: Request, days: int = Query(7), s: AsyncSession = Depends(get_session)):
+    """Gesamtnetz aller Akteure (vorberechnet, alle 2 h). Mehrere MB – daher selbst gzip-komprimiert
+    (keine globale GZip-Schicht, die würde die Live-Streams puffern)."""
+    import gzip
+    import json
+
+    from app.db.models import ActorProfile
+    from app.insights.global_net import DAYS, cache_key
+
+    if days not in DAYS:
+        raise HTTPException(400, f"days muss einer von {DAYS} sein")
+    row = await s.get(ActorProfile, cache_key(days))
+    if row is None:
+        from procrastinate.exceptions import AlreadyEnqueued
+
+        from app.jobs.tasks import build_networks
+
+        try:
+            await build_networks.defer_async()
+        except AlreadyEnqueued:
+            pass
+        return JSONResponse({"status": "building"}, status_code=202)
+    body = json.dumps(row.data, ensure_ascii=False, separators=(",", ":")).encode()
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        return Response(gzip.compress(body, 5), media_type="application/json", headers={"Content-Encoding": "gzip"})
+    return Response(body, media_type="application/json")

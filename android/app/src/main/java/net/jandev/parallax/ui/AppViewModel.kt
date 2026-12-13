@@ -1105,6 +1105,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         attempt { (api ?: error("Kein Server")).setInsightsAi(enabled) }
     suspend fun runNormalize(): Result<Unit> = attempt { (api ?: error("Kein Server")).runNormalize() }
 
+    /** Gesamtnetz je Zeitraum im Speicher halten (mehrere MB; nicht bei jedem Tab-Wechsel neu laden). */
+    private val globalNets = mutableMapOf<Int, Pair<Long, net.jandev.parallax.data.GlobalNetRaw>>()
+    suspend fun globalNetwork(days: Int, force: Boolean = false): Result<net.jandev.parallax.data.GlobalNetRaw> {
+        val hit = globalNets[days]
+        if (!force && hit != null && System.currentTimeMillis() - hit.first < 30 * 60_000) return Result.success(hit.second)
+        // mehrere MB JSON: nicht auf dem UI-Thread entpacken
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { attempt { (api ?: error("Kein Server")).globalNetwork(days) } }.onSuccess { if (it.status == null) globalNets[days] = System.currentTimeMillis() to it }
+    }
+    suspend fun actorSuggest(q: String): Result<List<net.jandev.parallax.data.ActorSuggestion>> =
+        attempt { (api ?: error("Kein Server")).actorSuggest(q) }
+
     // ---------- Studien-Archiv ----------
     suspend fun studies(q: String?, offset: Int = 0): Result<net.jandev.parallax.data.StudyPage> =
         attempt { (api ?: error("Kein Server")).studies(q, offset) }

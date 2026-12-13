@@ -96,7 +96,24 @@ private fun factor(x: Double): String = String.format(Locale.GERMAN, if (x >= 9.
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun InsightsTab(vm: AppViewModel, onOpenGroup: (Long, String) -> Unit, onOpenActor: (String) -> Unit) {
+fun InsightsTab(
+    vm: AppViewModel, onOpenGroup: (Long, String) -> Unit, onOpenActor: (String) -> Unit,
+    onEgo: (String, Int) -> Unit = { _, _ -> }, onNetworkFull: () -> Unit = {},
+) {
+    var section by rememberSaveable { mutableStateOf("attention") }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(section == "attention", { section = "attention" }, label = { Text("Aufmerksamkeit") })
+            FilterChip(section == "network", { section = "network" }, label = { Text("Netzwerk aller Akteure") })
+        }
+        if (section == "network") GlobalNetworkView(vm, onOpenActor, onEgo, onFullscreen = onNetworkFull)
+        else AttentionTab(vm, onOpenGroup, onOpenActor)
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun AttentionTab(vm: AppViewModel, onOpenGroup: (Long, String) -> Unit, onOpenActor: (String) -> Unit) {
     var view by rememberSaveable { mutableStateOf("topics") }  // topics | persons | names
     var days by rememberSaveable { mutableIntStateOf(7) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }

@@ -69,6 +69,8 @@ fun FeedScreen(
     onBriefings: () -> Unit = {},
     onPlayer: () -> Unit = {},
     onOpenActor: (String) -> Unit = {},
+    onEgo: (String, Int) -> Unit = { _, _ -> },
+    onNetworkFull: () -> Unit = {},
 ) {
     val tab by vm.feedTab.collectAsStateWithLifecycle()
     val credit by vm.credit.collectAsStateWithLifecycle()
@@ -125,7 +127,7 @@ fun FeedScreen(
                 androidx.compose.material3.Tab(tab == 3, { vm.setFeedTab(3); searchOpen = false }, text = { Text("Einblicke", maxLines = 1, softWrap = false) })
             }
             if (tab == 3) {
-                InsightsTab(vm, onOpenGroup, onOpenActor)
+                InsightsTab(vm, onOpenGroup, onOpenActor, onEgo, onNetworkFull)
                 return@Column
             }
             if (tab == 0) {

@@ -172,6 +172,8 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun runNormalize() {
         call(Request.Builder().url(url("/insights/normalize")).post(ByteArray(0).toRequestBody()).build())
     }
+    suspend fun globalNetwork(days: Int): GlobalNetRaw = get("/insights/network", mapOf("days" to days.toString()))
+    suspend fun actorSuggest(q: String): List<ActorSuggestion> = get("/actors", mapOf("q" to q))
     suspend fun insightNames(days: Int, persons: Boolean): AttentionMap =
         get("/insights/names", mapOf("days" to days.toString(), "persons" to persons.toString()))
     suspend fun verify(kind: String, analysisId: Long, overrideBudget: Boolean = false) =

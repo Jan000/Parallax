@@ -136,3 +136,49 @@ data class InsightsAiSettings(
 
 @Serializable
 data class InsightsAiIn(val enabled: Boolean)
+
+
+/** Gesamtnetz aller Akteure (Server: app/insights/global_net.py, alle 2 h vorberechnet). Kanten kompakt. */
+@Serializable
+data class GlobalNetRaw(
+    val status: String? = null,
+    val days: Int = 7,
+    val builtAt: String? = null,
+    val articles: Int = 0,
+    val bubbleIds: List<Int> = emptyList(),
+    /** Artikel je Bubble im Zeitraum (Bezug für das Bubble-Profil eines Namens) */
+    val bubbleTotals: List<Int> = emptyList(),
+    val nodes: List<GlobalNode> = emptyList(),
+    /** [i, j, gemeinsame Artikel, Stärke ‰, Lift ×10] */
+    val edges: List<List<Int>> = emptyList(),
+    val groups: Int = 0,
+    val laidOut: Int = 0,
+)
+
+@Serializable
+data class GlobalNode(
+    val name: String,
+    val count: Int,
+    val rank: Int,
+    val kind: String? = null,
+    val community: Int = -1,
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+    /** Bubble-ID mit deutlich überdurchschnittlichem Anteil (Schwerpunkt), sonst null */
+    val focus: Int? = null,
+    /** Artikel je Bubble in der Reihenfolge von bubbleIds */
+    val b: List<Int> = emptyList(),
+)
+
+@Serializable
+data class ActorSuggestion(val name: String, val mentions: Int = 0)
+
+/** In das Format der Netzwerkgrafik umwandeln (ohne Mitte). */
+fun GlobalNetRaw.toNetwork(): ActorNetwork = ActorNetwork(
+    center = "", articles = articles, unit = "article", groups = groups,
+    nodes = nodes.map { NetworkNode(it.name, it.count, it.rank, it.kind == "person", it.kind, it.community, it.x, it.y) },
+    edges = edges.mapNotNull { e ->
+        if (e.size < 5 || e[0] !in nodes.indices || e[1] !in nodes.indices) null
+        else NetworkEdge(nodes[e[0]].name, nodes[e[1]].name, e[2], e[3] / 1000.0, e[4] / 10.0)
+    },
+)

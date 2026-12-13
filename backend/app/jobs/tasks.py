@@ -348,3 +348,12 @@ async def actor_relations(name: str, days: int = 30, override_budget: bool = Fal
         async with SessionLocal() as s:  # bestehende Beschreibungen behalten
             old = {k: v for k, v in (await get_cached(s, name, days) or {}).items() if k not in ("status", "progress", "stale")}
             await save(s, name, days, {**old, "status": "error", "detail": "Interner Fehler"})
+
+
+@app.periodic(cron="25 */2 * * *")
+@app.task(queueing_lock="build_networks", pass_context=False)
+async def build_networks(timestamp: int = 0) -> None:
+    """Einblicke: Gesamtnetz aller Akteure für 7 und 30 Tage vorberechnen (app/insights/global_net.py, ~1 min, kein LLM)."""
+    from app.insights.global_net import rebuild
+
+    await rebuild()
