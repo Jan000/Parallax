@@ -16,7 +16,7 @@ from sqlalchemy import select, text
 log = logging.getLogger(__name__)
 
 MODEL = "claude-haiku-5-5"
-TOP_EDGES = 40       # so viele Verbindungen (nach z-Wert) werden beschrieben
+TOP_EDGES = 60       # so viele Verbindungen werden beschrieben – zuerst die zwischen den wichtigsten Namen
 EXAMPLES = 2         # Beispielsätze je Verbindung
 CACHE_H = 24
 SEP = "␟"
@@ -58,7 +58,10 @@ Antworte auf Deutsch."""
 def build_prompt(center: str, net: dict, top: int = TOP_EDGES) -> tuple[str, dict[str, tuple[str, str]], dict[str, int]]:
     """Prompt aus dem Netzwerk; liefert (Prompt, Paar-ID → (a, b), Beispiel-ID → Artikel-ID)."""
     inner = [e for e in net["edges"] if e["a"] != center]
-    inner.sort(key=lambda e: -e.get("z", 0))
+    # Reihenfolge: Paare, deren weniger wichtiger Name noch weit oben steht, zuerst (die sieht man in der Grafik
+    # zuerst), innerhalb gleicher Wichtigkeit die auffälligsten
+    rank = {n["name"]: n.get("rank", 999) for n in net["nodes"]}
+    inner.sort(key=lambda e: (max(rank.get(e["a"], 999), rank.get(e["b"], 999)), -e.get("z", 0)))
     pairs, ex_ids = {}, {}
     lines = [f"Akteur: {center}", f"Grundlage: {net['articles']} Artikel, Verbindungen = gemeinsame Nennung im selben Satz.", "", "Gruppen:"]
     groups: dict[int, list[str]] = {}

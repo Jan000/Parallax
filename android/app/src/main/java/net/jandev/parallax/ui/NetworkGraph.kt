@@ -22,7 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +45,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +72,12 @@ class NetworkZoom {
     var fitted by mutableStateOf(false)
     val relative get() = scale / fitScale
     fun reset() { fitted = false }
+    /** Um die Bildschirmmitte zoomen (Knöpfe): der Punkt in der Mitte bleibt stehen. */
+    fun zoomBy(f: Float) {
+        val new = (scale * f).coerceIn(MIN_SCALE * fitScale, MAX_SCALE * fitScale)
+        offset *= new / scale
+        scale = new
+    }
 }
 
 private const val BASE_VISIBLE = 14  // Knoten bei Maßstab 1; mit dem Zoom wächst die Zahl quadratisch (gleiche Dichte auf dem Schirm)
@@ -311,7 +319,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawNode(shape: Nod
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun NetworkLegend(net: ActorNetwork, shown: Int, groupTitles: Map<String, String> = emptyMap(), onGroup: ((String) -> Unit)? = null) {
+private fun NetworkLegend(net: ActorNetwork, shown: Int?, groupTitles: Map<String, String> = emptyMap(), onGroup: ((String) -> Unit)? = null) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val col = MaterialTheme.colorScheme.onSurfaceVariant
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -323,8 +331,10 @@ private fun NetworkLegend(net: ActorNetwork, shown: Int, groupTitles: Map<String
         Spacer(Modifier.width(4.dp))
         Canvas(Modifier.size(10.dp)) { drawNode(NodeShape.DIAMOND, center, size.minDimension / 2.6f, col) }
         Text("Ort", style = MaterialTheme.typography.labelSmall, color = muted)
-        Spacer(Modifier.weight(1f))
-        Text("$shown von ${net.nodes.size}", style = MaterialTheme.typography.labelSmall, color = muted)
+        if (shown != null) {
+            Spacer(Modifier.weight(1f))
+            Text("$shown von ${net.nodes.size}", style = MaterialTheme.typography.labelSmall, color = muted)
+        }
     }
     // Gruppen: Farbe + Name (KI-Gruppenname, sonst die zwei wichtigsten Mitglieder); Antippen wählt das wichtigste Mitglied
     val groups = net.nodes.filter { it.community in GROUP_COLORS.indices }.groupBy { it.community }.toSortedMap()
@@ -374,6 +384,9 @@ fun NetworkPreview(net: ActorNetwork, onExpand: () -> Unit) {
     }
 }
 
+/** Linienstufen: Quantil der Stärken, ab dem Linien gezeigt werden (Hineinzoomen senkt es zusätzlich). */
+private val LINE_LEVELS = listOf("Starke" to 0.7f, "Mittel" to 0.3f, "Alle" to 0f)
+
 /** Vollbild: Pinch-Zoom, Verschieben, Doppeltippen; Antippen wählt einen Knoten und zeigt seine Beziehungen. */
 @Composable
 fun NetworkScreen(vm: AppViewModel, name: String, days: Int, onBack: () -> Unit, onOpenActor: (String) -> Unit) {
@@ -401,11 +414,12 @@ fun NetworkScreen(vm: AppViewModel, name: String, days: Int, onBack: () -> Unit,
     }
     val zoom = remember { NetworkZoom() }
     var selected by remember { mutableStateOf<String?>(null) }
-    var strictness by remember { mutableFloatStateOf(0.3f) }
+    var level by remember { mutableStateOf(1) }
     var edgeCount by remember { mutableStateOf(0) }
+    var info by remember { mutableStateOf(false) }
     Scaffold(topBar = {
-        SimpleTopBar("Netzwerk · $name", onBack) {
-            IconButton(onClick = { zoom.reset(); selected = null }) { Icon(Icons.Filled.Refresh, "Ansicht zurücksetzen") }
+        SimpleTopBar(name, onBack) {
+            IconButton(onClick = { info = true }) { Icon(Icons.Filled.Info, "Erklärung") }
         }
     }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
@@ -416,77 +430,144 @@ fun NetworkScreen(vm: AppViewModel, name: String, days: Int, onBack: () -> Unit,
                 }
                 return@Column
             }
+            if (info) NetworkInfoDialog(n, days, rel?.groups.orEmpty()) { info = false }
             val muted = MaterialTheme.colorScheme.onSurfaceVariant
-            var info by remember { mutableStateOf(false) }
             Column(Modifier.padding(horizontal = 16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${n.nodes.size} Namen · ${n.articles} Artikel · $days Tage · ${visibleNodeCount(zoom.relative, n.nodes.size)} sichtbar · $edgeCount Linien",
-                        style = MaterialTheme.typography.labelMedium, color = muted, modifier = Modifier.weight(1f))
-                    Text(if (info) "weniger" else "Erklärung", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { info = !info }.padding(4.dp))
+                Text("Netzwerk der Ko-Nennungen · ${n.articles} Artikel · $days Tage", style = MaterialTheme.typography.labelMedium, color = muted)
+                // Linienstufen und Gruppen in einer Zeile (Gruppen wischbar)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                    LINE_LEVELS.forEachIndexed { i, (label, _) ->
+                        androidx.compose.material3.FilterChip(
+                            selected = level == i, onClick = { level = i }, label = { Text(label) },
+                            modifier = Modifier.padding(end = 6.dp),
+                        )
+                    }
                 }
-                if (info) Text(
-                    "Größe = wie oft mit ${n.center} genannt · Linie = " + (if (n.unit == "sentence") "oft im selben Satz" else "oft im selben Artikel") +
-                        ", nur Paare deutlich über dem Zufall · Farbe = automatisch erkannte Gruppe · Form = Person ●, Partei/Organisation ■, Ort ◆. " +
-                        "Zwei Finger zoomen (mehr Namen), Doppeltippen vergrößert, Antippen wählt aus.",
-                    style = MaterialTheme.typography.labelSmall, color = muted,
-                )
                 GroupChips(n, rel?.groups.orEmpty()) { selected = it }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("alle", style = MaterialTheme.typography.labelSmall, color = muted)
-                    androidx.compose.material3.Slider(strictness, { strictness = it }, Modifier.weight(1f).padding(horizontal = 8.dp), valueRange = 0f..0.95f)
-                    Text("nur starke", style = MaterialTheme.typography.labelSmall, color = muted)
-                }
-                RelationsPanel(rel, onStart = { start(false) }, onOverBudget = { start(true) })
+                RelationsBar(rel, onStart = { start(false) }, onOverBudget = { start(true) })
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 NetworkGraph(n, zoom, Modifier.fillMaxSize(), selected = selected, onSelect = { selected = it },
-                    strictness = strictness, onEdgeCount = { if (it != edgeCount) edgeCount = it }, relations = relMap)
+                    strictness = LINE_LEVELS[level].second, onEdgeCount = { if (it != edgeCount) edgeCount = it }, relations = relMap)
+                // Zähler unten links, Zoom-Knöpfe unten rechts
+                Text("${visibleNodeCount(zoom.relative, n.nodes.size)} von ${n.nodes.size} Namen · $edgeCount Linien",
+                    style = MaterialTheme.typography.labelSmall, color = muted,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.8f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+                Column(Modifier.align(Alignment.BottomEnd).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ZoomButton("+", "Vergrößern") { zoom.zoomBy(1.6f) }
+                    ZoomButton("−", "Verkleinern") { zoom.zoomBy(1 / 1.6f) }
+                    ZoomButton("⤢", "Alles einpassen") { zoom.reset(); selected = null }
+                }
             }
             selected?.let { sel -> NodeDetail(n, sel, relMap, onClose = { selected = null }, onSelect = { selected = it }, onOpen = { onOpenActor(sel) }) }
         }
     }
 }
 
-/** KI-Beschreibung: Kostenangebot → Start → Fortschritt → Lesehilfe mit Analyse-Stand. */
 @Composable
-private fun RelationsPanel(rel: ActorRelations?, onStart: () -> Unit, onOverBudget: () -> Unit) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+private fun ZoomButton(symbol: String, description: String, onClick: () -> Unit) {
+    androidx.compose.material3.Surface(
+        onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 2.dp, shadowElevation = 2.dp,
+        modifier = Modifier.size(40.dp).semanticsDescription(description),
+    ) {
+        Box(contentAlignment = Alignment.Center) { Text(symbol, style = MaterialTheme.typography.titleMedium) }
+    }
+}
+
+private fun Modifier.semanticsDescription(d: String) = this.then(
+    Modifier.semantics { contentDescription = d },
+)
+
+/** Erklärung und Legende (statt dauerhaftem Text über der Grafik). */
+@Composable
+private fun NetworkInfoDialog(net: ActorNetwork, days: Int, groupTitles: Map<String, String>, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Schließen") } },
+        title = { Text("So liest du das Netzwerk") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${net.nodes.size} Namen, die in ${net.articles} Artikeln der letzten $days Tage zusammen mit ${net.center} vorkommen.",
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("• Größe: wie oft der Name zusammen mit ${net.center} genannt wird.\n" +
+                    "• Linie: beide stehen " + (if (net.unit == "sentence") "im selben Satz" else "im selben Artikel") +
+                    " deutlich öfter, als bei Zufall zu erwarten – je dicker, desto stärker.\n" +
+                    "• Farbe: automatisch erkannte Gruppe eng verknüpfter Namen.\n" +
+                    "• Hineinzoomen zeigt weitere, seltener genannte Namen; „Starke/Mittel/Alle“ regelt die Linien.\n" +
+                    "• Antippen wählt einen Namen und zeigt seine Beziehungen: Balken = Stärke (gemeinsame " +
+                    (if (net.unit == "sentence") "Sätze" else "Artikel") + " im Verhältnis dazu, wie oft beide vorkommen), " +
+                    "× = so viel häufiger gemeinsam als bei Zufall.\n" +
+                    "• KI-Beschreibungen entstehen nur aus den Sätzen, in denen beide Namen stehen; Belege kommen aus der Datenbank und werden geprüft.", style = MaterialTheme.typography.bodySmall)
+                NetworkLegend(net, null, groupTitles)
+            }
+        },
+    )
+}
+
+/** KI-Beschreibung als schmale Leiste: Angebot, Fortschritt, Budgetsperre oder Lesehilfe (einklappbar) mit Analyse-Stand. */
+@Composable
+private fun RelationsBar(rel: ActorRelations?, onStart: () -> Unit, onOverBudget: () -> Unit) {
     val r = rel ?: return
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     var open by remember { mutableStateOf(false) }
-    when (r.status) {
-        "running" -> Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            Spacer(Modifier.width(8.dp))
-            Text("KI benennt die Beziehungen und prüft die Belege …", style = MaterialTheme.typography.bodySmall, color = muted)
-        }
-        "ok" -> Column(Modifier.padding(top = 4.dp)) {
-            AnalysisStamp(
-                label = "KI-Beschreibung", analyzedAt = r.createdAt ?: "", model = r.model,
-                basis = "${r.units ?: 0} Sätze aus ${r.articles ?: 0} Artikeln",
-                newCount = 0, newSources = 0,
-                newerHint = if (r.stale) "Älter als 24 Stunden – das Netz hat sich womöglich verändert." else null,
-                extra = r.costEur?.let { "Kosten: ${euro(it, 3)} · Beziehungen am ausgewählten Namen ansehen" },
-                actionLabel = if (r.stale) "Neu erstellen …" + (r.quoteEur?.let { " (ca. ${euro(it, 3)})" } ?: "") else null,
-                onAction = if (r.stale) onStart else null,
-            )
-            r.summary?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, maxLines = if (open) Int.MAX_VALUE else 3,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 6.dp).clickable { open = !open })
+    var askBudget by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).background(MaterialTheme.colorScheme.surfaceContainer, shape).padding(horizontal = 10.dp, vertical = 6.dp)) {
+        when (r.status) {
+            "running" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("KI benennt Beziehungen und prüft Belege …", style = MaterialTheme.typography.bodySmall, color = muted)
             }
-        }
-        else -> Column(Modifier.padding(vertical = 4.dp)) {
-            if (r.status !in setOf("none", "ok")) Text(
-                if (r.status == "empty") r.detail ?: "Keine Verbindungen zum Beschreiben." else "Nicht erstellt: ${r.detail ?: r.status}",
-                style = MaterialTheme.typography.bodySmall, color = if (r.status == "empty") muted else MaterialTheme.colorScheme.error,
-            )
-            if (r.status != "empty") OutlinedButton(onClick = onStart) {
-                Text("Beziehungen benennen (KI)" + (r.quoteEur?.let { " · ca. ${euro(it, 3)} + Belegprüfung" } ?: ""))
+            "ok" -> {
+                Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("KI-Lesehilfe · ${r.relations.size} Beziehungen benannt", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                    Text(if (open) "weniger" else "mehr", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+                r.summary?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, maxLines = if (open) Int.MAX_VALUE else 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
+                if (open) {
+                    AnalysisStamp(
+                        label = "KI-Beschreibung", analyzedAt = r.createdAt ?: "", model = r.model,
+                        basis = "${r.units ?: 0} Sätze aus ${r.articles ?: 0} Artikeln", newCount = 0, newSources = 0,
+                        newerHint = if (r.stale) "Älter als 24 Stunden – das Netz hat sich womöglich verändert." else null,
+                        extra = r.costEur?.let { "Kosten: ${euro(it, 3)}" },
+                        actionLabel = "Neu erstellen" + (r.quoteEur?.let { " (ca. ${euro(it, 3)})" } ?: ""),
+                        onAction = onStart,
+                    )
+                } else Text(
+                    "Stand ${r.createdAt?.let { ageText(it) } ?: "–"} · ${modelName(r.model ?: "")} · ${r.units ?: 0} Sätze",
+                    style = MaterialTheme.typography.labelSmall, color = muted,
+                )
             }
-            if (r.status == "blocked" && isBudgetBlock(r.detail)) OverBudgetButton("Trotz Budget erstellen", onConfirm = onOverBudget)
+            "empty" -> Text(r.detail ?: "Keine Verbindungen zum Beschreiben.", style = MaterialTheme.typography.bodySmall, color = muted)
+            else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                val blocked = r.status == "blocked" && isBudgetBlock(r.detail)
+                Column(Modifier.weight(1f)) {
+                    Text(if (blocked) "Budget erreicht" else if (r.status == "none") "Beziehungen benennen (KI)" else "KI-Beschreibung fehlgeschlagen",
+                        style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        if (blocked || r.status == "none") "ca. ${euro(r.quoteEur ?: 0.0, 3)} + Belegprüfung" else (r.detail ?: r.status),
+                        style = MaterialTheme.typography.labelSmall, color = if (blocked || r.status == "none") muted else MaterialTheme.colorScheme.error,
+                    )
+                }
+                androidx.compose.material3.TextButton(onClick = { if (blocked) askBudget = true else onStart() }) {
+                    Text(if (blocked) "Trotzdem" else if (r.status == "none") "Erstellen" else "Erneut")
+                }
+            }
         }
     }
+    if (askBudget) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { askBudget = false },
+        title = { Text("Budget überschreiten?") },
+        text = { Text("Das Budget ist erreicht. Trotzdem erstellen (ca. ${euro(r.quoteEur ?: 0.0, 3)} plus Belegprüfung)? Das Guthaben wird weiterhin geprüft.") },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { askBudget = false; onOverBudget() }) { Text("Trotzdem") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { askBudget = false }) { Text("Abbrechen") } },
+    )
 }
 
 @Composable
@@ -540,10 +621,8 @@ private fun NodeDetail(
                     }
                 }
             }
-            Text("Balken = Stärke (gemeinsame " + (if (net.unit == "sentence") "Sätze" else "Artikel") +
-                " im Verhältnis dazu, wie oft beide vorkommen); × = so viel häufiger gemeinsam als bei Zufall." +
-                if (relations.isNotEmpty()) " Beschreibungen: KI aus den Sätzen, Belege aus der Datenbank." else "",
-                style = MaterialTheme.typography.labelSmall, color = muted)
+            if (relations.isNotEmpty()) Text("Beschreibungen: KI aus den Sätzen · Belege aus der Datenbank",
+                style = MaterialTheme.typography.labelSmall, color = muted, modifier = Modifier.padding(top = 2.dp))
         }
         if (links.isEmpty()) Text(
             "Keine auffällige Einzelbeziehung: Der Name kommt mit vielen anderen etwa so oft vor, wie bei Zufall zu erwarten.",

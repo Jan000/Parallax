@@ -141,3 +141,11 @@ def test_relations_prompt_maps_ids():
     prompt, pairs, ex = build_prompt("Merz", net)
     assert pairs == {"P1": ("Anna", "Berta")} and ex == {"E1": 77, "E2": 78}
     assert "G0: Anna, Berta" in prompt and "E2: Berta antwortet Anna." in prompt
+
+
+def test_relations_prompt_prefers_important_pairs():
+    net = {"articles": 10, "nodes": [{"name": n, "rank": i + 1, "community": 0} for i, n in enumerate(["Anna", "Berta", "Carl", "Dora"])],
+           "edges": [{"a": "Carl", "b": "Dora", "weight": 9, "z": 20.0}, {"a": "Anna", "b": "Berta", "weight": 4, "z": 3.5}],
+           "examples": {"Carl\u241fDora": [(1, "Carl und Dora.")], "Anna\u241fBerta": [(2, "Anna und Berta.")]}}
+    _prompt, pairs, _ex = build_prompt("Merz", net)
+    assert pairs["P1"] == ("Anna", "Berta")  # wichtigere Namen zuerst, auch bei geringerem z

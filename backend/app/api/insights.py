@@ -97,11 +97,9 @@ async def get_relations(name: str = Query(min_length=2, max_length=80), days: in
     data = await relations.get_cached(s, name.strip(), days)
     if data and data.get("status") == "running":
         return data
-    out = data or {"status": "none"}
-    if not data or data.get("stale") or data.get("status") != "ok":
-        cfg = await s.get(LlmSettings, 1)
-        out = {**out, **await relations.quote(s, cfg, name.strip(), days)}
-    return out
+    # Kostenangebot immer mitliefern (auch für „Neu erstellen“)
+    cfg = await s.get(LlmSettings, 1)
+    return {**(data or {"status": "none"}), **await relations.quote(s, cfg, name.strip(), days)}
 
 
 @router.post("/actors/relations", status_code=202)
