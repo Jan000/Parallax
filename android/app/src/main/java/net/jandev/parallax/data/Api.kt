@@ -158,6 +158,11 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun bibliography(id: Long, style: String): String =
         call(Request.Builder().url(url("/projects/$id/bibliography", mapOf("style" to style))).get().build())
     suspend fun actor(name: String, days: Int): ActorProfile = get("/actors/profile", mapOf("name" to name, "days" to days.toString()))
+    suspend fun actorInsights(name: String, days: Int): ActorInsights = get("/actors/insights", mapOf("name" to name, "days" to days.toString()))
+    suspend fun insightTopics(days: Int, category: String?): AttentionMap =
+        get("/insights/topics", buildMap { put("days", days.toString()); category?.let { put("category", it) } })
+    suspend fun insightNames(days: Int, persons: Boolean): AttentionMap =
+        get("/insights/names", mapOf("days" to days.toString(), "persons" to persons.toString()))
     suspend fun verify(kind: String, analysisId: Long, overrideBudget: Boolean = false) =
         call(Request.Builder().url(url("/verify/$kind/$analysisId", mapOf("override_budget" to overrideBudget.toString()))).post(ByteArray(0).toRequestBody()).build())
     /** Belegprüfung einer Prüfantwort im Chat (erneut) anstoßen. */

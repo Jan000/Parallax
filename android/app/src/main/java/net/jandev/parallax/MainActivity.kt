@@ -129,6 +129,7 @@ class MainActivity : ComponentActivity() {
                             onChat = { nav.navigate("chats") },
                             onBriefings = { nav.navigate("briefings") },
                             onPlayer = { nav.navigate("player") },
+                            onOpenActor = { n -> nav.navigate("actor/" + android.net.Uri.encode(n)) },
                         )
                     }
                     composable("group/{label}") { e ->

@@ -37,6 +37,7 @@ Für den Eigengebrauch gebaut: Das Backend läuft auf einem VPS, die native Andr
 - **Startseite „Überblick“:** die wichtigsten Meldungen, danach Ressorts (Politik, Wirtschaft, Sport …) → **Dachthemen** (langlebige Handlungsstränge, vom LLM gebildet) → Storys; Einzelmeldungen kompakt.
 - **Tab „Themen“:** knapper Index aller Dachthemen je Ressort (● = neu in 24 h).
 - **Tab „Meldungen“:** chronologische Liste ab 3 Quellen, mit Volltextsuche.
+- **Tab „Einblicke“:** Heatmap, wie viel Aufmerksamkeit jede Bubble welchen Dachthemen bzw. Personen gibt – im Vergleich zum Durchschnitt aller Bubbles, ohne Wertung. Auf der Akteursseite zusätzlich ein Netzwerk der Ko-Nennungen und die relative Sichtbarkeit je Bubble.
 - **Dubletten-Zusammenführung** innerhalb von Dachthemen.
 - **Vorschaubilder** für Storys und Artikel, **Video-/Audio-Kennzeichnung** (▶ Dauer, 🎧), Transkript per langem Druck.
 
@@ -546,6 +547,21 @@ Zielgruppen: Studierende, Privatnutzer, Creator, die über Politik aufklären. R
 - [x] B10c **Animiertes Video:** lokal gerendertes MP4 (9:16, 4:5, 1:1, 16:9) aus Skript und Karten (Skia, Piper-Stimme mit Wortzeiten, ffmpeg), Videoskript-Editor mit Szenenvorschau; optional zweistufiges KI-Storyboard mit 18 geprüften, animierten Grafik-Bausteinen und Übergängen.
 - [x] B11 **Erklärstufen** (einfach / Standard / Experte), Begriffsglossar, „Was bisher geschah“.
 - [x] B12 **Grafiken:** Bubble-Abdeckung, Zeitachsen, Statistik-Diagramme als Bild exportierbar.
+
+### Einblicke: Auswertungen über den gesamten Datenbestand (Stand 13.12.2026)
+
+Feed-Tab „Einblicke“. Grundsatz: nur Mengen und Unterschiede zeigen, keine Wertung von Quellen. Wo nicht anders genannt ohne KI-Kosten (reines SQL).
+- [x] E1 **Aufmerksamkeit je Bubble (Heatmap):** Dachthemen × Bubbles, Anteil an der eigenen Berichterstattung im Vergleich zum ungewichteten Bubble-Durchschnitt (geglättet), Filter nach Ressort und Zeitraum. Dasselbe für Personen bzw. alle erkannten Namen.
+- [ ] E2 **Reaktionszeit:** Zeit vom ersten Artikel einer Story bis zum ersten Artikel jeder Bubble; Median je Bubble/Quelle, Zeitstrahl je Story.
+- [ ] E3 **Themenverlauf je Bubble:** Linie pro Bubble und Dachthema über die Zeit (wann verliert welche Bubble das Interesse, wann kommt ein Thema wieder hoch). Für Themenseite und Dossier.
+- [ ] E4 **Wortwahl je Bubble:** in denselben Storys auffällig häufigere Begriffe je Bubble (Log-Odds über Überschriften/Vorspann), nur Begriffe zeigen, keine Wertung. Ergänzt das KI-Framing kostenlos.
+- [x] E5 **Akteure:** Netzwerk der Ko-Nennungen auf der Akteursseite (antippbar) und Sichtbarkeit je Bubble relativ (‰ der Artikel der Bubble). Offen: Schreibvarianten zusammenführen (Netanyahu/Netanjahu), Entitätstypen (Person/Ort/Organisation) aus der Erkennung speichern statt Heuristik.
+- [ ] E6 **Nachrichtenlandschaft als Karte:** Story-Embeddings in 2D (z. B. UMAP), eingefärbt nach stärkster Bubble-Abdeckung; Themeninseln und Blindspots sichtbar.
+- [ ] E7 **Quellen-Nähe aus den Daten:** welche Quellen greifen dieselben Storys auf (Jaccard), Gruppierung als internes Werkzeug zum Abgleich mit der Bubble-Einordnung und für Grenzfälle.
+- [ ] E8 **Aufkommende Themen:** plötzlicher Anstieg von Storys/Entitäten → Benachrichtigung, bevor ein Dachthema entsteht.
+- [ ] E9 **Wochenbilanz** (wenig KI-Kosten): Kennzahlen aus E1–E3 per SQL, KI formuliert nur den Text (Cent-Bereich je Woche).
+- [ ] E10 **Eigene Lesebilanz:** geöffnete Storys/Artikel je Bubble im Vergleich zum Angebot (dafür Öffnungen lokal bzw. auf dem eigenen Server mitzählen).
+- [ ] E11 Einblicke als Bild teilen (PNG wie die Story-Abdeckung).
 
 **Stufe 3: Öffnung für alle (erst nach eigener Entscheidung und Plan)**
 - [ ] C13 Web-App (iPhone, Laptop) zusätzlich zur Android-App.

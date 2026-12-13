@@ -1088,6 +1088,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- Akteure ----------
     suspend fun actor(name: String, days: Int): Result<net.jandev.parallax.data.ActorProfile> =
         attempt { (api ?: error("Kein Server")).actor(name, days) }
+    suspend fun actorInsights(name: String, days: Int): Result<net.jandev.parallax.data.ActorInsights> =
+        attempt { (api ?: error("Kein Server")).actorInsights(name, days) }
+
+    // ---------- Einblicke ----------
+    suspend fun insightTopics(days: Int, category: String?): Result<net.jandev.parallax.data.AttentionMap> =
+        attempt { (api ?: error("Kein Server")).insightTopics(days, category) }
+    suspend fun insightNames(days: Int, persons: Boolean): Result<net.jandev.parallax.data.AttentionMap> =
+        attempt { (api ?: error("Kein Server")).insightNames(days, persons) }
 
     // ---------- Studien-Archiv ----------
     suspend fun studies(q: String?, offset: Int = 0): Result<net.jandev.parallax.data.StudyPage> =

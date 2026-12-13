@@ -68,6 +68,7 @@ fun FeedScreen(
     onChat: () -> Unit = {},
     onBriefings: () -> Unit = {},
     onPlayer: () -> Unit = {},
+    onOpenActor: (String) -> Unit = {},
 ) {
     val tab by vm.feedTab.collectAsStateWithLifecycle()
     val credit by vm.credit.collectAsStateWithLifecycle()
@@ -116,10 +117,16 @@ fun FeedScreen(
                 EmptyHint("Noch kein Server eingerichtet.", "Einstellungen öffnen", onSettings)
                 return@Column
             }
-            androidx.compose.material3.PrimaryTabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.background) {
+            // scrollbar: vier Tabs passen bei großer Systemschrift nicht immer in eine Zeile
+            androidx.compose.material3.PrimaryScrollableTabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.background, edgePadding = 8.dp) {
                 androidx.compose.material3.Tab(tab == 0, { vm.setFeedTab(0); searchOpen = false }, text = { Text("Überblick") })
                 androidx.compose.material3.Tab(tab == 1, { vm.setFeedTab(1); searchOpen = false }, text = { Text("Themen") })
-                androidx.compose.material3.Tab(tab == 2, { vm.setFeedTab(2) }, text = { Text("Meldungen") })
+                androidx.compose.material3.Tab(tab == 2, { vm.setFeedTab(2) }, text = { Text("Meldungen", maxLines = 1, softWrap = false) })
+                androidx.compose.material3.Tab(tab == 3, { vm.setFeedTab(3); searchOpen = false }, text = { Text("Einblicke", maxLines = 1, softWrap = false) })
+            }
+            if (tab == 3) {
+                InsightsTab(vm, onOpenGroup, onOpenActor)
+                return@Column
             }
             if (tab == 0) {
                 OverviewList(vm, onOpen, onOpenGroup, onGroupingSettings, onBriefings, onPlayer)

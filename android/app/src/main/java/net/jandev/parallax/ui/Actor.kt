@@ -1,5 +1,7 @@
 package net.jandev.parallax.ui
 
+import kotlinx.coroutines.launch
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -55,8 +57,12 @@ fun ActorScreen(
     var p by remember(name) { mutableStateOf<ActorProfile?>(null) }
     var error by remember(name) { mutableStateOf<String?>(null) }
     var loading by remember(name) { mutableStateOf(true) }
+    var ins by remember(name) { mutableStateOf<net.jandev.parallax.data.ActorInsights?>(null) }
+    var relative by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(name, days) {
         loading = true
+        // Netzwerk/Sichtbarkeit (kostenlos, schnell) parallel zum Profil laden
+        launch { vm.actorInsights(name, days).onSuccess { ins = it } }
         vm.actor(name, days).onSuccess { p = it; error = null }.onFailure { error = it.message }
         loading = false
     }
@@ -83,18 +89,41 @@ fun ActorScreen(
             }
 
             SectionTitle2("Berichterstattung")
-            Text("${a.mentions} Artikel in den letzten ${a.days} Tagen", style = MaterialTheme.typography.bodyMedium)
+            Text("${ins?.takeIf { it.days == a.days }?.mentions ?: a.mentions} Artikel in den letzten ${a.days} Tagen", style = MaterialTheme.typography.bodyMedium)
             ShareImageLink(vm, "/actors/chart.png?name=" + android.net.Uri.encode(a.name) + "&days=${a.days}", a.name)
-            val max = (a.byBubble.values.maxOrNull() ?: 1).coerceAtLeast(1)
-            a.byBubble.forEach { (bn, n) ->
-                val b = bubbles.firstOrNull { it.name == bn }
-                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(bn, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(150.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Box(Modifier.weight(1f).height(10.dp)) {
-                        Box(Modifier.fillMaxWidth(n.toFloat() / max).fillMaxHeight().clip(RoundedCornerShape(3.dp))
-                            .background(b?.let { bubbleColor(it.color) } ?: MaterialTheme.colorScheme.outline))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                FilterChip(relative, { relative = true }, label = { Text("Anteil je Bubble") })
+                FilterChip(!relative, { relative = false }, label = { Text("Artikel") })
+            }
+            val vis = ins?.visibility.orEmpty()
+            if (relative && vis.isNotEmpty()) {
+                // Relativ: Nennungen je 1.000 Artikel der Bubble – große und kleine Bubbles werden vergleichbar
+                val maxR = vis.maxOf { it.per1000 }.coerceAtLeast(0.1)
+                vis.forEach { v ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(v.name, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(150.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Box(Modifier.weight(1f).height(10.dp)) {
+                            Box(Modifier.fillMaxWidth((v.per1000 / maxR).toFloat().coerceIn(0f, 1f)).fillMaxHeight().clip(RoundedCornerShape(3.dp))
+                                .background(bubbleColor(v.color)))
+                        }
+                        Text(String.format(java.util.Locale.GERMAN, "%.0f ‰", v.per1000), style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.width(48.dp).padding(start = 6.dp), maxLines = 1)
                     }
-                    Text("$n", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(36.dp).padding(start = 6.dp))
+                }
+                Text("‰ = Artikel mit diesem Namen je 1.000 Artikel der Bubble im Zeitraum (Bubbles umfassen unterschiedlich viele Medien).",
+                    style = MaterialTheme.typography.labelSmall, color = muted)
+            } else {
+                val max = (a.byBubble.values.maxOrNull() ?: 1).coerceAtLeast(1)
+                a.byBubble.forEach { (bn, n) ->
+                    val b = bubbles.firstOrNull { it.name == bn }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(bn, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(150.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Box(Modifier.weight(1f).height(10.dp)) {
+                            Box(Modifier.fillMaxWidth(n.toFloat() / max).fillMaxHeight().clip(RoundedCornerShape(3.dp))
+                                .background(b?.let { bubbleColor(it.color) } ?: MaterialTheme.colorScheme.outline))
+                        }
+                        Text("$n", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(48.dp).padding(start = 6.dp))
+                    }
                 }
             }
 
@@ -128,7 +157,21 @@ fun ActorScreen(
                         modifier = Modifier.fillMaxWidth().clickable { onOpenStory(s.id) }.padding(vertical = 6.dp))
                 }
             }
-            if (a.related.isNotEmpty()) {
+            val net = ins?.network
+            if (net != null && net.nodes.isNotEmpty()) {
+                SectionTitle2("Oft genannt mit")
+                Text("Aus ${net.articles} Artikeln · Linie = gemeinsame Artikel, Kreis = Häufigkeit. Antippen öffnet das Profil.",
+                    style = MaterialTheme.typography.labelSmall, color = muted)
+                ActorNetworkGraph(net) { onOpenActor(it) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    net.nodes.forEach { n ->
+                        CompactChip({ onOpenActor(n.name) }) {
+                            Text(n.name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            Text("  ${n.count}", style = MaterialTheme.typography.labelMedium, color = muted)
+                        }
+                    }
+                }
+            } else if (a.related.isNotEmpty()) {
                 SectionTitle2("Oft genannt mit")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     a.related.forEach { r -> CompactChip({ onOpenActor(r) }) { Text(r, style = MaterialTheme.typography.labelLarge, maxLines = 1) } }
