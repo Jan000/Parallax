@@ -115,6 +115,7 @@ class Story(Base):
     status: Mapped[str] = mapped_column(String(16), default="active")  # active | merged | archived
     merged_into: Mapped[int | None] = mapped_column(ForeignKey("stories.id"))
     group_id: Mapped[int | None] = mapped_column(ForeignKey("story_groups.id", ondelete="SET NULL"), index=True)  # Dachthema
+    judged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # von der KI-Feinzuordnung geprüft
     image_article_id: Mapped[int | None] = mapped_column(BigInteger)  # Artikel, dessen Bild die Story-Karte zeigt
     category: Mapped[str | None] = mapped_column(String(32), index=True)  # Ressort; gesetzt = eingeordnet (auch als Einzelmeldung)
     analysis_needed: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -309,9 +310,15 @@ class LlmSettings(Base):
     grouping_min_sources: Mapped[int] = mapped_column(SmallInteger, default=2, server_default="2")
     grouping_daily_budget_eur: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=Decimal("0.10"), server_default="0.10")
     grouping_merge: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
-    grouping_merge_threshold: Mapped[float] = mapped_column(Float, default=0.895, server_default="0.895")
+    grouping_merge_threshold: Mapped[float] = mapped_column(Float, default=0.93, server_default="0.93")
     grouping_last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     grouping_last_status: Mapped[str | None] = mapped_column(Text)
+    # KI-Feinzuordnung (cluster/judge.py): kleine neue Storys gegen nahe Kandidaten prüfen, eigenes Tagesbudget
+    cluster_judge_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    cluster_judge_model: Mapped[str] = mapped_column(String(128), default="claude-haiku-5-5", server_default="claude-haiku-5-5")
+    cluster_judge_daily_budget_eur: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=Decimal("0.10"), server_default="0.10")
+    cluster_judge_last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cluster_judge_last_status: Mapped[str | None] = mapped_column(Text)
     # Medien
     media_thumbs: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     whisper_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")

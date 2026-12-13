@@ -86,6 +86,14 @@ class Api(private val baseUrl: String, private val token: String) {
     suspend fun runGrouping(overrideBudget: Boolean = false) {
         call(Request.Builder().url(url("/grouping/run", mapOf("override_budget" to overrideBudget.toString()))).post(ByteArray(0).toRequestBody()).build())
     }
+    suspend fun clusterJudge(): ClusterJudgeConfig = get("/settings/cluster-judge")
+    suspend fun saveClusterJudge(c: ClusterJudgeSettings): ClusterJudgeConfig {
+        val json = ApiJson.encodeToString(c).toRequestBody("application/json".toMediaType())
+        return ApiJson.decodeFromString(call(Request.Builder().url(url("/settings/cluster-judge")).put(json).build()))
+    }
+    suspend fun runClusterJudge(overrideBudget: Boolean = false) {
+        call(Request.Builder().url(url("/cluster-judge/run", mapOf("override_budget" to overrideBudget.toString()))).post(ByteArray(0).toRequestBody()).build())
+    }
     suspend fun story(id: Long): StoryDetail = get("/stories/$id")
     suspend fun sources(): List<Source> = get("/sources")
     suspend fun setSourceActive(id: Int, active: Boolean): Source = patch("/sources/$id", mapOf("active" to active))

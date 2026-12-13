@@ -89,6 +89,21 @@ async def rank_top(timestamp: int) -> None:
     await refresh_all_groups()
 
 
+@app.periodic(cron="*/10 * * * *")
+@app.task(queue="llm", queueing_lock="cluster_judge", pass_context=False)
+async def cluster_judge(timestamp: int = 0, force: bool = False, override_budget: bool = False) -> None:
+    """Option „KI-Feinzuordnung“ (cluster/judge.py): nur wenn eingeschaltet oder per „Jetzt prüfen“ (force)."""
+    from app.cluster.judge import judge_pending
+    from app.db.models import LlmSettings
+    from app.db.session import SessionLocal
+
+    async with SessionLocal() as s:
+        cfg = await s.get(LlmSettings, 1)
+        on = cfg.cluster_judge_enabled and cfg.enabled
+    if on or force:
+        log.info("cluster_judge: %s", await judge_pending(override_budget=override_budget))
+
+
 @app.periodic(cron="7 * * * *")
 @app.task(queueing_lock="merge_stories", pass_context=False)
 async def merge_stories(timestamp: int) -> None:

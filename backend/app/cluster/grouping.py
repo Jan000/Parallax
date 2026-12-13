@@ -201,7 +201,10 @@ async def _merge_pairs(s, pairs: list[tuple[float, int, int]]) -> int:
 
 
 async def find_merges(s, group_ids: set[int], threshold: float, llm_dups: set[frozenset[int]]) -> list[tuple[float, int, int]]:
-    """Kandidaten: alle Paare innerhalb der Dachthemen über der Schwelle + vom Modell markierte Dubletten knapp darunter."""
+    """Kandidaten: alle Paare innerhalb der Dachthemen über der Schwelle + vom Modell markierte Dubletten knapp darunter;
+    beide nur, wenn die Storys höchstens FOLLOWUP_H nacheinander begonnen haben."""
+    from app.cluster.clusterer import FOLLOWUP_H
+
     pairs: dict[frozenset[int], tuple[float, int, int]] = {}
     if group_ids:
         rows = (
@@ -211,9 +214,10 @@ async def find_merges(s, group_ids: set[int], threshold: float, llm_dups: set[fr
                        FROM articles x JOIN articles y ON x.story_id < y.story_id
                        JOIN stories sx ON sx.id = x.story_id JOIN stories sy ON sy.id = y.story_id
                        WHERE sx.group_id = ANY(:g) AND sy.group_id = sx.group_id AND sx.status = 'active' AND sy.status = 'active'
+                         AND abs(extract(epoch FROM sx.first_seen - sy.first_seen)) / 3600 <= :gap
                        GROUP BY x.story_id, y.story_id"""
                 ),
-                {"g": list(group_ids)},
+                {"g": list(group_ids), "gap": FOLLOWUP_H},
             )
         ).all()
         for r in rows:
@@ -223,6 +227,10 @@ async def find_merges(s, group_ids: set[int], threshold: float, llm_dups: set[fr
         if d in pairs or len(d) != 2:
             continue
         a, b = sorted(d)
+        fa = await s.scalar(select(Story.first_seen).where(Story.id == a))
+        fb = await s.scalar(select(Story.first_seen).where(Story.id == b))
+        if fa and fb and abs((fa - fb).total_seconds()) / 3600 > FOLLOWUP_H:
+            continue  # Folgeereignis, keine Dublette (Story = ein Ereignis, siehe clusterer)
         link = await _pair_link(s, a, b)
         if link >= threshold - DUP_SLACK:
             pairs[d] = (link, a, b)

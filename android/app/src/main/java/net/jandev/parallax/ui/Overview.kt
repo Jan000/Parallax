@@ -293,6 +293,13 @@ private fun GroupingForm(vm: AppViewModel, cfg: GroupingConfig) {
     var msg by remember { mutableStateOf<String?>(null) }
     var running by remember { mutableStateOf(false) }
     val st = cfg.status
+    // KI-Feinzuordnung: eigener Endpunkt, wird mit „Speichern“ zusammen gesichert
+    LaunchedEffect(Unit) { vm.loadClusterJudge() }
+    val judgeState by vm.clusterJudge.collectAsStateWithLifecycle()
+    val judgeCfg = (judgeState as? Load.Ok)?.value
+    var judgeEnabled by rememberSaveable(judgeCfg != null) { mutableStateOf(judgeCfg?.enabled ?: false) }
+    var judgeModel by rememberSaveable(judgeCfg != null) { mutableStateOf(judgeCfg?.model ?: "claude-haiku-5-5") }
+    var judgeBudget by rememberSaveable(judgeCfg != null) { mutableStateOf((judgeCfg?.dailyBudgetEur ?: 0.10).toString().replace('.', ',')) }
 
     fun input() = GroupingSettings(
         enabled, model, from.toIntOrNull()?.coerceIn(0, 23) ?: 6, to.toIntOrNull()?.coerceIn(1, 24) ?: 23, interval,
@@ -376,17 +383,83 @@ private fun GroupingForm(vm: AppViewModel, cfg: GroupingConfig) {
         }
         if (merge) {
             Text("Ähnlichkeit ab ${"%.3f".format(threshold)} – " + when {
-                threshold < 0.885 -> "großzügig (mehr Zusammenführungen, eher auch Verwandtes)"
-                threshold < 0.905 -> "ausgewogen"
+                threshold < 0.925 -> "großzügig (vermischt eher verschiedene Ereignisse)"
+                threshold < 0.945 -> "ausgewogen"
                 else -> "streng (nur nahezu identische Meldungen)"
             }, style = MaterialTheme.typography.bodyMedium)
-            Slider(threshold, { threshold = (it * 1000).toInt() / 1000f }, valueRange = 0.87f..0.93f, steps = 11)
+            Slider(threshold, { threshold = (it * 1000).toInt() / 1000f }, valueRange = 0.90f..0.97f, steps = 13)
+            Text("Nur Storys, die höchstens 24 h nacheinander begonnen haben (spätere Entwicklungen bleiben eigene Storys).",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+
+        ClusterJudgeSection(vm, judgeEnabled, { judgeEnabled = it }, judgeModel, { judgeModel = it }, judgeBudget, { judgeBudget = it })
 
         msg?.let { Text(it, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp)) }
         Button(
-            onClick = { scope.launch { msg = vm.saveGrouping(input()).fold({ "Gespeichert" }, { "Fehler: ${it.message}" }) } },
+            onClick = {
+                scope.launch {
+                    val g = vm.saveGrouping(input())
+                    val j = judgeCfg?.let {
+                        vm.saveClusterJudge(net.jandev.parallax.data.ClusterJudgeSettings(
+                            judgeEnabled, judgeModel, judgeBudget.replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 2.0) ?: 0.10))
+                    } ?: Result.success(Unit)
+                    msg = g.mapCatching { j.getOrThrow() }.fold({ "Gespeichert" }, { "Fehler: ${it.message}" })
+                }
+            },
             modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
         ) { Text("Speichern") }
+    }
+}
+
+
+/** Option „KI-Feinzuordnung“: kleine neue Storys vom Modell gegen nahe Storys prüfen lassen. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClusterJudgeSection(
+    vm: AppViewModel, enabled: Boolean, onEnabled: (Boolean) -> Unit, model: String, onModel: (String) -> Unit,
+    budget: String, onBudget: (String) -> Unit,
+) {
+    val state by vm.clusterJudge.collectAsStateWithLifecycle()
+    val cfg = (state as? Load.Ok)?.value ?: return
+    val st = cfg.status
+    var running by remember { mutableStateOf(false) }
+    LaunchedEffect(st.lastRunAt) { running = false }
+
+    SectionLabel("Feinere Story-Zuordnung (KI)")
+    Row(Modifier.fillMaxWidth().clickable { onEnabled(!enabled) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Einzelmeldungen per KI zuordnen", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "Die lokale Zuordnung ist streng und lässt manche Meldung zum selben Ereignis allein stehen. Ist dies an, prüft das Modell " +
+                    "alle 10 Minuten kleine neue Storys gegen ähnliche und ordnet sie nur zu, wenn es sicher ist (aussichtsreichste Fälle zuerst).",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(enabled, onEnabled)
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        MODEL_NAMES.forEach { (id, n) -> FilterChip(model == id, { onModel(id) }, label = { Text(n) }) }
+    }
+    NumField("Höchstens € pro Tag (nur diese Prüfung)", budget, Modifier.fillMaxWidth()) { onBudget(it) }
+    Text(
+        "Haiku: ≈ 0,2 Cent je geprüfter Story. Alle Fälle eines Tages kosten ≈ 0,30–0,40 €; mit 0,10 € werden die wahrscheinlichsten geprüft. " +
+            "Das Budget verteilt sich über den Tag und zählt nicht zum allgemeinen Budget.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Card(Modifier.fillMaxWidth().padding(top = 8.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Heute ${st.checkedToday} geprüft · ${st.mergedToday} zugeordnet · ${euro(st.spentTodayEur, 3)}" +
+                (st.projectedMonthEur?.let { " · ≈ ${euro(it)} im Monat" } ?: ""), style = MaterialTheme.typography.bodySmall)
+            st.lastRunAt?.let { Text("Letzter Lauf ${absoluteTime(it)}: ${st.lastStatus ?: ""}", style = MaterialTheme.typography.bodySmall) }
+            val over = st.spentTodayEur >= cfg.dailyBudgetEur
+            if (!running && over) OverBudgetButton(
+                "Trotz Budget prüfen",
+                "Das Tagesbudget der KI-Feinzuordnung ist erreicht. Trotzdem jetzt prüfen? Die Kosten werden normal verbucht.",
+                modifier = Modifier.padding(top = 8.dp),
+            ) { running = true; vm.runClusterJudgeNow(overrideBudget = true) }
+            else OutlinedButton(onClick = { running = true; vm.runClusterJudgeNow() }, enabled = !running, modifier = Modifier.padding(top = 8.dp)) {
+                Text(if (running) "Läuft … (Status aktualisiert sich)" else "Jetzt prüfen")
+            }
+        }
     }
 }

@@ -183,7 +183,7 @@ class GroupingSettings(BaseModel):
     min_sources: int = Field(ge=1, le=6)
     daily_budget_eur: float = Field(ge=0, le=5)
     merge: bool
-    merge_threshold: float = Field(ge=0.85, le=0.95)
+    merge_threshold: float = Field(ge=0.90, le=0.97)
 
 
 FIELDS = ("enabled", "model", "from_hour", "to_hour", "interval_min", "max_stories", "min_sources", "daily_budget_eur", "merge", "merge_threshold")
@@ -229,6 +229,52 @@ async def run_now(override_budget: bool = False):
 
     try:
         await run_grouping_job.defer_async(force=True, override_budget=override_budget)
+    except AlreadyEnqueued:
+        return {"status": "already_queued"}
+    return {"status": "queued"}
+
+
+# ---------- KI-Feinzuordnung (cluster/judge.py) ----------
+class ClusterJudgeSettings(BaseModel):
+    enabled: bool
+    model: str
+    daily_budget_eur: float = Field(ge=0, le=2)
+
+
+async def _judge_out(s: AsyncSession, cfg: LlmSettings) -> dict:
+    from app.cluster.judge import judge_status
+
+    return {"enabled": cfg.cluster_judge_enabled, "model": cfg.cluster_judge_model,
+            "daily_budget_eur": float(cfg.cluster_judge_daily_budget_eur), "status": await judge_status(s, cfg)}
+
+
+@router.get("/settings/cluster-judge")
+async def get_cluster_judge(s: AsyncSession = Depends(get_session)):
+    return await _judge_out(s, await s.get(LlmSettings, 1))
+
+
+@router.put("/settings/cluster-judge")
+async def put_cluster_judge(body: ClusterJudgeSettings, s: AsyncSession = Depends(get_session)):
+    from app.llm.pricing import DEFAULT_PRICES
+
+    if body.model not in DEFAULT_PRICES:
+        raise HTTPException(400, "Unbekanntes Modell")
+    cfg = await s.get(LlmSettings, 1)
+    cfg.cluster_judge_enabled, cfg.cluster_judge_model = body.enabled, body.model
+    cfg.cluster_judge_daily_budget_eur = Decimal(str(body.daily_budget_eur))
+    await s.commit()
+    return await _judge_out(s, cfg)
+
+
+@router.post("/cluster-judge/run", status_code=202)
+async def run_cluster_judge(override_budget: bool = False):
+    """Sofort prüfen (auch wenn ausgeschaltet; Tagesbudget gilt, außer mit override_budget)."""
+    from procrastinate.exceptions import AlreadyEnqueued
+
+    from app.jobs.tasks import cluster_judge
+
+    try:
+        await cluster_judge.defer_async(force=True, override_budget=override_budget)
     except AlreadyEnqueued:
         return {"status": "already_queued"}
     return {"status": "queued"}

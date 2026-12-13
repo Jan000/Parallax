@@ -832,6 +832,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+    // ---------- KI-Feinzuordnung ----------
+    private val _clusterJudge = MutableStateFlow<Load<net.jandev.parallax.data.ClusterJudgeConfig>>(Load.Loading)
+    val clusterJudge: StateFlow<Load<net.jandev.parallax.data.ClusterJudgeConfig>> = _clusterJudge.asStateFlow()
+
+    fun loadClusterJudge() {
+        val a = api ?: return
+        viewModelScope.launch {
+            attempt { a.clusterJudge() }.onSuccess { _clusterJudge.value = Load.Ok(it) }
+                .onFailure { if (_clusterJudge.value !is Load.Ok) _clusterJudge.value = Load.Err(it.message ?: "Fehler") }
+        }
+    }
+
+    suspend fun saveClusterJudge(c: net.jandev.parallax.data.ClusterJudgeSettings): Result<Unit> {
+        val a = api ?: return Result.failure(IllegalStateException("Kein Server"))
+        return attempt { _clusterJudge.value = Load.Ok(a.saveClusterJudge(c)) }
+    }
+
+    /** Sofort prüfen; Status nachladen, bis der Lauf durch ist (max. ~3 Min.). */
+    fun runClusterJudgeNow(overrideBudget: Boolean = false) {
+        val a = api ?: return
+        val before = (_clusterJudge.value as? Load.Ok)?.value?.status?.lastRunAt
+        viewModelScope.launch {
+            attempt { a.runClusterJudge(overrideBudget) }
+            repeat(60) {
+                delay(3000)
+                val cfg = attempt { a.clusterJudge() }.getOrNull() ?: return@repeat
+                _clusterJudge.value = Load.Ok(cfg)
+                if (cfg.status.lastRunAt != before) { refreshCreditBanner(); return@launch }
+            }
+        }
+    }
+
     // ---------- Recherche-Assistent ----------
     private val _chats = MutableStateFlow<Load<List<net.jandev.parallax.data.ChatSession>>>(Load.Loading)
     val chats: StateFlow<Load<List<net.jandev.parallax.data.ChatSession>>> = _chats.asStateFlow()

@@ -172,3 +172,12 @@ def test_title_match_and_pairs():
     # wiederkehrende Sendungen: andere Zahlen → kein Treffer; zu kurze Überschriften nie
     assert not title_match(0.93, 0.95, "tagesschau 20:00 uhr, 11.12.2026", "tagesschau 20:00 uhr, 12.12.2026")
     assert not title_match(1.0, 0.99, "tagesthemen 21:45 uhr", "tagesthemen 21:45 uhr")
+
+
+def test_cluster_judge_budget_is_own():
+    from app.llm.budget import OWN_BUDGET
+    from app.cluster.judge import PURPOSE, JudgeOut
+
+    assert PURPOSE in OWN_BUDGET  # eigenes Tagesbudget, zählt nicht gegen das Monatsbudget
+    out = JudgeOut.model_validate({"items": [{"n": 1, "story": 0, "sicher": True}, {"n": 2, "story": 3, "sicher": False}]})
+    assert [(d.story, d.sicher) for d in out.items] == [(0, True), (3, False)]

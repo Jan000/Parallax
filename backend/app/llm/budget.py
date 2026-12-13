@@ -14,7 +14,7 @@ TZ = ZoneInfo("Europe/Berlin")
 
 # Zwecke mit eigenem Tagesbudget (Assistent, Themen-Gruppierung, Briefings, Belegprüfung) zählen nicht gegen das
 # allgemeine Tages-/Monatsbudget – sonst sperrt z. B. ein teurer Chat-Tag die automatischen Analysen für den Rest des Monats.
-OWN_BUDGET = ("chat", "story_grouping", "briefing", "verification")
+OWN_BUDGET = ("chat", "story_grouping", "briefing", "verification", "cluster_judge")
 
 
 @dataclass
