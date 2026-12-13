@@ -200,20 +200,16 @@ fun TopicIndex(vm: AppViewModel, onOpenGroup: (Long, String) -> Unit) {
                 s.value.forEach { sec ->
                     Text(sec.title.uppercase(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         sec.topics.forEach { t ->
-                            androidx.compose.material3.AssistChip(
-                                onClick = { onOpenGroup(t.id, t.label) },
-                                label = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (t.recentCount > 0) {
-                                            Text("● ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                        }
-                                        Text(t.label, style = MaterialTheme.typography.labelLarge)
-                                        Text("  ${t.storyCount}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                },
-                            )
+                            // Kompakter Chip statt AssistChip: dessen Mindest-Tippfläche reißt große Lücken zwischen die Reihen
+                            CompactChip(onClick = { onOpenGroup(t.id, t.label) }) {
+                                if (t.recentCount > 0) {
+                                    Text("● ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Text(t.label, style = MaterialTheme.typography.labelLarge)
+                                Text("  ${t.storyCount}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }

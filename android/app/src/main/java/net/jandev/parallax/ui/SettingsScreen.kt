@@ -17,6 +17,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,41 +70,62 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onSources: () -> Unit, 
     var token by remember(server) { mutableStateOf(server?.token ?: "") }
     var status by remember { mutableStateOf<String?>(null) }
 
+    // Server-Felder nur aufklappen, wenn nötig – im Alltag braucht man sie selten
+    var serverOpen by remember(server) { mutableStateOf(server?.isComplete != true) }
+
     Scaffold(topBar = { SimpleTopBar("Einstellungen", onBack) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-            SectionLabel("Server")
-            OutlinedTextField(url, { url = it }, label = { Text("Server-URL") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(token, { token = it }, label = { Text("API-Token") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                visualTransformation = PasswordVisualTransformation())
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { scope.launch { status = "Teste …"; status = vm.testServer(ServerConfig(url, token)) } }) { Text("Testen") }
-                Button(onClick = { vm.saveServer(ServerConfig(url, token)); status = "Gespeichert" }) { Text("Speichern") }
-            }
-            status?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
-
             SectionLabel("Inhalte")
-            NavRow("Quellen", "Aktivieren, Vorschläge, per URL hinzufügen (Web, YouTube, Podcast)", onSources)
-            NavRow("Bilder, Videos & Transkripte", "Vorschaubilder, YouTube-Anmeldung, Whisper-Tageslimit", onMedia)
-            SectionLabel("LLM & Budget")
-            NavRow("Modelle & Budget", "Haupt-/Fallback-Modell, Effort, Tages- und Monatsbudget", onLlm)
-            NavRow("Themen-Gruppierung (Startseite)", "An/aus, Modell, Zeitplan, eigenes Tagesbudget, Dubletten", onGrouping)
-            NavRow("Audio-Briefings", "Zeitplan, Länge, Umfang, Modell, eigenes Tagesbudget", onBriefings)
-            NavRow("Recherche-Assistent", "An/aus, Modell, Denktiefe, eigenes Tagesbudget", onChat)
+            NavRow(Icons.AutoMirrored.Filled.List, "Quellen", "Aktivieren, Vorschläge, per URL hinzufügen", onSources)
+            NavRow(Icons.Filled.PlayArrow, "Bilder, Videos & Transkripte", "Vorschaubilder, YouTube-Anmeldung, Whisper", onMedia)
+            SectionLabel("KI & Budget")
+            NavRow(Icons.Filled.Build, "Modelle & Budget", "Modelle, Denktiefe, Tages- und Monatsbudget", onLlm)
+            NavRow(Icons.Filled.Menu, "Themen-Gruppierung", "Startseite: Zeitplan, Modell, Tagesbudget", onGrouping)
+            NavRow(ListenIcon, "Audio-Briefings", "Zeitplan, Länge, Umfang, Tagesbudget", onBriefings)
+            NavRow(ChatIcon, "Recherche-Assistent", "Modell, Recherchetiefe, Websuche, Tagesbudget", onChat)
             SectionLabel("Betrieb")
-            NavRow("System & Daten", "Status, Fehler, Speicher, Backups, Aufbewahrungsfristen", onSystem)
-            NavRow("Verbrauch", "Kosten und Tokens heute, im Monat und je Aufruf", onUsage)
+            NavRow(Icons.Filled.DateRange, "Verbrauch", "Kosten und Tokens heute, im Monat, je Aufruf", onUsage)
+            NavRow(Icons.Filled.Info, "System & Daten", "Status, Fehler, Speicher, Backups, Fristen", onSystem)
+
+            SectionLabel("Verbindung")
+            NavRow(
+                Icons.Filled.Lock, "Server",
+                if (server?.isComplete == true) server?.url.orEmpty() else "Noch nicht eingerichtet",
+                onClick = { serverOpen = !serverOpen }, expanded = serverOpen,
+            )
+            if (serverOpen) {
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(url, { url = it }, label = { Text("Server-URL") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(token, { token = it }, label = { Text("API-Token") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    visualTransformation = PasswordVisualTransformation())
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { scope.launch { status = "Teste …"; status = vm.testServer(ServerConfig(url, token)) } }) { Text("Testen") }
+                    Button(onClick = { vm.saveServer(ServerConfig(url, token)); status = "Gespeichert" }) { Text("Speichern") }
+                }
+                status?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
+            }
         }
     }
 }
 
+/** Menüzeile mit Symbol, Titel, Kurzbeschreibung und Pfeil (bzw. Auf-/Zuklapp-Pfeil). */
 @Composable
-private fun NavRow(title: String, subtitle: String, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun NavRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit, expanded: Boolean? = null) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.size(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        Icon(
+            when (expanded) { null -> Icons.AutoMirrored.Filled.KeyboardArrowRight; true -> Icons.Filled.KeyboardArrowUp; false -> Icons.Filled.KeyboardArrowDown },
+            null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }

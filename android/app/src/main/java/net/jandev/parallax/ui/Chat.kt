@@ -123,7 +123,8 @@ fun ChatListScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (Long) -> Unit,
                             "Kostenpflichtige Schritte (z. B. neue Analysen) schlägt er nur vor – du bestätigst sie mit Kostenangebot.",
                         Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else LazyColumn(Modifier.fillMaxSize()) {
+                } else LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 168.dp)) {
+                    // Unten Platz für die beiden Knöpfe lassen, damit die letzten Gespräche erreichbar bleiben
                     items(s.value, key = { it.id }) { c ->
                         Row(Modifier.fillMaxWidth().clickable { onOpen(c.id) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -134,9 +135,11 @@ fun ChatListScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (Long) -> Unit,
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            IconButton(onClick = { confirmDelete = c.id }) { Icon(Icons.Filled.Delete, "Löschen", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            IconButton(onClick = { confirmDelete = c.id }) {
+                                Icon(Icons.Filled.Delete, "Löschen", tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f), modifier = Modifier.size(20.dp))
+                            }
                         }
-                        HorizontalDivider()
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
             }

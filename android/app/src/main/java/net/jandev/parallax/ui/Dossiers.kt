@@ -113,7 +113,9 @@ fun DossierListScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (Long) -> Un
     LaunchedEffect(Unit) { vm.loadDossiers() }
     Scaffold(
         topBar = { SimpleTopBar("Dossiers", onBack) { IconButton(onClick = { vm.loadDossiers() }) { Icon(Icons.Filled.Refresh, "Aktualisieren") } } },
-        floatingActionButton = { FloatingActionButton(onClick = onNew) { Icon(Icons.Filled.Add, "Neues Dossier") } },
+        floatingActionButton = {
+            androidx.compose.material3.ExtendedFloatingActionButton(onClick = onNew, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Neues Dossier") })
+        },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (val s = state) {
@@ -131,7 +133,7 @@ fun DossierListScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (Long) -> Un
                         )
                         Button(onClick = onNew, modifier = Modifier.padding(top = 16.dp)) { Text("Dossier anlegen") }
                     }
-                } else LazyColumn(Modifier.fillMaxSize()) {
+                } else LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
                     items(s.value, key = { it.id }) { d -> DossierRow(d) { onOpen(d.id) }; HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
                 }
             }

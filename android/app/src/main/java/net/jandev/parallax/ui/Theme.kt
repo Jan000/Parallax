@@ -27,6 +27,21 @@ private val Light = lightColorScheme(
     outline = Color(0xFFCFC9BC),
     outlineVariant = Color(0xFFDDD8CD),
     error = Color(0xFFA33A2B),
+    // Container explizit setzen, sonst greifen die lila Material-Standardfarben (FABs, Chips, Schalter)
+    primaryContainer = Color(0xFFE2DED4),
+    onPrimaryContainer = Color(0xFF1F2328),
+    secondaryContainer = Color(0xFFE7E3DA),
+    onSecondaryContainer = Color(0xFF1F2328),
+    tertiary = Color(0xFF6B5B3E),
+    tertiaryContainer = Color(0xFFEDE3CF),
+    onTertiaryContainer = Color(0xFF2B2416),
+    surfaceTint = Color(0xFF1F2328),
+    surfaceContainerLowest = Color(0xFFFBFAF7),
+    surfaceContainerLow = Color(0xFFF2F0EA),
+    surfaceContainerHigh = Color(0xFFEAE6DE),
+    surfaceContainerHighest = Color(0xFFE4E0D6),
+    inverseSurface = Color(0xFF2A2E33),
+    inverseOnSurface = Color(0xFFF6F4EF),
 )
 
 private val Dark = darkColorScheme(
@@ -43,6 +58,20 @@ private val Dark = darkColorScheme(
     outline = Color(0xFF3A3F46),
     outlineVariant = Color(0xFF2C3036),
     error = Color(0xFFE2836F),
+    primaryContainer = Color(0xFF33383F),
+    onPrimaryContainer = Color(0xFFE8E4DA),
+    secondaryContainer = Color(0xFF2C3036),
+    onSecondaryContainer = Color(0xFFE8E4DA),
+    tertiary = Color(0xFFD9C49A),
+    tertiaryContainer = Color(0xFF3B3427),
+    onTertiaryContainer = Color(0xFFF1E6CF),
+    surfaceTint = Color(0xFFE8E4DA),
+    surfaceContainerLowest = Color(0xFF101214),
+    surfaceContainerLow = Color(0xFF191B1F),
+    surfaceContainerHigh = Color(0xFF22262A),
+    surfaceContainerHighest = Color(0xFF2A2E33),
+    inverseSurface = Color(0xFFE8E4DA),
+    inverseOnSurface = Color(0xFF15171A),
 )
 
 private val Serif = FontFamily.Serif

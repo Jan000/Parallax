@@ -13,6 +13,14 @@ from sqlalchemy.orm import aliased
 from app.db.models import Article, FavoriteTopic, LlmUsage, SavedStory, Story, StoryAnalysis, TopicAnalysis
 from app.db.session import get_session
 
+
+def _depth_label(key: str | None) -> str:
+    """Anzeigename der Analysetiefe (z. B. „Gründlich“ statt des Schlüssels „gruendlich“)."""
+    from app.llm.topics import DEPTHS
+    d = DEPTHS.get(key or "")
+    return d.label if d else (key or "")
+
+
 router = APIRouter(tags=["library"])
 
 
@@ -225,7 +233,7 @@ async def list_analyses(
             items.append(
                 {
                     "kind": "topic", "id": t.id, "ref_id": t.id, "title": (t.result or {}).get("title") or t.query,
-                    "subtitle": f"Thema „{t.query}“ · {t.days} Tage · {t.depth}", "model": t.model,
+                    "subtitle": f"Thema „{t.query}“ · {t.days} Tage · {_depth_label(t.depth)}", "model": t.model,
                     "cost_eur": float(t.cost_eur) if t.cost_eur is not None else None, "duration_ms": None,
                     "created_at": t.created_at, "status": t.status, "version": None,
                     "trigger": "topic" if t.favorite_id else "manual",

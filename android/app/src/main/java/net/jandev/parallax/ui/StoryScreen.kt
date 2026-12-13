@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -100,6 +102,10 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, o
     val bubbleById = bubbles.associateBy { it.id }
     val covById = s.coverage.associateBy { it.bubbleId }
     var transcriptFor by remember { mutableStateOf<Long?>(null) }
+    val expandedBubbles = androidx.compose.runtime.saveable.rememberSaveable(s.id, saver = androidx.compose.runtime.saveable.Saver<androidx.compose.runtime.snapshots.SnapshotStateMap<Int, Boolean>, List<Int>>(
+        save = { m -> m.filterValues { it }.keys.toList() },
+        restore = { l -> androidx.compose.runtime.mutableStateMapOf<Int, Boolean>().apply { l.forEach { put(it, true) } } },
+    )) { androidx.compose.runtime.mutableStateMapOf<Int, Boolean>() }
     transcriptFor?.let { id -> TranscriptDialog(vm, id) { transcriptFor = null } }
     // Reihenfolge wie die Bubble-Liste; unbekannte (Liste noch nicht geladen) dahinter, nach ID – nie zusammenfallen lassen
     val grouped = s.articles.groupBy { it.bubbleId }.toSortedMap(compareBy<Int>({ id -> bubbles.indexOfFirst { it.id == id }.let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it }))
@@ -125,13 +131,24 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, o
             BubbleBar(bubbles, s.coverage, s.blindBubbleIds, height = 10)
             if (s.topEntities.isNotEmpty()) {
                 // Akteure der Story → Profil (wer hat wann was gesagt)
-                androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
-                    s.topEntities.take(6).forEach { e -> androidx.compose.material3.AssistChip(onClick = { onOpenActor(e) }, label = { Text(e) }) }
+                androidx.compose.foundation.layout.FlowRow(
+                    Modifier.padding(top = 12.dp),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                ) {
+                    s.topEntities.take(6).forEach { e -> CompactChip({ onOpenActor(e) }) { Text(e, style = MaterialTheme.typography.labelLarge, maxLines = 1) } }
                 }
             }
 
             SectionLabel("Abdeckung nach Bubble")
-            bubbles.forEach { b -> BubbleLegendRow(b, covById[b.id], b.id in s.blindBubbleIds) }
+            // Nur Bubbles mit Artikeln (und Blindspots) als Zeile, die übrigen gesammelt in einer Zeile
+            val (shownB, emptyB) = bubbles.partition { covById[it.id] != null || it.id in s.blindBubbleIds }
+            shownB.forEach { b -> BubbleLegendRow(b, covById[b.id], b.id in s.blindBubbleIds) }
+            if (emptyB.isNotEmpty()) Text(
+                "Keine Artikel aus: " + emptyB.joinToString(", ") { it.name },
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+            )
             if (s.articles.any { it.alsoBubbleId != null }) Text(
                 "Grenzfälle (Medien zwischen zwei Bubbles) zählen bei ihrer ersten Bubble; Einordnung änderbar unter Quellen & Medien.",
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -216,15 +233,24 @@ private fun StoryBody(s: StoryDetail, bubbles: List<Bubble>, vm: AppViewModel, o
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp),
                 )
             }
-            items(arts, key = { it.id }) { art ->
+            // Lange Listen je Bubble kürzen; die übrigen per Knopf aufklappen
+            val open = expandedBubbles[bid] == true || arts.size <= ARTICLES_PREVIEW + 1
+            items(if (open) arts else arts.take(ARTICLES_PREVIEW), key = { it.id }) { art ->
                 ArticleRow(art, b, onShowText = { transcriptFor = art.id }) {
                     if (art.mediaType != "text" && art.mediaUrl?.contains("youtube.com") == true) openMedia(ctx, art.mediaUrl) else openUrl(ctx, art.url)
+                }
+            }
+            if (arts.size > ARTICLES_PREVIEW + 1) item(key = "more$bid") {
+                androidx.compose.material3.TextButton(onClick = { expandedBubbles[bid] = !open }) {
+                    Text(if (open) "Weniger anzeigen" else "${arts.size - ARTICLES_PREVIEW} weitere aus ${b?.name ?: "dieser Bubble"}")
                 }
             }
         }
         item { Spacer(Modifier.height(40.dp)) }
     }
 }
+
+private const val ARTICLES_PREVIEW = 4  // Artikel je Bubble, bevor „weitere“ aufgeklappt werden muss
 
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)

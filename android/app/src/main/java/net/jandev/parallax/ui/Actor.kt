@@ -130,8 +130,8 @@ fun ActorScreen(
             }
             if (a.related.isNotEmpty()) {
                 SectionTitle2("Oft genannt mit")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    a.related.forEach { r -> AssistChip(onClick = { onOpenActor(r) }, label = { Text(r) }) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    a.related.forEach { r -> CompactChip({ onOpenActor(r) }) { Text(r, style = MaterialTheme.typography.labelLarge, maxLines = 1) } }
                 }
             }
             Spacer(Modifier.height(32.dp))

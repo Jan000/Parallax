@@ -2,6 +2,7 @@ package net.jandev.parallax.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -108,4 +109,16 @@ fun blindspotLabel(side: String?): String = when (side) {
     "left" -> "Blindspot · fehlt links"
     "right" -> "Blindspot · fehlt rechts"
     else -> "Blindspot"
+}
+
+/** Kompakter, umrandeter Chip ohne Mindest-Tippfläche (für dichte FlowRows). */
+@Composable
+fun CompactChip(onClick: () -> Unit, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        Modifier.clip(shape).border(1.dp, MaterialTheme.colorScheme.outline, shape)
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
 }

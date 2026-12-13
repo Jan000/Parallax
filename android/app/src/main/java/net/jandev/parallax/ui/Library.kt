@@ -104,15 +104,21 @@ fun LibraryScreen(
     onOpenProject: (Long) -> Unit = {},
     onOpenVideo: (Long) -> Unit = {},
 ) {
-    var tab by rememberSaveable { mutableStateOf(0) }
+    // Ohne gemerkten Tab: Projekte, falls vorhanden, sonst Analysen (statt eines leeren Tabs)
+    var tab by rememberSaveable { mutableStateOf(vm.libraryTab) }
+    LaunchedEffect(Unit) {
+        if (tab < 0) tab = if (vm.projects().getOrNull().isNullOrEmpty()) 1 else 0
+    }
+    LaunchedEffect(tab) { if (tab >= 0) vm.libraryTab = tab }
     Scaffold(topBar = { SimpleTopBar("Bibliothek", onBack) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            androidx.compose.material3.ScrollableTabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.background, edgePadding = 8.dp) {
+            androidx.compose.material3.ScrollableTabRow(selectedTabIndex = tab.coerceAtLeast(0), containerColor = MaterialTheme.colorScheme.background, edgePadding = 8.dp) {
                 listOf("Projekte", "Analysen", "Videos", "Gemerkt", "Themen", "Studien").forEachIndexed { i, t ->
                     Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t, maxLines = 1, softWrap = false) })
                 }
             }
             when (tab) {
+                -1 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 0 -> ProjectsTab(vm, onOpenProject)
                 1 -> AnalysesTab(vm, onOpenStory, onOpenTopic, onNewTopic)
                 2 -> VideosTab(vm, onOpenVideo)

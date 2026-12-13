@@ -1,5 +1,7 @@
 package net.jandev.parallax.ui
 
+import androidx.compose.foundation.background
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -127,7 +129,7 @@ fun StudyScreen(vm: AppViewModel, id: Long, onBack: () -> Unit) {
             s.authors?.let { Text(it.joinToString(", "), style = MaterialTheme.typography.bodyMedium) }
             s.meta.institutions?.takeIf { it.isNotEmpty() }?.let { Text(it.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             Spacer(Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val chips = buildList {
                     s.venue?.let { add(it) }
                     when (s.meta.peerReviewedVenue) { true -> add("Fachzeitschrift"); false -> if (s.type == "preprint") add("nicht begutachtet"); null -> {} }
@@ -138,7 +140,12 @@ fun StudyScreen(vm: AppViewModel, id: Long, onBack: () -> Unit) {
                     s.meta.citationPercentile?.let { add("Zitationen: Perzentil $it im Fach") }
                     s.meta.topic?.let { add(it) }
                 }
-                chips.forEach { AssistChip(onClick = {}, label = { Text(it, maxLines = 1) }) }
+                // reine Angaben – nicht antippbar, daher als Etikett statt als Chip
+                chips.forEach {
+                    Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                        modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp))
+                }
             }
             s.meta.evidence?.level?.let { lv ->
                 Text(

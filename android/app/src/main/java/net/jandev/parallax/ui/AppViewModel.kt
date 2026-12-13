@@ -773,6 +773,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setFeedTab(t: Int) { _feedTab.value = t }
 
+    /** Zuletzt gewählter Bibliotheks-Tab (bleibt erhalten, solange die App läuft). */
+    var libraryTab = -1
+
     private val _topicIndex = MutableStateFlow<Load<List<net.jandev.parallax.data.IndexSection>>>(Load.Loading)
     val topicIndex: StateFlow<Load<List<net.jandev.parallax.data.IndexSection>>> = _topicIndex.asStateFlow()
 
