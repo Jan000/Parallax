@@ -44,6 +44,19 @@ async def _curl_get(url: str) -> httpx.Response:
     # Request-URL = Endadresse nach Weiterleitungen (für die Erkennung von Zustimmungsseiten)
     return httpx.Response(int(code or 0), content=body, request=httpx.Request("GET", final.strip() or url))
 
+
+async def _impersonate_get(url: str, headers: dict | None = None) -> httpx.Response:
+    """Abruf mit Browser-Fingerabdruck (curl_cffi, Chrome) – nur für Quellen mit media_config.impersonate, also
+    bewusst freigeschaltete Ausnahmen von „Bot-Sperren nicht umgehen“ (SZ, 12/2026). Ergebnis als httpx.Response."""
+    from curl_cffi.requests import AsyncSession
+
+    h = {k: v for k, v in (headers or {}).items() if k.lower() != "user-agent"}  # Kennung passend zum Fingerabdruck
+    async with AsyncSession(impersonate="chrome", timeout=30) as c:
+        r = await c.get(url, headers={"Accept-Language": "de,en;q=0.8"} | h, allow_redirects=True, max_redirects=10)
+    resp_headers = {k: v for k, v in r.headers.items() if k.lower() in ("etag", "last-modified", "content-type")}
+    return httpx.Response(r.status_code, content=r.content, headers=resp_headers, request=httpx.Request("GET", str(r.url) or url))
+
+
 _TRACKING = re.compile(r"^(utm_|wt_|at_|ref$|ref_|xtor$|fbclid$|gclid$|mc_|cmp$|r$|source$|ns_)", re.I)
 _TAGS = re.compile(r"<[^>]+>")
 _WS = re.compile(r"\s+")
@@ -230,7 +243,9 @@ async def fetch_source(client: httpx.AsyncClient, source_id: int) -> int:
             if v.get("modified"):
                 headers["If-Modified-Since"] = v["modified"]
             try:
-                if (src.media_config or {}).get("via_curl"):
+                if (src.media_config or {}).get("impersonate"):
+                    r = await _impersonate_get(feed_url, headers)
+                elif (src.media_config or {}).get("via_curl"):
                     r = await _curl_get(feed_url)  # manche Server sperren Pythons TLS-Signatur (z. B. UN News)
                 else:
                     r = await client.get(feed_url, headers=headers)
