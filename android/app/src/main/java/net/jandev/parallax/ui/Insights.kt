@@ -1,5 +1,7 @@
 package net.jandev.parallax.ui
 
+import kotlinx.coroutines.launch
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -163,6 +165,7 @@ fun InsightsTab(vm: AppViewModel, onOpenGroup: (Long, String) -> Unit, onOpenAct
                         }
                     }
                     item { HeatmapLegend(d.bubbles, d.note) }
+                    item { InsightsAiRow(vm) { reload++ } }
                 }
             }
         }
@@ -265,5 +268,38 @@ private fun HeatmapLegend(bubbles: List<InsightBubble>, note: String?) {
             }
         }
         note?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = muted, modifier = Modifier.padding(top = 10.dp)) }
+    }
+}
+
+
+/** Schalter „Namen per KI aufbereiten“ (vereinheitlichen, einordnen, Bruchstücke aussortieren) mit Stand und Sofortlauf. */
+@Composable
+private fun InsightsAiRow(vm: AppViewModel, onChanged: () -> Unit) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var cfg by remember { mutableStateOf<net.jandev.parallax.data.InsightsAiSettings?>(null) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { vm.insightsAi().onSuccess { cfg = it } }
+    val c = cfg ?: return
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Namen per KI aufbereiten", style = MaterialTheme.typography.bodyMedium)
+                Text("Schreibweisen vereinheitlichen, Personen/Parteien/Orte einordnen, Bruchstücke aussortieren. " +
+                    "Täglich für neue Namen, wenige Cent im Monat.", style = MaterialTheme.typography.labelSmall, color = muted)
+            }
+            androidx.compose.material3.Switch(c.enabled, { on ->
+                scope.launch { vm.setInsightsAi(on).onSuccess { cfg = it; onChanged() } }
+            })
+        }
+        Text(
+            "${c.namesAi} Namen aufbereitet · ${c.namesTyped} mit Typ aus der Namenserkennung" +
+                (c.lastRunAt?.let { " · zuletzt ${relativeTime(it)}" } ?: "") + (c.lastStatus?.let { ": $it" } ?: ""),
+            style = MaterialTheme.typography.labelSmall, color = muted,
+        )
+        if (c.enabled) TextButton(onClick = {
+            scope.launch { vm.runNormalize().onSuccess { msg = "Läuft im Hintergrund – in einigen Minuten neu laden." }.onFailure { msg = it.message } }
+        }) { Text("Neue Namen jetzt aufbereiten") }
+        msg?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = muted) }
     }
 }

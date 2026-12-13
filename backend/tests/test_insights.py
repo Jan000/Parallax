@@ -82,3 +82,62 @@ def test_network_excludes_media_names():
     lists = [["Merz", "WELT", "WELT.de", "Lars Klingbeil"]] * 3
     g = cooccurrence(lists, "Merz", limit=20, exclude={"welt"})
     assert [n["name"] for n in g["nodes"]] == ["Lars Klingbeil"]
+
+
+# ---------------------------------------------------------------- Satzebene, Register, Gruppen, KI-Absicherung
+from app.insights.attention import communities, sentences  # noqa: E402
+from app.insights.entities import accept_canonical  # noqa: E402
+from app.insights.relations import build_prompt  # noqa: E402
+
+
+def test_sentences_split():
+    assert sentences("Merz trifft Klingbeil. Danach spricht Söder in München! Kurz.") == [
+        "Merz trifft Klingbeil.", "Danach spricht Söder in München!"]
+
+
+def test_sentence_level_edges_and_examples():
+    # Anna und Berta stehen oft im selben Artikel, aber nie im selben Satz → keine Kante auf Satzebene
+    ents = [["Merz", "Anna Alt", "Berta Bach", "Carl Cron"]] * 6
+    texts = ["Anna Alt kritisiert Carl Cron scharf. Ganz woanders äußerte sich Berta Bach zum Wetter. Merz schwieg dazu lange."] * 6
+    texts += ["Ein ganz anderer Satz ohne Bezug zu irgendwem hier."] * 0
+    g = cooccurrence(ents + [["Merz", "Dora Dahl"]] * 30, "Merz", limit=20, texts=texts + ["Dora Dahl sprach heute lange."] * 30,
+                     examples=2, article_ids=list(range(100, 136)))
+    inner = {(e["a"], e["b"]) for e in g["edges"] if e["a"] != "Merz"}
+    assert ("Anna Alt", "Carl Cron") in inner and ("Anna Alt", "Berta Bach") not in inner
+    assert g["unit"] == "sentence"
+    ex = g["examples"]["Anna Alt␟Carl Cron"]
+    assert len(ex) == 2 and ex[0][0] == 100 and "kritisiert" in ex[0][1]
+
+
+def test_registry_merges_and_hides():
+    reg = {"Netanyahu": ("Benjamin Netanjahu", "person"), "Benjamin Netanjahu": ("Benjamin Netanjahu", "person"),
+           "Tragendes": ("Tragendes", "noise"), "CDU-Chef": ("CDU-Chef", "role")}
+    ents = [["Merz", "Netanyahu", "Tragendes", "CDU-Chef"], ["Merz", "Benjamin Netanjahu"], ["Merz", "Netanyahu"]]
+    g = cooccurrence(ents, "Merz", limit=20, registry=reg)
+    nodes = {n["name"]: n for n in g["nodes"]}
+    assert set(nodes) == {"Benjamin Netanjahu"} and nodes["Benjamin Netanjahu"]["count"] == 3
+    assert nodes["Benjamin Netanjahu"]["kind"] == "person"
+
+
+def test_communities_deterministic():
+    edges = [("A", "B", 1.0), ("B", "C", 1.0), ("A", "C", 1.0), ("X", "Y", 1.0), ("Y", "Z", 1.0), ("X", "Z", 1.0), ("C", "X", 0.1)]
+    g1 = communities(list("ABCXYZQ"), edges)
+    assert g1 == communities(list("ABCXYZQ"), edges)
+    assert g1["A"] == g1["B"] == g1["C"] != g1["X"] == g1["Y"] == g1["Z"] and g1["Q"] == -1
+
+
+def test_accept_canonical_guard():
+    known = {"benjamin netanjahu", "sachsen-anhalt"}
+    assert accept_canonical("Netanyahu", "Benjamin Netanjahu", known) == "Benjamin Netanjahu"
+    assert accept_canonical("Deutschen Bundestag", "Bundestag", known) == "Bundestag"  # steckt im Original
+    assert accept_canonical("Saxony-Anhalt", "Sachsen-Anhalt", known) == "Sachsen-Anhalt"
+    assert accept_canonical("Müller", "Thomas Müller", known) == "Müller"  # erfunden/nicht belegt → bleibt
+
+
+def test_relations_prompt_maps_ids():
+    net = {"articles": 10, "nodes": [{"name": "Anna", "community": 0}, {"name": "Berta", "community": 0}],
+           "edges": [{"a": "Merz", "b": "Anna", "weight": 5}, {"a": "Anna", "b": "Berta", "weight": 4, "z": 5.0, "lift": 3.0}],
+           "examples": {"Anna␟Berta": [(77, "Anna lobt Berta."), (78, "Berta antwortet Anna.")]}}
+    prompt, pairs, ex = build_prompt("Merz", net)
+    assert pairs == {"P1": ("Anna", "Berta")} and ex == {"E1": 77, "E2": 78}
+    assert "G0: Anna, Berta" in prompt and "E2: Berta antwortet Anna." in prompt

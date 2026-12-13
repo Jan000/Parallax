@@ -315,6 +315,10 @@ class LlmSettings(Base):
     grouping_last_status: Mapped[str | None] = mapped_column(Text)
     # KI-Feinzuordnung (cluster/judge.py): kleine neue Storys gegen nahe Kandidaten prüfen, eigenes Tagesbudget
     cluster_judge_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Einblicke: KI-Aufbereitung (Namen vereinheitlichen, Beziehungen benennen); täglicher Lauf für neue Namen
+    insights_ai: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    insights_ai_last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    insights_ai_last_status: Mapped[str | None] = mapped_column(Text)
     cluster_judge_model: Mapped[str] = mapped_column(String(128), default="claude-haiku-5-5", server_default="claude-haiku-5-5")
     cluster_judge_daily_budget_eur: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=Decimal("0.10"), server_default="0.10")
     cluster_judge_last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -561,6 +565,19 @@ class ActorProfile(Base):
     key: Mapped[str] = mapped_column(String(160), primary_key=True)
     data: Mapped[dict] = mapped_column(JSONB)
     built_at: Mapped[datetime] = _now()
+
+
+class EntityName(Base):
+    """Namensregister (Einblicke): spaCy-Typ je Schreibweise und KI-Normalform/-Art (app/insights/entities.py)."""
+
+    __tablename__ = "entity_names"
+    name: Mapped[str] = mapped_column(Text, primary_key=True)
+    ner_counts: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
+    ner_label: Mapped[str | None] = mapped_column(String(8))
+    canonical: Mapped[str | None] = mapped_column(Text)
+    kind: Mapped[str | None] = mapped_column(String(12))
+    ai_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = _now()
 
 
 class Project(Base):

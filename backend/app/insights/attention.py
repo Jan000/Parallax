@@ -189,44 +189,114 @@ def edge_stats(w: int, fa: int, fb: int, n: int) -> tuple[float, float, float]:
     return w / ((fa * fb) ** 0.5), (w / e if e > 0 else 0.0), ((w - e) / (e ** 0.5) if e > 0 else 0.0)
 
 
+_SENT_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-ZÄÖÜ„\"'(])|\n+")
+
+
+def sentences(text_: str) -> list[str]:
+    """Grobe Satztrennung (reicht für Ko-Nennungen; Abkürzungen wie „z. B.“ teilen höchstens einen Satz zu viel)."""
+    return [x.strip() for x in _SENT_SPLIT.split(text_ or "") if len(x.strip()) > 15]
+
+
+def communities(nodes: list[str], edges: list[tuple[str, str, float]], seed: int = 1) -> dict[str, int]:
+    """Gruppen eng verknüpfter Namen (Louvain, deterministisch). Gruppe 0 = größte; Einzelne ohne Gruppe → -1."""
+    import networkx as nx
+
+    g = nx.Graph()
+    g.add_nodes_from(nodes)
+    g.add_weighted_edges_from(edges, weight="w")
+    if g.number_of_edges() == 0:
+        return {n: -1 for n in nodes}
+    parts = nx.community.louvain_communities(g, weight="w", seed=seed)
+    order = sorted((sorted(p) for p in parts if len(p) > 1), key=lambda p: (-len(p), p[0]))
+    out = {n: -1 for n in nodes}
+    for i, p in enumerate(order):
+        for n in p:
+            out[n] = i
+    return out
+
+
 def cooccurrence(entity_lists: list[list[str]], center: str, limit: int = 12, per_node: int | None = None, layout: bool = False,
-                 exclude: set[str] | None = None) -> dict:
+                 exclude: set[str] | None = None, registry: dict[str, tuple[str, str | None]] | None = None,
+                 texts: list[str] | None = None, examples: int = 0, article_ids: list[int] | None = None) -> dict:
     """Netzwerk der Ko-Nennungen um [center].
 
     entity_lists = Entitäten je Artikel, in dem [center] vorkommt. Knoten = häufigste Mitgenannte (Rang 1 = am
-    häufigsten). Kanten zwischen allen Knoten mit ≥ 2 gemeinsamen Artikeln; Stärke = gemeinsame Artikel /
-    √(Artikel A · Artikel B) (0–1, unabhängig davon, wie oft beide insgesamt vorkommen). Je Knoten bleiben die
-    keine feste Zahl je Knoten: Eine Kante bleibt, wenn sie statistisch auffällig ist (≥ MIN_SHARED gemeinsame Artikel,
-    z ≥ MIN_Z über dem Zufall). Ein Knoten hat so viele Verbindungen, wie es echte Beziehungen gibt. [per_node]
-    begrenzt optional (nur für kleine Vorschauen).
+    häufigsten, gezählt je Artikel). Namen werden über das Register ([registry]: Schreibweise → (Normalform, Art))
+    vereinheitlicht; Bruchstücke und Rollenbezeichnungen (Art noise/role) entfallen.
+
+    Verbindungen: mit [texts] (Text je Artikel) zählt die Nennung **im selben Satz** – genauer als „irgendwo im
+    selben Artikel“; ohne Texte je Artikel. Keine feste Zahl je Knoten: Eine Kante bleibt, wenn sie statistisch
+    auffällig ist (≥ MIN_SHARED gemeinsame Sätze bzw. Artikel, z ≥ MIN_Z über dem Zufall). Stärke =
+    gemeinsam/√(A·B). [examples] > 0 sammelt je Kante Beispielsätze (für die KI-Beschreibung der Beziehung).
     """
+    from app.insights.entities import HIDDEN
+
     ex = {x.lower() for x in (exclude or ())}
+    reg = registry or {}
 
     def other(e: str) -> bool:
         return e != center and e not in center and center not in e
 
+    def mapped(e: str) -> str | None:
+        canon, kind = reg.get(e, (e, None))
+        return None if kind in HIDDEN else canon
+
     # Mediennamen („WELT“, „WELT.de“) sind Absender, keine Akteure
-    sets = [{e for e in ents if is_clean_name(e) and e.lower().removesuffix(".de") not in ex} for ents in entity_lists]
+    raw = [{e for e in ents if is_clean_name(e) and e.lower().removesuffix(".de") not in ex} for ents in entity_lists]
+    surf2 = {}
+    for st in raw:
+        for e in st:
+            if e not in surf2:
+                surf2[e] = mapped(e)
+    sets = [{surf2[e] for e in st if surf2[e]} for st in raw]
     freq = collections.Counter(e for st in sets for e in st)
     alias = canonical_names(freq)
+    surf2 = {k: (alias.get(v, v) if v else None) for k, v in surf2.items()}
     # erst vereinheitlichen, dann das Zentrum samt Varianten (Kurzform, Genitiv) entfernen
     sets = [{alias.get(e, e) for e in st} for st in sets]
     sets = [{e for e in st if other(e)} for st in sets]
     freq = collections.Counter(e for st in sets for e in st)
     nodes = [e for e, c in freq.most_common(limit) if c >= 2 or limit <= 12]
     idx = set(nodes)
+
+    # Einheiten für Verbindungen: Sätze (mit Texten) oder Artikel
     pair = collections.Counter()
-    for st in sets:
-        inter = sorted(st & idx)
-        for i, a in enumerate(inter):
-            for b in inter[i + 1:]:
-                pair[(a, b)] += 1
-    total = max(len(entity_lists), 1)
+    unit_freq = collections.Counter()
+    ex_sent: dict[tuple[str, str], list[tuple[int, str]]] = collections.defaultdict(list)
+    n_units = 0
+    if texts is not None:
+        surfaces = sorted((k for k, v in surf2.items() if v in idx), key=len, reverse=True)
+        pattern = re.compile(r"(?<!\w)(" + "|".join(re.escape(x) for x in surfaces) + r")(?!\w)") if surfaces else None
+        for ai, txt in enumerate(texts):
+            if pattern is None:
+                break
+            for sent in sentences(txt):
+                found = {surf2[m.group(1)] for m in pattern.finditer(sent)} & idx
+                if not found:
+                    continue
+                n_units += 1
+                unit_freq.update(found)
+                inter = sorted(found)
+                for i, a in enumerate(inter):
+                    for b in inter[i + 1:]:
+                        pair[(a, b)] += 1
+                        if examples and len(ex_sent[(a, b)]) < examples and len(sent) <= 400:
+                            ex_sent[(a, b)].append((ai, sent))
+    else:
+        for st in sets:
+            inter = sorted(st & idx)
+            if not inter:
+                continue
+            n_units += 1
+            unit_freq.update(inter)
+            for i, a in enumerate(inter):
+                for b in inter[i + 1:]:
+                    pair[(a, b)] += 1
     cand = {}
     for (a, b), w in pair.items():
         if w < MIN_SHARED:
             continue
-        st, lift, z = edge_stats(w, freq[a], freq[b], total)
+        st, lift, z = edge_stats(w, unit_freq[a], unit_freq[b], n_units)
         if z >= MIN_Z:
             cand[(a, b)] = (w, st, lift, z)
     keep = set(sorted(cand, key=lambda k: -cand[k][1])[:MAX_EDGES])
@@ -236,11 +306,29 @@ def cooccurrence(entity_lists: list[list[str]], center: str, limit: int = 12, pe
             by_node[key[0]].append((cand[key][1], key))
             by_node[key[1]].append((cand[key][1], key))
         keep = {key for lst in by_node.values() for _st, key in sorted(lst, reverse=True)[:per_node]}
+    total = max(len(entity_lists), 1)
     edges = [{"a": center, "b": n, "weight": freq[n], "strength": round(freq[n] / total, 4)} for n in nodes]
     edges += [{"a": a, "b": b, "weight": cand[(a, b)][0], "strength": round(cand[(a, b)][1], 4),
                "lift": round(cand[(a, b)][2], 2), "z": round(cand[(a, b)][3], 1)} for (a, b) in sorted(keep)]
-    out_nodes = [{"name": n, "count": freq[n], "rank": i + 1, "person": is_person_like(n)} for i, n in enumerate(nodes)]
-    result = {"center": center, "articles": len(entity_lists), "nodes": out_nodes, "edges": edges}
+
+    # Art je Knoten: Register (Normalform selbst oder häufigste Art ihrer Schreibweisen), sonst Heuristik
+    kinds: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
+    for surf, node in surf2.items():
+        if node in idx and surf in reg and reg[surf][1]:
+            kinds[node][reg[surf][1]] += 1
+    def kind(n: str) -> str | None:
+        if n in reg and reg[n][1]:
+            return reg[n][1]
+        return kinds[n].most_common(1)[0][0] if kinds[n] else ("person" if is_person_like(n) else None)
+    group = communities(nodes, [(a, b, cand[(a, b)][1]) for (a, b) in keep])
+    out_nodes = [{"name": n, "count": freq[n], "rank": i + 1, "kind": kind(n), "person": (kind(n) == "person"),
+                  "community": group.get(n, -1)} for i, n in enumerate(nodes)]
+    result = {"center": center, "articles": len(entity_lists), "nodes": out_nodes, "edges": edges,
+              "unit": "sentence" if texts is not None else "article", "units": n_units,
+              "groups": len({g for g in group.values() if g >= 0})}
+    if examples:
+        ids = article_ids or list(range(len(entity_lists)))
+        result["examples"] = {f"{a}\u241f{b}": [(ids[i], snt) for i, snt in ex_sent[(a, b)]] for (a, b) in keep}
     if layout:
         order = [center] + nodes
         pos_i = {n: i for i, n in enumerate(order)}
@@ -311,14 +399,33 @@ async def names(s, days: int = 7, persons_only: bool = True, limit: int = 25) ->
     rows = (await s.execute(text(
         "select src.bubble_id, a.entities from articles a join sources src on src.id = a.source_id "
         "where coalesce(a.published_at, a.fetched_at) >= :since and a.state <> 'duplicate'"), {"since": _since(days)})).all()
+    from app.insights.entities import HIDDEN, load_map
+
     totals = collections.Counter(b for b, _ in rows)
     freq = collections.Counter(e for _, ents in rows for e in set(ents or []) if is_clean_name(e))
-    alias = canonical_names(freq)
+    # Register: Normalform und Art für die häufigsten Schreibweisen (Bruchstücke/Rollen raus)
+    reg = await load_map(s, [e for e, _ in freq.most_common(3000)])
+    surf = {}
+    for e in freq:
+        canon, kind = reg.get(e, (e, None))
+        surf[e] = None if kind in HIDDEN else (canon, kind)
+    alias = canonical_names(collections.Counter({v[0]: freq[k] for k, v in surf.items() if v}))
     counts = collections.Counter()
     per = collections.Counter()
+    kind_of = {}
     for bid, ents in rows:
-        for e in {alias.get(e, e) for e in (ents or []) if is_clean_name(e)}:
-            if persons_only and not is_person_like(e):
+        seen = set()
+        for e in set(ents or []):
+            m_ = surf.get(e)
+            if not m_:
+                continue
+            name_ = alias.get(m_[0], m_[0])
+            if m_[1]:
+                kind_of.setdefault(name_, m_[1])
+            seen.add(name_)
+        for e in seen:
+            k = kind_of.get(e)
+            if persons_only and not (k == "person" or (k is None and is_person_like(e))):
                 continue
             counts[(e, bid)] += 1
             per[e] += 1
@@ -330,11 +437,11 @@ async def names(s, days: int = 7, persons_only: bool = True, limit: int = 25) ->
         "rows": [{"id": None, "label": k, "category": None, "total": per[k], "cells": {str(b): v for b, v in m[k].items()}} for k in keys],
         "categories": [],
         "note": "Anteil = Artikel, die den Namen nennen, je Artikel der Bubble. Vergleich mit dem Durchschnitt aller Bubbles "
-                "(jede Bubble zählt gleich). Namen automatisch erkannt; Kurzformen wie „Siegmund“ sind dem vollen Namen zugeordnet.",
+                "(jede Bubble zählt gleich). Namen automatisch erkannt und vereinheitlicht (Kurzformen, Schreibvarianten).",
     }
 
 
-async def actor(s, name: str, days: int = 30, limit: int = 12) -> dict:
+async def actor(s, name: str, days: int = 30, limit: int = 12, examples: int = 0) -> dict:
     """Für die Akteursseite: Netzwerk der Ko-Nennungen und Sichtbarkeit je Bubble relativ zu deren Gesamtumfang."""
     params = {"n": name, "since": _since(days)}
     base = ("from articles a join sources src on src.id = a.source_id "
@@ -342,8 +449,9 @@ async def actor(s, name: str, days: int = 30, limit: int = 12) -> dict:
     totals = collections.Counter(dict((await s.execute(text(f"select src.bubble_id, count(*) {base} group by 1"), {"since": params["since"]})).all()))
     # gleiche Trefferregel wie das Akteursprofil: erkannte Entität oder Wortfolge in Titel/Vorspann
     hits = (await s.execute(text(
-        f"select src.bubble_id, a.entities {base} and (:n = any(a.entities) or a.tsv @@ phraseto_tsquery('simple', :n))"), params)).all()
-    by_b = collections.Counter(b for b, _ in hits)
+        f"select src.bubble_id, a.entities, a.id, concat_ws(E'\\n', a.title, a.lead, left(a.body_text, 4000)) "
+        f"{base} and (:n = any(a.entities) or a.tsv @@ phraseto_tsquery('simple', :n))"), params)).all()
+    by_b = collections.Counter(h[0] for h in hits)
     m = index_matrix({(name, b): n for b, n in by_b.items()}, dict(totals), [name])[name] if hits else {}
     bubbles = await _bubbles(s)
     vis = [{
@@ -352,4 +460,12 @@ async def actor(s, name: str, days: int = 30, limit: int = 12) -> dict:
         "index": round(m[b["id"]]["index"], 2) if b["id"] in m else None,
     } for b in bubbles]
     return {"name": name, "days": days, "mentions": len(hits), "visibility": vis,
-            "network": cooccurrence([ents or [] for _, ents in hits], name, limit, layout=True, exclude=await _source_names(s))}
+            "network": await actor_network(s, name, hits, limit, examples)}
+
+
+async def actor_network(s, name: str, hits: list, limit: int, examples: int = 0) -> dict:
+    from app.insights.entities import load_map
+
+    reg = await load_map(s, list({e for h in hits for e in (h[1] or [])}))
+    return cooccurrence([h[1] or [] for h in hits], name, limit, layout=True, exclude=await _source_names(s), registry=reg,
+                        texts=[h[3] or "" for h in hits], examples=examples, article_ids=[h[2] for h in hits])

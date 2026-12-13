@@ -1096,6 +1096,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         attempt { (api ?: error("Kein Server")).insightTopics(days, category) }
     suspend fun insightNames(days: Int, persons: Boolean): Result<net.jandev.parallax.data.AttentionMap> =
         attempt { (api ?: error("Kein Server")).insightNames(days, persons) }
+    suspend fun actorRelations(name: String, days: Int): Result<net.jandev.parallax.data.ActorRelations> =
+        attempt { (api ?: error("Kein Server")).actorRelations(name, days) }
+    suspend fun startActorRelations(name: String, days: Int, override: Boolean = false): Result<Unit> =
+        attempt { (api ?: error("Kein Server")).startActorRelations(name, days, override) }
+    suspend fun insightsAi(): Result<net.jandev.parallax.data.InsightsAiSettings> = attempt { (api ?: error("Kein Server")).insightsAi() }
+    suspend fun setInsightsAi(enabled: Boolean): Result<net.jandev.parallax.data.InsightsAiSettings> =
+        attempt { (api ?: error("Kein Server")).setInsightsAi(enabled) }
+    suspend fun runNormalize(): Result<Unit> = attempt { (api ?: error("Kein Server")).runNormalize() }
 
     // ---------- Studien-Archiv ----------
     suspend fun studies(q: String?, offset: Int = 0): Result<net.jandev.parallax.data.StudyPage> =

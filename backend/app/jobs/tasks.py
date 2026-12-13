@@ -320,3 +320,28 @@ async def retention(timestamp: int) -> None:
         await run_retention()
     except Exception:
         log.exception("retention failed")
+
+
+@app.periodic(cron="40 4 * * *")
+@app.task(queue="llm", queueing_lock="entity_normalize", pass_context=False)
+async def entity_normalize(timestamp: int = 0, force: bool = False, override_budget: bool = False) -> None:
+    """Einblicke: neue häufige Namen per KI vereinheitlichen und einordnen (app/insights/entities.py), täglich."""
+    from app.insights.entities import normalize_pending
+
+    log.info("entity_normalize: %s", await normalize_pending(override_budget=override_budget))
+
+
+@app.task(queue="llm", pass_context=False)
+async def actor_relations(name: str, days: int = 30, override_budget: bool = False) -> None:
+    """Einblicke: Beziehungen im Akteurs-Netzwerk per KI benennen, mit Belegprüfung (app/insights/relations.py)."""
+    from app.insights.relations import describe
+
+    try:
+        await describe(name, days, override_budget)
+    except Exception:
+        log.exception("actor_relations %s failed", name)
+        from app.db.session import SessionLocal
+        from app.insights.relations import save
+
+        async with SessionLocal() as s:
+            await save(s, name, days, {"status": "error", "detail": "Interner Fehler"})

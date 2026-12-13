@@ -1,9 +1,12 @@
 """Einblicke: kostenlose Auswertungen über den Datenbestand (Aufmerksamkeit je Bubble, Akteurs-Netzwerk)."""
 import time
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.models import LlmSettings
 from app.db.session import get_session
 from app.insights import attention
 
@@ -43,3 +46,73 @@ async def actor(name: str = Query(min_length=2, max_length=80), days: int = Quer
                 limit: int = Query(100, ge=4, le=150), s: AsyncSession = Depends(get_session)):
     """Akteursseite: Netzwerk der Ko-Nennungen und Sichtbarkeit je Bubble (relativ zum Umfang der Bubble)."""
     return await _cached(("a", name.strip(), days, limit), lambda: attention.actor(s, name.strip(), days, limit))
+
+
+# ---------------------------------------------------------------- KI-Aufbereitung
+class InsightsAiSettings(BaseModel):
+    enabled: bool
+
+
+async def _ai_out(s, cfg) -> dict:
+    n = (await s.execute(text(
+        "select count(*) filter (where ai_at is not null), count(*) filter (where ner_label is not null) from entity_names"))).one()
+    return {"enabled": cfg.insights_ai, "last_run_at": cfg.insights_ai_last_run_at.isoformat() if cfg.insights_ai_last_run_at else None,
+            "last_status": cfg.insights_ai_last_status, "names_ai": n[0], "names_typed": n[1]}
+
+
+@router.get("/settings/insights")
+async def get_ai(s: AsyncSession = Depends(get_session)):
+    return await _ai_out(s, await s.get(LlmSettings, 1))
+
+
+@router.put("/settings/insights")
+async def put_ai(body: InsightsAiSettings, s: AsyncSession = Depends(get_session)):
+    cfg = await s.get(LlmSettings, 1)
+    cfg.insights_ai = body.enabled
+    await s.commit()
+    _CACHE.clear()
+    return await _ai_out(s, cfg)
+
+
+@router.post("/insights/normalize", status_code=202)
+async def run_normalize(override_budget: bool = False):
+    """Namen jetzt aufbereiten (sonst täglich 04:40)."""
+    from procrastinate.exceptions import AlreadyEnqueued
+
+    from app.jobs.tasks import entity_normalize
+
+    try:
+        await entity_normalize.defer_async(force=True, override_budget=override_budget)
+    except AlreadyEnqueued:
+        return {"status": "already_queued"}
+    return {"status": "queued"}
+
+
+@router.get("/actors/relations")
+async def get_relations(name: str = Query(min_length=2, max_length=80), days: int = Query(30, ge=1, le=365),
+                        s: AsyncSession = Depends(get_session)):
+    """Gespeicherte KI-Beschreibung des Netzwerks oder – falls keine/veraltet – ein Kostenangebot."""
+    from app.insights import relations
+
+    data = await relations.get_cached(s, name.strip(), days)
+    if data and data.get("status") == "running":
+        return data
+    out = data or {"status": "none"}
+    if not data or data.get("stale") or data.get("status") != "ok":
+        cfg = await s.get(LlmSettings, 1)
+        out = {**out, **await relations.quote(s, cfg, name.strip(), days)}
+    return out
+
+
+@router.post("/actors/relations", status_code=202)
+async def start_relations(name: str = Query(min_length=2, max_length=80), days: int = Query(30, ge=1, le=365),
+                          override_budget: bool = False, s: AsyncSession = Depends(get_session)):
+    from app.insights import relations
+    from app.jobs.tasks import actor_relations
+
+    cfg = await s.get(LlmSettings, 1)
+    if not (cfg.enabled and cfg.insights_ai):
+        raise HTTPException(409, "KI-Aufbereitung der Einblicke ist ausgeschaltet")
+    await relations.save(s, name.strip(), days, {"status": "running"})
+    await actor_relations.defer_async(name=name.strip(), days=days, override_budget=override_budget)
+    return {"status": "running"}

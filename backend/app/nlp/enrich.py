@@ -18,6 +18,8 @@ log = logging.getLogger(__name__)
 
 _WORD = re.compile(r"\w+", re.U)
 _ENT_LABELS = {"PER", "PERSON", "ORG", "LOC", "GPE", "NORP", "EVENT"}
+# einheitliche Labels für Deutsch/Englisch: PER, ORG, LOC (GPE → LOC), NORP, EVENT
+_LABEL_NORM = {"PERSON": "PER", "GPE": "LOC"}
 _ENT_STOP = {"dpa", "afp", "reuters", "ap", "kna", "epd", "foto", "bild", "video", "getty images", "imago", "picture alliance"}
 
 
@@ -50,20 +52,51 @@ def normalize_entity(text: str) -> str | None:
     return t
 
 
-def extract_entities(texts: list[str], langs: list[str]) -> list[list[str]]:
-    out: list[list[str]] = [[] for _ in texts]
+def extract_entities_labeled(texts: list[str], langs: list[str]) -> list[list[tuple[str, str]]]:
+    """Wie extract_entities, aber mit spaCy-Label je Name (häufigstes Label im Text): [(Name, "PER"), …]."""
+    out: list[list[tuple[str, str]]] = [[] for _ in texts]
     for lang in set(langs):
         idx = [i for i, lg in enumerate(langs) if lg == lang]
         nlp = _nlp(lang)
         for i, doc in zip(idx, nlp.pipe([texts[i] for i in idx], batch_size=32)):
             c: Counter[str] = Counter()
             surface: dict[str, str] = {}
+            labels: dict[str, Counter] = {}
             for ent in doc.ents:
                 if ent.label_ in _ENT_LABELS and (n := normalize_entity(ent.text)):
                     c[n.lower()] += 1
                     surface.setdefault(n.lower(), n)
-            out[i] = [surface[e] for e, _ in c.most_common(15)]
+                    labels.setdefault(n.lower(), Counter())[_LABEL_NORM.get(ent.label_, ent.label_)] += 1
+            out[i] = [(surface[e], labels[e].most_common(1)[0][0]) for e, _ in c.most_common(15)]
     return out
+
+
+def extract_entities(texts: list[str], langs: list[str]) -> list[list[str]]:
+    return [[n for n, _l in lst] for lst in extract_entities_labeled(texts, langs)]
+
+
+async def record_labels(s, labeled: list[list[tuple[str, str]]]) -> None:
+    """Namensregister (entity_names) fortschreiben: Zahl je Label und häufigstes Label je Schreibweise."""
+    from sqlalchemy.dialects.postgresql import insert
+
+    from app.db.models import EntityName
+
+    add: dict[str, Counter] = {}
+    for lst in labeled:
+        for name, label in lst:
+            add.setdefault(name, Counter())[label] += 1
+    if not add:
+        return
+    existing = {r.name: r for r in (await s.scalars(select(EntityName).where(EntityName.name.in_(list(add))))).all()}
+    rows = []
+    for name, cnt in add.items():
+        merged = Counter((existing[name].ner_counts or {}) if name in existing else {})
+        merged.update(cnt)
+        rows.append({"name": name, "ner_counts": dict(merged), "ner_label": merged.most_common(1)[0][0]})
+    stmt = insert(EntityName).values(rows)
+    await s.execute(stmt.on_conflict_do_update(
+        index_elements=["name"], set_={"ner_counts": stmt.excluded.ner_counts, "ner_label": stmt.excluded.ner_label},
+    ))
 
 
 def simhash(text: str) -> int:
@@ -119,7 +152,12 @@ async def enrich_pending(batch: int = 128) -> int:
         langs = ["de" if (a.language or "de").startswith("de") else "en" for a in arts]
 
         vecs = await asyncio.to_thread(embed_texts, texts)
-        ents = await asyncio.to_thread(extract_entities, ner_texts, langs)
+        labeled = await asyncio.to_thread(extract_entities_labeled, ner_texts, langs)
+        ents = [[n for n, _l in lst] for lst in labeled]
+        try:
+            await record_labels(s, labeled)
+        except Exception:  # Register ist Beiwerk – Anreicherung darf daran nie scheitern
+            log.exception("entity_names: Labels nicht gespeichert")
 
         for a, v, e in zip(arts, vecs, ents):
             a.embedding, a.entities = v, e
